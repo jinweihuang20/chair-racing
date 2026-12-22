@@ -108,7 +108,7 @@ export class RaceWorld {
       // 踩地狀態（每隻腳：-1 表示閒置，否則為這次踩地經過的秒數）
       pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0,
       prevLeftFoot: 0, prevRightFoot: 0, lastFoot: 0, pushCount: 0, lastPushPower: 0,
-      footTurn: 0, // 最近一次踩地的轉向：-1 左腳（往左）、1 右腳（往右）、0 無
+      footTurn: 0, // 最近一次踩地加的角速度方向：1 左腳（畫面往左）、-1 右腳（畫面往右）、0 無
       aiFoot: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
       aiLatAccel: 11 + this.rng() * 3, stuckTime: 0, wrongWay: false,
@@ -225,8 +225,9 @@ export class RaceWorld {
         // 速度越快，腳相對地面的速度差越小，每次踩地的效果越弱
         let power = PUSH.baseDv * st.pushMul * (1 - 0.72 * speedRatio * speedRatio) * surfaceGrip;
         if (same) power *= PUSH.sameFootPenalty;
-        // 轉向：左腳 -1（玩家左邊）、右腳 +1（玩家右邊）
-        const side = f.key === 'L' ? -1 : 1;
+        // 轉向：heading 增加時，追尾相機畫面上看起來是往左（相機看向 +Z 時畫面右邊是世界 -X）。
+        // 所以左腳給 +1（畫面上往玩家左邊）、右腳給 -1（畫面上往玩家右邊）。
+        const side = f.key === 'L' ? 1 : -1;
         const turnScale = clamp(st.turnRate / 2.3, 0.7, 1.3);
         r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * turnScale * (same ? PUSH.turnSameFoot : 1);
         r.footTurn = side;

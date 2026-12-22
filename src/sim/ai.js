@@ -72,10 +72,11 @@ export function aiInput(world, r) {
       const opposite = r.aiFoot === 0 ? 1 : 0; // 交替
       if (turnNeed > 0.45) {
         // 急轉：重複踩轉向那一側的腳（左腳往左、右腳往右）
-        r.aiFoot = steer > 0 ? 1 : 0;
+        // steer > 0 代表要讓 heading 變大，也就是畫面上往左，所以踩左腳（aiFoot 0）
+        r.aiFoot = steer > 0 ? 0 : 1;
       } else if (turnNeed > 0.14) {
         // 小幅修正：多半踩轉向側，但若上一腳就是同一側則交替一次，維持速度
-        const turnFoot = steer > 0 ? 1 : 0;
+        const turnFoot = steer > 0 ? 0 : 1;
         r.aiFoot = r.aiFoot === turnFoot ? opposite : turnFoot;
       } else {
         r.aiFoot = opposite;
