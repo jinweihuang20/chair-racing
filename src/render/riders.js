@@ -98,6 +98,7 @@ export function createRealisticRider(seatTop, variant, shirtColor) {
     if (o.isMesh && o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
   });
   rider.userData.rigged = morphMeshes.length > 0;
+  rider.userData.floorFix = morphMeshes.map(prepareFloorFix).filter(Boolean);
   // weights: { L_lift: 0..1, ... }
   rider.userData.setLegPose = (weights) => {
     for (const o of morphMeshes) {
@@ -110,5 +111,95 @@ export function createRealisticRider(seatTop, variant, shirtColor) {
       }
     }
   };
+  rider.userData.keepFeetAboveFloor = () => keepFeetAboveFloor(rider);
   return rider;
+}
+
+// ---------- 踩地時腳不沉入地板 ----------
+// 踩地姿勢的鞋底本來就接近地面，加上踩地時上身前傾（繞地面附近的原點旋轉），
+// 往前伸出的腳會被轉到地板下；折疊椅椅面較低、部分人物腿較長時更明顯。
+// 這裡在每次擺好姿勢後，用 CPU 算出腳部頂點的實際世界高度，若低於地板就把該腳往上提，
+// 提的量依該頂點在踩地形態鍵中的位移大小加權（腳掌全額、往大腿逐漸減為 0），腿部看起來仍連續。
+const FLOOR_CLEARANCE = 0.006; // 鞋底最低點至少離地這麼高（公尺）
+const smoothstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function prepareFloorFix(mesh) {
+  const geo = mesh.geometry;
+  const dict = mesh.morphTargetDictionary;
+  const morphs = geo.morphAttributes.position;
+  if (!dict || !morphs || !geo.morphTargetsRelative) return null;
+  const n = geo.attributes.position.count;
+  const weights = {};
+  for (const side of ['L', 'R']) {
+    const idx = ['plant', 'stroke', 'end', 'brake'].map((k) => dict[`${side}_${k}`]).filter((i) => i !== undefined);
+    if (!idx.length) return null;
+    const disp = new Float32Array(n);
+    let max = 0;
+    for (const i of idx) {
+      const m = morphs[i];
+      for (let k = 0; k < n; k++) {
+        const d = Math.hypot(m.getX(k), m.getY(k), m.getZ(k));
+        if (d > disp[k]) disp[k] = d;
+      }
+    }
+    for (let k = 0; k < n; k++) if (disp[k] > max) max = disp[k];
+    const w = new Float32Array(n);
+    for (let k = 0; k < n; k++) w[k] = smoothstep(0.3 * max, 0.65 * max, disp[k]);
+    weights[side] = w;
+  }
+  // 複製幾何，避免改到其他共用同一模型的騎士
+  mesh.geometry = geo.clone();
+  const pos = mesh.geometry.attributes.position;
+  return {
+    mesh, pos, base: Float32Array.from(pos.array), weights,
+    morphs: mesh.geometry.morphAttributes.position,
+    lift: { L: 0, R: 0 },
+  };
+}
+
+const _v = new THREE.Vector3();
+const _up = new THREE.Vector3();
+
+function keepFeetAboveFloor(rider) {
+  const fixes = rider.userData.floorFix;
+  if (!fixes || !fixes.length) return;
+  rider.updateWorldMatrix(true, true);
+  for (const f of fixes) {
+    const { mesh, pos, base, weights, morphs } = f;
+    const infl = mesh.morphTargetInfluences;
+    const n = pos.count;
+    // 目前姿勢（形態鍵混合後）的局部座標
+    const cur = new Float32Array(n * 3);
+    for (let k = 0; k < n * 3; k++) cur[k] = base[k];
+    for (let i = 0; i < morphs.length; i++) {
+      const w = infl[i];
+      if (!w) continue;
+      const m = morphs[i].array;
+      for (let k = 0; k < n * 3; k++) cur[k] += w * m[k];
+    }
+    // 模型局部 +Y 在世界座標的方向，用來把「世界高度差」換算成局部上移量
+    const mw = mesh.matrixWorld;
+    _up.set(0, 1, 0).transformDirection(mw);
+    const upY = Math.max(0.5, _up.y);
+    const lift = { L: 0, R: 0 };
+    for (const side of ['L', 'R']) {
+      const w = weights[side];
+      // 每個腳部頂點需要的上移量 = 不足的世界高度 /（權重 × 局部 +Y 的世界垂直分量）
+      for (let k = 0; k < n; k++) {
+        const wk = w[k];
+        if (wk < 0.05) continue;
+        _v.set(cur[k * 3], cur[k * 3 + 1], cur[k * 3 + 2]).applyMatrix4(mw);
+        if (_v.y < FLOOR_CLEARANCE) {
+          lift[side] = Math.max(lift[side], (FLOOR_CLEARANCE - _v.y) / (Math.max(wk, 0.5) * upY));
+        }
+      }
+    }
+    f.lift = lift;
+    const wL = weights.L, wR = weights.R;
+    for (let k = 0; k < n; k++) {
+      const dy = lift.L * wL[k] + lift.R * wR[k];
+      pos.array[k * 3 + 1] = base[k * 3 + 1] + dy;
+    }
+    pos.needsUpdate = true;
+  }
 }

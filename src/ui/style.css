@@ -102,7 +102,17 @@ input[type=color] { width: 40px; height: 32px; border: none; background: none; p
   color: #fff; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 800;
   backdrop-filter: blur(4px);
 }
-.tbtn.active { background: rgba(224,176,80,0.55); }
+/* 按下回饋：.active 由 pointerdown 加上，放開、取消或滑出時移除。
+   選擇器要蓋過下面各按鈕自己的背景色（原本的 .tbtn.active 優先度不夠，所以看不出按下）。 */
+#touch .tbtn { transition: transform .07s ease-out, background-color .07s ease-out, box-shadow .07s ease-out, border-color .07s ease-out; }
+#touch .tbtn.active {
+  transform: scale(0.88);
+  border-color: rgba(255,255,255,0.95);
+  box-shadow: 0 0 0 4px rgba(255,255,255,0.35), 0 0 18px rgba(255,220,140,0.75), inset 0 3px 10px rgba(0,0,0,0.35);
+}
+#touch .tbtn.footL.active, #touch .tbtn.footR.active { background: rgba(120,225,140,0.92); color: #0d2412; }
+#touch .tbtn.brake.active { background: rgba(240,100,80,0.95); }
+#touch .tbtn.drift.active { background: rgba(110,160,255,0.95); }
 /* 左腳在左下、右腳在右下，拇指好按；煞車在左腳上方、漂移在右腳上方 */
 #touch .footL { left: max(18px, env(safe-area-inset-left)); bottom: max(28px, env(safe-area-inset-bottom)); width: 104px; height: 104px; background: rgba(60,140,80,0.5); }
 #touch .footR { right: max(18px, env(safe-area-inset-right)); bottom: max(28px, env(safe-area-inset-bottom)); width: 104px; height: 104px; background: rgba(60,140,80,0.5); }

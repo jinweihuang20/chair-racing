@@ -460,6 +460,8 @@ function frame(now) {
     }
     const acc = showChair.userData.accessory;
     if (acc && acc.userData.spin) acc.userData.spin.rotation.z += dt * 8;
+    const showRider = showChair.userData.rider;
+    if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor();
     renderer.render(scene, camera);
     return;
   }

@@ -115,6 +115,8 @@ export class RaceRenderer {
         upper.rotation.z = -(r.lean + r.wobble) * 0.8;
         upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
         if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(legPoseFor(r));
+        // 姿勢與傾斜都套用後，把沉到地板下的腳抬回地面上
+        if (ud.rider.userData.keepFeetAboveFloor) ud.rider.userData.keepFeetAboveFloor();
       }
       // 滾輪：輪子朝向移動方向，並隨速度旋轉
       const moveDir = speed > 0.5 ? Math.atan2(r.vx, r.vz) : h;
