@@ -31,7 +31,7 @@ const app = document.getElementById('app');
 app.innerHTML = `
   <div id="loading">載入中…</div>
   <div id="menu" class="screen hidden">
-    <div class="brand"><h1>椅子<span>賽車</span></h1><p>坐穩了，椅背朝前，雙腳交替踩地往前衝！</p></div>
+    <div class="brand"><h1>椅子<span>賽車</span></h1><p>坐穩了，椅背朝前，雙腳交替踩地往前衝！踩左腳往左轉、踩右腳往右轉。</p></div>
     <div class="menu-bottom">
       <div class="panel">
         <div class="label">選擇賽道</div>
@@ -77,17 +77,15 @@ app.innerHTML = `
   </div>
   <div class="push-hint hidden" id="pushHint"></div>
   <div id="touch">
-    <div class="tbtn left" data-touch="left">◀</div>
-    <div class="tbtn right" data-touch="right">▶</div>
-    <div class="tbtn footL" data-touch="leftFoot">左腳</div>
-    <div class="tbtn footR" data-touch="rightFoot">右腳</div>
+    <div class="tbtn footL" data-touch="leftFoot"><span>左腳</span><small>◀ 左轉</small></div>
+    <div class="tbtn footR" data-touch="rightFoot"><span>右腳</span><small>右轉 ▶</small></div>
     <div class="tbtn brake" data-touch="brake">煞車</div>
     <div class="tbtn drift" data-touch="drift">漂移</div>
   </div>
   <div id="pause" class="screen hidden">
     <div class="panel results-panel" style="width:min(360px,100%)">
       <h2>暫停</h2>
-      <div class="help" style="margin-bottom:12px">鍵盤：Q/Z 左腳踩地、E/X 右腳踩地（左右腳交替踩，椅子才會前進；按住不放只會踩一次）、↓/S 煞車、←→/A D 轉向、空白鍵 漂移、Esc 暫停</div>
+      <div class="help" style="margin-bottom:12px">鍵盤：Q/Z 左腳踩地（往左轉）、E/X 右腳踩地（往右轉）。左右交替踩大致直走並加速，重複踩同一隻腳就往那邊轉；按住不放只會踩一次。↓/S 煞車、空白鍵 漂移、Esc 暫停</div>
       <div class="garage-actions" style="flex-direction:column">
         <button class="btn primary" id="btnResume">繼續</button>
         <button class="btn" id="btnRestart">重新開始</button>
@@ -110,6 +108,20 @@ app.innerHTML = `
 `;
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- 手機遊玩時關閉瀏覽器觸控手勢 ----------
+// 比賽中（body.playing）：擋掉雙指縮放、雙擊放大、長按選單/放大鏡、選取文字。
+// 遊戲按鈕用 pointerdown 觸發，不受影響；選單與改裝畫面不攔截，維持原本操作。
+(() => {
+  const playing = () => document.body.classList.contains('playing');
+  const stop = (e) => { if (playing() && e.cancelable) e.preventDefault(); };
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, stop, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (playing() && e.touches && e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
+  // 雙擊放大交給 touch-action: none 處理；不攔截 touchend，避免影響左右腳快速交替點擊
+  document.addEventListener('dblclick', stop, { passive: false });
+  document.addEventListener('contextmenu', stop);
+  document.addEventListener('selectstart', stop);
+})();
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 // ---------- 渲染器 ----------
@@ -257,6 +269,7 @@ async function goMenu() {
   show('menu');
   $('touch').classList.remove('show');
   $('pushHint').classList.add('hidden');
+  document.body.classList.remove('playing');
 }
 async function goGarage() {
   state = 'garage';
@@ -291,6 +304,7 @@ async function startRace() {
   session.start();
   $('loading').classList.add('hidden');
   $('touch').classList.toggle('show', isTouch);
+  document.body.classList.add('playing');
   $('centerMsg').classList.add('hidden');
   lastMsg = '';
 }
@@ -334,7 +348,7 @@ function updatePushHint(world, p) {
   const racing = state === 'race' && !p.finished && (world.phase === 'countdown' || world.time < 7);
   el.classList.toggle('hidden', !racing);
   if (!racing) return;
-  const txt = isTouch ? '左右腳交替點「左腳」「右腳」踩地前進' : '左右交替按 Q（左腳）/ E（右腳）踩地前進';
+  const txt = isTouch ? '「左腳」往左、「右腳」往右；左右交替點就直走前進' : 'Q 左腳往左、E 右腳往右；左右交替按就直走前進';
   const html = txt + '<span class="feet"><i class="' + (p.pushL >= 0 ? 'on' : '') + '"></i><i class="' + (p.pushR >= 0 ? 'on' : '') + '"></i></span>';
   if (html !== hintHtml) { hintHtml = html; el.innerHTML = html; }
 }
@@ -414,6 +428,7 @@ function showResults(world) {
   show('results');
   $('hud').classList.remove('hidden');
   $('touch').classList.remove('show');
+  document.body.classList.remove('playing');
 }
 
 // ---------- 主迴圈 ----------

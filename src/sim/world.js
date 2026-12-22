@@ -7,7 +7,7 @@ import { sanitizeInput, emptyInput } from './inputs.js';
 import { aiInput } from './ai.js';
 
 export const FIXED_DT = 1 / 60;
-export const SIM_VERSION = 2;
+export const SIM_VERSION = 3;
 
 // ---- 踩地推進參數 ----
 // 一次踩地：腳往前伸、踩到地面、把地面向前蹬（椅子往椅背方向前進）、再收回。
@@ -17,6 +17,15 @@ export const PUSH = {
   recover: 0.15,   // 收回腳（秒）
   cooldown: 0.07,  // 收回後同一隻腳再次踩地前的最短間隔
   sameFootPenalty: 0.5, // 連續用同一隻腳踩，力道打折（鼓勵左右交替）
+  // ---- 雙腳轉向 ----
+  // 每次踩地會讓椅子往「那隻腳」的方向轉：踩左腳往玩家左邊、踩右腳往玩家右邊（照玩家直覺）。
+  // 左右交替時兩邊的轉向互相抵銷，大致直走；重複同一隻腳或某一腳踩得多就往那邊轉。
+  turnKick: 2.6,       // 每次踩地加的角速度（rad/s），再乘上椅子的轉向性能
+  turnDamp: 2.4,        // 角速度衰減（1/s）：一次踩地約轉 turnKick/turnDamp 弧度
+  turnDriftDamp: 2.3,   // 漂移時衰減較慢，轉得更多
+  turnMax: 3.4,         // 角速度上限（rad/s）
+  turnSameFoot: 1.15,   // 連續同一隻腳時轉向稍強
+  yawFollow: 2.2,       // 滑行時速度方向逐漸跟上椅子朝向（1/s），放開腳後大致沿新方向前進
   baseDv: 3.1,     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 };
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
@@ -99,6 +108,7 @@ export class RaceWorld {
       // 踩地狀態（每隻腳：-1 表示閒置，否則為這次踩地經過的秒數）
       pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0,
       prevLeftFoot: 0, prevRightFoot: 0, lastFoot: 0, pushCount: 0, lastPushPower: 0,
+      footTurn: 0, // 最近一次踩地的轉向：-1 左腳（往左）、1 右腳（往右）、0 無
       aiFoot: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
       aiLatAccel: 11 + this.rng() * 3, stuckTime: 0, wrongWay: false,
@@ -178,8 +188,9 @@ export class RaceWorld {
   // 完賽後：慢慢左右交替踩，滑向終點後停下
   cruiseInput(r) {
     const inp = emptyInput();
-    if ((r.vf || 0) < 5 && this.time % 0.9 < 0.05) {
-      if (r.aiFoot === 0) inp.leftFoot = 1; else inp.rightFoot = 1;
+    const slot = Math.floor(this.time / 0.9);
+    if ((r.vf || 0) < 5 && this.time - slot * 0.9 < 0.05) {
+      if (slot % 2 === 0) inp.leftFoot = 1; else inp.rightFoot = 1;
     }
     return inp;
   }
@@ -214,6 +225,11 @@ export class RaceWorld {
         // 速度越快，腳相對地面的速度差越小，每次踩地的效果越弱
         let power = PUSH.baseDv * st.pushMul * (1 - 0.72 * speedRatio * speedRatio) * surfaceGrip;
         if (same) power *= PUSH.sameFootPenalty;
+        // 轉向：左腳 -1（玩家左邊）、右腳 +1（玩家右邊）
+        const side = f.key === 'L' ? -1 : 1;
+        const turnScale = clamp(st.turnRate / 2.3, 0.7, 1.3);
+        r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * turnScale * (same ? PUSH.turnSameFoot : 1);
+        r.footTurn = side;
         // 雙腳同時踩：每隻腳的力道略減（總和仍比單腳大，但不如交替有效率）
         r['pushPow' + f.key] = Math.max(0.2, power);
         r.pushCount++;
@@ -259,14 +275,15 @@ export class RaceWorld {
     const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1);
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
 
-    // 轉向
-    const speedFactor = clamp(Math.abs(vf) / 6, 0, 1) * (1 - 0.35 * clamp(Math.abs(vf) / st.maxSpeed, 0, 1));
-    const dir = vf >= 0 ? 1 : -1;
+    // 轉向：只由雙腳踩地決定（見 updateFeet 的轉向衝量），沒有另外的方向鍵。
+    // 角速度隨時間衰減；漂移時衰減較慢、轉得更多。倒退時左右相反（像倒車）。
     const drifting = inp.drift && speed > 6;
-    const turnMul = drifting ? 1.45 : 1;
-    const targetYaw = inp.steer * st.turnRate * speedFactor * dir * turnMul;
-    r.yawRate = (r.yawRate || 0) + (targetYaw - (r.yawRate || 0)) * Math.min(1, (drifting ? 7 : 10) * dt);
-    r.heading += r.yawRate * dt;
+    const turnMul = drifting ? 1.3 : 1;
+    const dir = vf >= -0.2 ? 1 : -1;
+    r.yawRate = (r.yawRate || 0) * Math.exp(-(drifting ? PUSH.turnDriftDamp : PUSH.turnDamp) * dt);
+    r.yawRate = clamp(r.yawRate, -PUSH.turnMax, PUSH.turnMax);
+    if (Math.abs(r.yawRate) < 0.01) r.yawRate = 0;
+    r.heading += r.yawRate * dir * turnMul * dt;
 
     // 側向抓地（漂移時降低）
     let grip = drifting ? st.driftGrip : st.grip;
@@ -278,6 +295,11 @@ export class RaceWorld {
     vf = wvx * nfx + wvz * nfz;
     vl = wvx * nrx + wvz * nrz;
     vl *= Math.exp(-grip * dt);
+    // 滑行時讓移動方向慢慢跟上椅子朝向，放開腳後椅子會沿著轉過去的方向前進
+    if (coasting && inp.brake <= 0 && vf > 0.5 && !drifting) {
+      const k = 1 - Math.exp(-PUSH.yawFollow * dt);
+      vl *= 1 - k;
+    }
 
     r.vx = nfx * vf + nrx * vl;
     r.vz = nfz * vf + nrz * vl;
@@ -286,7 +308,7 @@ export class RaceWorld {
 
     r.vf = vf; r.vl = vl;
     r.driftAmount = clamp(Math.abs(vl) / 4, 0, 1);
-    r.steerVis += (inp.steer - r.steerVis) * Math.min(1, 10 * dt);
+    r.steerVis += (clamp((r.yawRate || 0) / 2, -1, 1) - r.steerVis) * Math.min(1, 10 * dt);
     r.wheelSpin += vf * dt * 8;
     r.ax = (vf - (r.prevVf || 0)) / dt;
     r.prevVf = vf;

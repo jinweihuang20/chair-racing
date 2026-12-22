@@ -4,6 +4,8 @@ import { loadTintMask, applyShirtTint } from './riderTint.js';
 
 // 擬真騎士：Microsoft Rocketbox 人物（MIT 授權，見 public/models/LICENSE-Microsoft-Rocketbox.txt）
 // 在 Blender 中擺成坐姿，並為左右腳各自烘焙數個踩地姿勢為形態鍵（morph targets）：
+// 上半身另擺成滑行姿勢：軀幹側轉約 75 度、頭部相對軀幹再轉約 65 度（頸部可動範圍內）越過肩膀望向行進方向（椅背方向），
+// 左手往後扶椅背側邊、右手扶身體右側的椅面邊緣。腳部形態鍵也是從這個姿勢出發，所以踩地時上半身維持滑行姿勢。
 //   L_lift / L_plant / L_stroke / L_end / L_back / L_brake / L_coast（右腳 R_ 同理）
 // 遊戲中依模擬的踩地狀態混合形態鍵，讓雙腳真的交替踩地。
 // 座標：+Z 前方（騎士面向）、Y 向上、地面為 0。
