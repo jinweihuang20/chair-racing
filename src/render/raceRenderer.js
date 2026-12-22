@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { buildChair, disposeObject } from './chairModel.js';
 import { buildEnvironment } from './trackMesh.js';
 import { radialShadowTexture } from './assets.js';
+import { PUSH } from '../sim/world.js';
+import { legPoseFor } from './footPose.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 function lerpAngle(a, b, t) {
@@ -99,22 +101,25 @@ export class RaceRenderer {
       states.push({ x, z, h });
       const m = v.model;
       m.position.set(x, 0, z);
-      m.rotation.y = h;
+      // 椅背朝前：整個椅子（含騎士）相對行進方向轉 180 度，騎士面向後方
+      m.rotation.y = h + Math.PI;
       const ud = m.userData;
       const speed = Math.hypot(r.vx, r.vz);
       // 側傾 + 晃動
-      ud.lean.rotation.z = r.lean + r.wobble;
-      ud.lean.rotation.x = r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10);
+      // 模型轉了 180 度，局部座標的左右/前後傾方向也要反號
+      ud.lean.rotation.z = -(r.lean + r.wobble);
+      ud.lean.rotation.x = -(r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10));
       ud.swivel.rotation.y = r.seatSpin;
       if (ud.rider) {
         const upper = ud.rider.userData.upper;
-        upper.rotation.z = (r.lean + r.wobble) * 0.8;
-        upper.rotation.x = r.pitch * 1.3;
+        upper.rotation.z = -(r.lean + r.wobble) * 0.8;
+        upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
+        if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(legPoseFor(r));
       }
       // 滾輪：輪子朝向移動方向，並隨速度旋轉
       const moveDir = speed > 0.5 ? Math.atan2(r.vx, r.vz) : h;
       for (const c of ud.casters) {
-        let rel = moveDir - h;
+        let rel = moveDir - (h + Math.PI);
         c.userData.fork.rotation.y = rel;
         c.userData.fork.children.forEach((ch) => { if (ch.geometry && ch.geometry.type === 'CylinderGeometry' && ch.rotation.z !== 0) ch.rotation.x = r.wheelSpin; });
       }
@@ -133,6 +138,7 @@ export class RaceRenderer {
         }
       }
       v.blob.position.set(x, 0.016, z);
+      v.blob.visible = v.hiddenNear !== true;
     }
 
     // 相機
@@ -142,8 +148,9 @@ export class RaceRenderer {
     const r = pv.r;
     const speed = Math.hypot(r.vx, r.vz);
     if (mode === 'race') {
-      const back = (this.portrait ? 3.9 : 3.2) + speed * 0.03;
-      const height = 1.7 + speed * 0.008;
+      // 稍微拉遠、視線放低，讓騎士往前踩到地面的腳完整留在畫面內
+      const back = (this.portrait ? 3.3 : 3.3) + speed * 0.02;
+      const height = (this.portrait ? 2.25 : 2.05) + speed * 0.006;
       // 相機朝向：跟隨椅子朝向但稍微平滑，漂移時看向速度方向
       const velH = speed > 2 ? Math.atan2(r.vx, r.vz) : ps.h;
       const targetH = lerpAngle(ps.h, velH, 0.35 * (r.driftAmount || 0) + 0.15);
@@ -151,11 +158,11 @@ export class RaceRenderer {
       this.camHeading = lerpAngle(this.camHeading, targetH, 1 - Math.exp(-dt * 5));
       const fx = Math.sin(this.camHeading), fz = Math.cos(this.camHeading);
       const desired = new THREE.Vector3(ps.x - fx * back, height, ps.z - fz * back);
-      const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 6, 0.75, ps.z + Math.cos(ps.h) * 6);
+      const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 7, 0.3, ps.z + Math.cos(ps.h) * 7);
       if (!this.camInit) {
         this.camPos.copy(desired); this.camLook.copy(look); this.camInit = true;
       } else {
-        this.camPos.lerp(desired, 1 - Math.exp(-dt * 9));
+        this.camPos.lerp(desired, 1 - Math.exp(-dt * 18));
         this.camLook.lerp(look, 1 - Math.exp(-dt * 12));
       }
       this.camera.position.copy(this.camPos);
@@ -176,6 +183,33 @@ export class RaceRenderer {
       this.sun.position.set(ps.x + d[0] * 30, d[1] * 30, ps.z + d[2] * 30);
       this.sun.target.position.set(ps.x, 0, ps.z);
     }
+  }
+
+  // 踩地時上身略微前傾（往騎士面向的方向）
+  pushLean(r) {
+    let m = 0;
+    for (const t of [r.pushL, r.pushR]) {
+      if (t >= 0) m = Math.max(m, Math.sin(Math.PI * Math.min(1, t / PUSH.duration)));
+    }
+    return m * 0.16;
+  }
+
+  // 椅背朝前後，跟在後面的對手會面向鏡頭、離鏡頭很近時會擋住畫面：
+  // 離鏡頭太近的其他椅子先隱藏（拉遠後再出現）
+  hideNearCamera(mode) {
+    const cam = this.camera.position;
+    this.views.forEach((v, i) => {
+      let vis = true;
+      if (mode === 'race' && i > 0) {
+        const dx = v.model.position.x - cam.x, dz = v.model.position.z - cam.z;
+        const d = Math.hypot(dx, dz);
+        const wasHidden = v.hiddenNear === true;
+        vis = wasHidden ? d > 2.3 : d > 1.9;
+        v.hiddenNear = !vis;
+      } else v.hiddenNear = false;
+      v.model.visible = vis;
+      v.blob.visible = vis;
+    });
   }
 
   render() {

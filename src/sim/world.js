@@ -7,7 +7,19 @@ import { sanitizeInput, emptyInput } from './inputs.js';
 import { aiInput } from './ai.js';
 
 export const FIXED_DT = 1 / 60;
-export const SIM_VERSION = 1;
+export const SIM_VERSION = 2;
+
+// ---- 踩地推進參數 ----
+// 一次踩地：腳往前伸、踩到地面、把地面向前蹬（椅子往椅背方向前進）、再收回。
+export const PUSH = {
+  reach: 0.10,     // 伸出腳（秒）
+  stroke: 0.17,    // 踩地往後蹬（秒）
+  recover: 0.15,   // 收回腳（秒）
+  cooldown: 0.07,  // 收回後同一隻腳再次踩地前的最短間隔
+  sameFootPenalty: 0.5, // 連續用同一隻腳踩，力道打折（鼓勵左右交替）
+  baseDv: 3.1,     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
+};
+PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
 
 const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
 const AI_PRESETS = [
@@ -84,6 +96,10 @@ export class RaceWorld {
       lapStartTime: 0, lastLap: 0, bestLap: 0, finished: false, finishTime: 0, position: i + 1,
       offTrack: false, hitWall: 0, collisionImpulse: 0, driftAmount: 0,
       input: emptyInput(),
+      // 踩地狀態（每隻腳：-1 表示閒置，否則為這次踩地經過的秒數）
+      pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0,
+      prevLeftFoot: 0, prevRightFoot: 0, lastFoot: 0, pushCount: 0, lastPushPower: 0,
+      aiFoot: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
       aiLatAccel: 11 + this.rng() * 3, stuckTime: 0, wrongWay: false,
     };
@@ -131,7 +147,7 @@ export class RaceWorld {
     for (const r of this.racers) {
       let inp;
       if (locked) inp = emptyInput();
-      else if (r.finished) inp = { steer: 0, throttle: 0.5, brake: 0, drift: 0 }; // 完賽後自動巡航
+      else if (r.finished) inp = this.cruiseInput(r); // 完賽後自動慢慢踩
       else if (r.isAI) inp = aiInput(this, r);
       else inp = inputsById[r.id];
       r.input = sanitizeInput(inp);
@@ -159,6 +175,58 @@ export class RaceWorld {
     return this.events;
   }
 
+  // 完賽後：慢慢左右交替踩，滑向終點後停下
+  cruiseInput(r) {
+    const inp = emptyInput();
+    if ((r.vf || 0) < 5 && this.time % 0.9 < 0.05) {
+      if (r.aiFoot === 0) inp.leftFoot = 1; else inp.rightFoot = 1;
+    }
+    return inp;
+  }
+
+  // 更新兩隻腳的踩地狀態，回傳這一步增加的前進速度
+  updateFeet(r, inp, dt, vf, surfaceGrip) {
+    let dv = 0;
+    const feet = [
+      { key: 'L', held: inp.leftFoot, prev: r.prevLeftFoot },
+      { key: 'R', held: inp.rightFoot, prev: r.prevRightFoot },
+    ];
+    // 煞車時腳踩住地面，不能推進
+    const canStart = inp.brake <= 0 && vf >= -0.5;
+    for (const f of feet) {
+      const pk = 'push' + f.key, ck = 'push' + f.key + 'Cd';
+      if (r[ck] > 0) r[ck] -= dt;
+      if (r[pk] >= 0) {
+        const before = r[pk];
+        r[pk] += dt;
+        // 蹬地階段：平均分配這次踩地的速度增量
+        const s0 = PUSH.reach, s1 = PUSH.reach + PUSH.stroke;
+        const a = clamp(before, s0, s1), b = clamp(r[pk], s0, s1);
+        if (b > a) dv += r['pushPow' + f.key] * ((b - a) / PUSH.stroke);
+        if (r[pk] >= PUSH.duration) { r[pk] = -1; r[ck] = PUSH.cooldown; }
+      } else if (f.held && !f.prev && r[ck] <= 0 && canStart) {
+        r[pk] = 0;
+        const footId = f.key === 'L' ? 1 : 2;
+        const same = r.lastFoot === footId;
+        r.lastFoot = footId;
+        const st = r.stats;
+        const speedRatio = clamp(Math.max(vf, 0) / st.maxSpeed, 0, 1.3);
+        // 速度越快，腳相對地面的速度差越小，每次踩地的效果越弱
+        let power = PUSH.baseDv * st.pushMul * (1 - 0.72 * speedRatio * speedRatio) * surfaceGrip;
+        if (same) power *= PUSH.sameFootPenalty;
+        // 雙腳同時踩：每隻腳的力道略減（總和仍比單腳大，但不如交替有效率）
+        r['pushPow' + f.key] = Math.max(0.2, power);
+        r.pushCount++;
+        this.events.push({ type: 'push', id: r.id, foot: f.key, power });
+      }
+    }
+    // 同時踩兩腳時稍微打折
+    if (r.pushL >= 0 && r.pushR >= 0 && Math.abs(r.pushL - r.pushR) < 0.06) dv *= 0.8;
+    r.prevLeftFoot = inp.leftFoot ? 1 : 0;
+    r.prevRightFoot = inp.rightFoot ? 1 : 0;
+    return dv;
+  }
+
   integrate(r, dt) {
     const st = r.stats;
     const inp = r.input;
@@ -171,24 +239,24 @@ export class RaceWorld {
     // 路面：離開賽道的草地/邊緣會變慢
     const surfaceGrip = r.offTrack ? 0.55 : 1;
 
-    // 油門
-    if (inp.throttle > 0 && vf >= -0.5) {
-      const ratio = clamp(vf / st.maxSpeed, 0, 1.2);
-      const a = st.accel * (1 - ratio * ratio * 0.85) * surfaceGrip;
-      vf += inp.throttle * a * dt;
-    }
-    // 煞車 / 倒車
-    if (inp.brake > 0) {
-      if (vf > 0.3) vf -= inp.brake * st.brake * dt;
-      else vf -= inp.brake * st.accel * 0.45 * dt; // 倒車
-    }
-    vf = Math.max(vf, -5);
+    // 雙腳踩地推進：只有「按下的那一刻」才踩一次，按住不放不會連續加速
+    const pushPower = this.updateFeet(r, inp, dt, vf, surfaceGrip);
+    vf += pushPower;
 
-    // 阻力
-    const drag = 0.35 + (r.offTrack ? 1.6 : 0);
-    vf -= vf * drag * dt * (inp.throttle > 0 ? 0.35 : 1);
-    if (inp.throttle === 0 && inp.brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 1.2 * dt);
-    const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.6 : 1);
+    // 煞車：雙腳踩住地面摩擦減速；靜止時用腳慢慢往後挪（倒退）
+    if (inp.brake > 0) {
+      if (vf > 0.3) vf -= inp.brake * st.brake * 0.8 * dt;
+      else vf -= inp.brake * 2.2 * dt;
+    }
+    vf = Math.max(vf, -3);
+
+    // 滾動阻力 + 空氣阻力：不踩的時候椅子會滑行並逐漸變慢
+    const coasting = r.pushL < 0 && r.pushR < 0;
+    const roll = st.rollResist * (r.offTrack ? 2.4 : 1) * (inp.brake > 0 ? 1.6 : 1);
+    const drag = 0.16 + (r.offTrack ? 1.4 : 0);
+    vf -= vf * drag * dt;
+    if (coasting || inp.brake > 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), roll * dt);
+    const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1);
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
 
     // 轉向

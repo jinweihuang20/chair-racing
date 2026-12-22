@@ -31,7 +31,7 @@ const app = document.getElementById('app');
 app.innerHTML = `
   <div id="loading">載入中…</div>
   <div id="menu" class="screen hidden">
-    <div class="brand"><h1>椅子<span>賽車</span></h1><p>坐穩了，辦公室最快的不是跑車，是椅子。</p></div>
+    <div class="brand"><h1>椅子<span>賽車</span></h1><p>坐穩了，椅背朝前，雙腳交替踩地往前衝！</p></div>
     <div class="menu-bottom">
       <div class="panel">
         <div class="label">選擇賽道</div>
@@ -75,17 +75,19 @@ app.innerHTML = `
     <div class="center-msg hidden" id="centerMsg"></div>
     <div class="warn-msg hidden" id="wrongWay">逆走！</div>
   </div>
+  <div class="push-hint hidden" id="pushHint"></div>
   <div id="touch">
     <div class="tbtn left" data-touch="left">◀</div>
     <div class="tbtn right" data-touch="right">▶</div>
-    <div class="tbtn throttle" data-touch="throttle">油門</div>
+    <div class="tbtn footL" data-touch="leftFoot">左腳</div>
+    <div class="tbtn footR" data-touch="rightFoot">右腳</div>
     <div class="tbtn brake" data-touch="brake">煞車</div>
     <div class="tbtn drift" data-touch="drift">漂移</div>
   </div>
   <div id="pause" class="screen hidden">
     <div class="panel results-panel" style="width:min(360px,100%)">
       <h2>暫停</h2>
-      <div class="help" style="margin-bottom:12px">鍵盤：↑/W 加速、↓/S 煞車或倒車、←→/A D 轉向、空白鍵 漂移、Esc 暫停</div>
+      <div class="help" style="margin-bottom:12px">鍵盤：Q/Z 左腳踩地、E/X 右腳踩地（左右腳交替踩，椅子才會前進；按住不放只會踩一次）、↓/S 煞車、←→/A D 轉向、空白鍵 漂移、Esc 暫停</div>
       <div class="garage-actions" style="flex-direction:column">
         <button class="btn primary" id="btnResume">繼續</button>
         <button class="btn" id="btnRestart">重新開始</button>
@@ -202,7 +204,7 @@ function renderGarage() {
   const st = deriveStats(c);
   const rows = [
     ['極速', (st.maxSpeed - 18) / 12],
-    ['加速', (st.accel - 9) / 8],
+    ['踩地推力', (st.pushMul * st.accel - 9) / 8],
     ['操控', (st.turnRate - 1.5) / 1.6],
     ['抓地', (st.grip - 5) / 5],
   ];
@@ -254,6 +256,7 @@ async function goMenu() {
   renderTrackSelect();
   show('menu');
   $('touch').classList.remove('show');
+  $('pushHint').classList.add('hidden');
 }
 async function goGarage() {
   state = 'garage';
@@ -325,6 +328,16 @@ function fmtTime(t) {
 }
 
 let lastMsg = '';
+let hintHtml = '';
+function updatePushHint(world, p) {
+  const el = $('pushHint');
+  const racing = state === 'race' && !p.finished && (world.phase === 'countdown' || world.time < 7);
+  el.classList.toggle('hidden', !racing);
+  if (!racing) return;
+  const txt = isTouch ? '左右腳交替點「左腳」「右腳」踩地前進' : '左右交替按 Q（左腳）/ E（右腳）踩地前進';
+  const html = txt + '<span class="feet"><i class="' + (p.pushL >= 0 ? 'on' : '') + '"></i><i class="' + (p.pushR >= 0 ? 'on' : '') + '"></i></span>';
+  if (html !== hintHtml) { hintHtml = html; el.innerHTML = html; }
+}
 function setCenter(msg) {
   if (msg === lastMsg) return;
   lastMsg = msg;
@@ -344,6 +357,7 @@ function updateHUD(world) {
   $('bestLap').textContent = p.bestLap ? fmtTime(p.bestLap) : '--';
   $('speedNum').textContent = Math.round(Math.hypot(p.vx, p.vz) * 3.6);
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
+  updatePushHint(world, p);
 
   if (world.phase === 'countdown') {
     const n = Math.ceil(world.countdown - 0.6);
@@ -413,7 +427,8 @@ function frame(now) {
     showAngle += dt * 0.45;
     const base = showChair.userData.baseHeading || 0;
     const orbit = state === 'garage' ? showAngle : showAngle * 0.6;
-    showChair.rotation.y = base;
+    // 椅背朝前：展示的椅子也轉 180 度，讓騎士面向鏡頭、椅背朝賽道前方
+    showChair.rotation.y = base + Math.PI;
     const cx = showChair.position.x, cz = showChair.position.z;
     const radius = state === 'garage' ? 2.6 : 4.2;
     // 從椅子前方繞到側邊展示
@@ -447,6 +462,7 @@ function frame(now) {
       }
     }
     raceRenderer.update(dt, session.getAlpha(), 'race');
+    raceRenderer.hideNearCamera('race');
     raceRenderer.render();
     updateHUD(world);
     if (world.phase === 'finished' && !resultsShown) showResults(world);

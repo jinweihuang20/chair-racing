@@ -1,10 +1,12 @@
-// 輸入層：鍵盤 + 觸控，輸出可序列化的 Input。
 import { emptyInput } from '../sim/inputs.js';
 
+// 鍵盤：Q / Z = 左腳踩地，E / X / C = 右腳踩地（一下踩一次，左右交替）
+//       ←→ / A D 轉向，↓ / S 煞車，空白鍵 / Shift 漂移
+// 觸控：左下 ◀ ▶ 轉向，右下「左腳」「右腳」交替點擊踩地，「煞車」「漂移」
 export class Controls {
   constructor(touchRoot) {
     this.keys = new Set();
-    this.touch = { left: false, right: false, throttle: false, brake: false, drift: false };
+    this.touch = { left: false, right: false, leftFoot: false, rightFoot: false, brake: false, drift: false };
     this.touchRoot = touchRoot;
     this.enabled = true;
     this.onAnyKey = null;
@@ -14,7 +16,7 @@ export class Controls {
       if (this.onAnyKey) this.onAnyKey(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => { this.keys.clear(); for (const k in this.touch) this.touch[k] = false; });
     if (touchRoot) this.bindTouch(touchRoot);
   }
 
@@ -38,7 +40,8 @@ export class Controls {
     const left = k.has('ArrowLeft') || k.has('KeyA') || t.left;
     const right = k.has('ArrowRight') || k.has('KeyD') || t.right;
     inp.steer = (right ? 1 : 0) - (left ? 1 : 0);
-    inp.throttle = (k.has('ArrowUp') || k.has('KeyW') || t.throttle) ? 1 : 0;
+    inp.leftFoot = (k.has('KeyQ') || k.has('KeyZ') || t.leftFoot) ? 1 : 0;
+    inp.rightFoot = (k.has('KeyE') || k.has('KeyX') || k.has('KeyC') || t.rightFoot) ? 1 : 0;
     inp.brake = (k.has('ArrowDown') || k.has('KeyS') || t.brake) ? 1 : 0;
     inp.drift = (k.has('Space') || k.has('ShiftLeft') || k.has('ShiftRight') || t.drift) ? 1 : 0;
     return inp;

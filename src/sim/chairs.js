@@ -4,9 +4,11 @@ export const CHAIR_TYPES = {
   office: {
     id: 'office',
     name: '辦公椅',
-    desc: '均衡好上手，五爪椅腳轉向靈活。',
+    desc: '均衡好上手，五爪椅腳轉向靈活，踩地推進穩定。',
     maxSpeed: 24,        // m/s
-    accel: 13,           // m/s^2
+    accel: 13,           // 推力參考值
+    pushMul: 1.0,        // 每次踩地的推力倍率
+    rollResist: 0.75,    // 滑行時的滾動阻力（m/s^2）
     brake: 22,
     turnRate: 2.3,       // rad/s
     grip: 7.5,           // 側向抓地
@@ -17,9 +19,11 @@ export const CHAIR_TYPES = {
   gaming: {
     id: 'gaming',
     name: '電競椅',
-    desc: '極速最高、加速兇猛，但車身重、轉向較遲鈍。',
+    desc: '極速最高、每一下踩地推力大，但車身重、轉向較遲鈍。',
     maxSpeed: 27.5,
     accel: 14.5,
+    pushMul: 1.1,
+    rollResist: 0.7,
     brake: 20,
     turnRate: 1.95,
     grip: 6.8,
@@ -30,9 +34,11 @@ export const CHAIR_TYPES = {
   folding: {
     id: 'folding',
     name: '摺疊椅',
-    desc: '輕巧敏捷、過彎犀利，但極速較低、容易被撞飛。',
+    desc: '輕巧敏捷、過彎犀利，但極速較低、踩地推力較小，容易被撞飛。',
     maxSpeed: 21.5,
     accel: 12,
+    pushMul: 0.93,
+    rollResist: 0.85,
     brake: 24,
     turnRate: 2.75,
     grip: 8.5,
@@ -43,9 +49,9 @@ export const CHAIR_TYPES = {
 };
 
 export const WHEEL_OPTIONS = {
-  standard: { id: 'standard', name: '標準橡膠輪', speedMul: 1.0, gripMul: 1.0 },
-  racing: { id: 'racing', name: '競速滑輪', speedMul: 1.04, gripMul: 0.95 },
-  grip: { id: 'grip', name: '止滑寬胎', speedMul: 0.97, gripMul: 1.12 },
+  standard: { id: 'standard', name: '標準橡膠輪', speedMul: 1.0, gripMul: 1.0, rollMul: 1.0 },
+  racing: { id: 'racing', name: '競速滑輪', speedMul: 1.04, gripMul: 0.95, rollMul: 0.7 },
+  grip: { id: 'grip', name: '止滑寬胎', speedMul: 0.97, gripMul: 1.12, rollMul: 1.35 },
 };
 
 export const MATERIALS = {
@@ -97,5 +103,6 @@ export function deriveStats(custom) {
     maxSpeed: base.maxSpeed * w.speedMul,
     grip: base.grip * w.gripMul,
     driftGrip: base.driftGrip * w.gripMul,
+    rollResist: base.rollResist * (w.rollMul || 1),
   };
 }

@@ -3,7 +3,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadTintMask, applyShirtTint } from './riderTint.js';
 
 // 擬真騎士：Microsoft Rocketbox 人物（MIT 授權，見 public/models/LICENSE-Microsoft-Rocketbox.txt）
-// 已在 Blender 中擺成坐姿並烘成靜態網格。座標：+Z 前方、Y 向上、地面為 0。
+// 在 Blender 中擺成坐姿，並為左右腳各自烘焙數個踩地姿勢為形態鍵（morph targets）：
+//   L_lift / L_plant / L_stroke / L_end / L_back / L_brake / L_coast（右腳 R_ 同理）
+// 遊戲中依模擬的踩地狀態混合形態鍵，讓雙腳真的交替踩地。
+// 座標：+Z 前方（騎士面向）、Y 向上、地面為 0。
 
 const base = import.meta.env.BASE_URL;
 // seatY：模型中臀部最低點的高度（用來對齊椅面）
@@ -54,25 +57,30 @@ export function ridersReady() {
   return loaded.some(Boolean);
 }
 
+// 複製模型；形態鍵權重存在 mesh 上，clone 會各自建立，不會互相影響
+function cloneModel(src) {
+  const root = src.clone(true);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone();
+  });
+  return root;
+}
+
 // 建立一位騎士。variant 未指定時輪流使用不同人物。
 export function createRealisticRider(seatTop, variant, shirtColor) {
   const avail = VARIANTS.map((_, i) => i).filter((i) => loaded[i]);
   if (!avail.length) return null;
   const vi = variant === undefined ? avail[counter++ % avail.length] : avail[variant % avail.length];
-  const model = loaded[vi].clone(true);
-  if (shirtColor && masks[vi]) {
-    model.traverse((o) => {
-      if (!o.isMesh) return;
-      const mats = [].concat(o.material);
-      const out = mats.map((m) => {
-        if (!/_body$/.test(m.name)) return m;
-        const c = m.clone();
-        applyShirtTint(c, masks[vi], shirtColor);
-        return c;
-      });
-      o.material = Array.isArray(o.material) ? out : out[0];
-    });
-  }
+  const model = cloneModel(loaded[vi]);
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    if (shirtColor && masks[vi]) {
+      for (const m of [].concat(o.material)) {
+        if (/_body$/.test(m.name)) applyShirtTint(m, masks[vi], shirtColor);
+      }
+    }
+  });
   const rider = new THREE.Group();
   const upper = new THREE.Group();
   rider.add(upper);
@@ -81,5 +89,24 @@ export function createRealisticRider(seatTop, variant, shirtColor) {
   model.position.y = seatTop - VARIANTS[vi].seatY - 0.012;
   rider.userData.upper = upper;
   rider.userData.realistic = true;
+  rider.userData.model = model;
+
+  const morphMeshes = [];
+  model.traverse((o) => {
+    if (o.isMesh && o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
+  });
+  rider.userData.rigged = morphMeshes.length > 0;
+  // weights: { L_lift: 0..1, ... }
+  rider.userData.setLegPose = (weights) => {
+    for (const o of morphMeshes) {
+      const dict = o.morphTargetDictionary;
+      for (const name in dict) o.morphTargetInfluences[dict[name]] = 0;
+      if (!weights) continue;
+      for (const name in weights) {
+        const idx = dict[name];
+        if (idx !== undefined) o.morphTargetInfluences[idx] = weights[name];
+      }
+    }
+  };
   return rider;
 }
