@@ -1,0 +1,184 @@
+import * as THREE from 'three';
+import { buildChair, disposeObject } from './chairModel.js';
+import { buildEnvironment } from './trackMesh.js';
+import { radialShadowTexture } from './assets.js';
+
+const lerp = (a, b, t) => a + (b - a) * t;
+function lerpAngle(a, b, t) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+export class RaceRenderer {
+  constructor(renderer, scene, camera) {
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.views = [];
+    this.envGroup = null;
+    this.camPos = new THREE.Vector3();
+    this.camLook = new THREE.Vector3();
+    this.camInit = false;
+    this.shake = 0;
+    this.time = 0;
+    this.isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500;
+  }
+
+  async load(world, { shadows = true } = {}) {
+    this.world = world;
+    this.clear();
+    const { group, cfg } = await buildEnvironment(this.scene, world.track, this.renderer);
+    this.envGroup = group;
+    this.cfg = cfg;
+
+    // 主光源（陰影）
+    const sun = new THREE.DirectionalLight(cfg.sun.color, cfg.sun.intensity);
+    sun.position.set(...cfg.sun.dir).multiplyScalar(30);
+    sun.castShadow = shadows;
+    const sc = sun.shadow.camera;
+    sc.left = -14; sc.right = 14; sc.top = 14; sc.bottom = -14; sc.near = 1; sc.far = 90;
+    const ss = this.isMobile ? 1024 : 2048;
+    sun.shadow.mapSize.set(ss, ss);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = 3;
+    this.scene.add(sun);
+    this.scene.add(sun.target);
+    this.sun = sun;
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x555555, cfg.hemi);
+    this.scene.add(hemi);
+    this.hemi = hemi;
+
+    const blobTex = radialShadowTexture();
+    for (const r of world.racers) {
+      const model = buildChair(r.custom, { riderVariant: r.index ?? 0 });
+      this.scene.add(model);
+      const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.55 }));
+      blob.rotation.x = -Math.PI / 2;
+      blob.position.y = 0.015;
+      this.scene.add(blob);
+      this.views.push({ r, model, blob, prev: null, casterAngle: r.heading });
+    }
+    this.camInit = false;
+  }
+
+  clear() {
+    for (const v of this.views) {
+      this.scene.remove(v.model); disposeObject(v.model);
+      this.scene.remove(v.blob);
+    }
+    this.views = [];
+    if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
+    if (this.sun) { this.scene.remove(this.sun); this.scene.remove(this.sun.target); this.sun = null; }
+    if (this.hemi) { this.scene.remove(this.hemi); this.hemi = null; }
+  }
+
+  addShake(v) { this.shake = Math.min(0.5, this.shake + v); }
+
+  // 儲存上一步狀態供內插
+  snapshot() {
+    for (const v of this.views) {
+      const r = v.r;
+      v.prev = { x: r.x, z: r.z, heading: r.heading };
+    }
+  }
+
+  update(dt, alpha, mode = 'race') {
+    this.time += dt;
+    const states = [];
+    for (const v of this.views) {
+      const r = v.r;
+      let x = r.x, z = r.z, h = r.heading;
+      if (v.prev && alpha < 1) {
+        x = lerp(v.prev.x, r.x, alpha);
+        z = lerp(v.prev.z, r.z, alpha);
+        h = lerpAngle(v.prev.heading, r.heading, alpha);
+      }
+      states.push({ x, z, h });
+      const m = v.model;
+      m.position.set(x, 0, z);
+      m.rotation.y = h;
+      const ud = m.userData;
+      const speed = Math.hypot(r.vx, r.vz);
+      // 側傾 + 晃動
+      ud.lean.rotation.z = r.lean + r.wobble;
+      ud.lean.rotation.x = r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10);
+      ud.swivel.rotation.y = r.seatSpin;
+      if (ud.rider) {
+        const upper = ud.rider.userData.upper;
+        upper.rotation.z = (r.lean + r.wobble) * 0.8;
+        upper.rotation.x = r.pitch * 1.3;
+      }
+      // 滾輪：輪子朝向移動方向，並隨速度旋轉
+      const moveDir = speed > 0.5 ? Math.atan2(r.vx, r.vz) : h;
+      for (const c of ud.casters) {
+        let rel = moveDir - h;
+        c.userData.fork.rotation.y = rel;
+        c.userData.fork.children.forEach((ch) => { if (ch.geometry && ch.geometry.type === 'CylinderGeometry' && ch.rotation.z !== 0) ch.rotation.x = r.wheelSpin; });
+      }
+      if (ud.accessory) {
+        const a = ud.accessory;
+        if (a.userData.spin) a.userData.spin.rotation.z += dt * (6 + speed * 1.5);
+        if (a.userData.flag) {
+          const pos = a.userData.flag.geometry.attributes.position;
+          const b = a.userData.flagBase;
+          for (let i = 0; i < pos.count; i++) {
+            const bx = b[i * 3];
+            const k = (bx + 0.13) / 0.26;
+            pos.setZ(i, Math.sin(bx * 18 + this.time * (8 + speed)) * 0.05 * k * (0.4 + speed / 15));
+          }
+          pos.needsUpdate = true;
+        }
+      }
+      v.blob.position.set(x, 0.016, z);
+    }
+
+    // 相機
+    const pv = this.views[0];
+    if (!pv) return;
+    const ps = states[0];
+    const r = pv.r;
+    const speed = Math.hypot(r.vx, r.vz);
+    if (mode === 'race') {
+      const back = (this.portrait ? 3.9 : 3.2) + speed * 0.03;
+      const height = 1.7 + speed * 0.008;
+      // 相機朝向：跟隨椅子朝向但稍微平滑，漂移時看向速度方向
+      const velH = speed > 2 ? Math.atan2(r.vx, r.vz) : ps.h;
+      const targetH = lerpAngle(ps.h, velH, 0.35 * (r.driftAmount || 0) + 0.15);
+      if (this.camHeading === undefined || !this.camInit) this.camHeading = targetH;
+      this.camHeading = lerpAngle(this.camHeading, targetH, 1 - Math.exp(-dt * 5));
+      const fx = Math.sin(this.camHeading), fz = Math.cos(this.camHeading);
+      const desired = new THREE.Vector3(ps.x - fx * back, height, ps.z - fz * back);
+      const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 6, 0.75, ps.z + Math.cos(ps.h) * 6);
+      if (!this.camInit) {
+        this.camPos.copy(desired); this.camLook.copy(look); this.camInit = true;
+      } else {
+        this.camPos.lerp(desired, 1 - Math.exp(-dt * 9));
+        this.camLook.lerp(look, 1 - Math.exp(-dt * 12));
+      }
+      this.camera.position.copy(this.camPos);
+      if (this.shake > 0.001) {
+        this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.3;
+        this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.3;
+        this.shake *= Math.exp(-dt * 6);
+      }
+      this.camera.lookAt(this.camLook);
+      const targetFov = this.baseFov + Math.min(12, speed * 0.45);
+      this.camera.fov = lerp(this.camera.fov, targetFov, 1 - Math.exp(-dt * 3));
+      this.camera.updateProjectionMatrix();
+    }
+
+    // 陰影跟隨玩家
+    if (this.sun) {
+      const d = this.cfg.sun.dir;
+      this.sun.position.set(ps.x + d[0] * 30, d[1] * 30, ps.z + d[2] * 30);
+      this.sun.target.position.set(ps.x, 0, ps.z);
+    }
+  }
+
+  render() {
+    this.renderer.render(this.scene, this.camera);
+  }
+}

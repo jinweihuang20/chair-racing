@@ -1,0 +1,46 @@
+// 輸入層：鍵盤 + 觸控，輸出可序列化的 Input。
+import { emptyInput } from '../sim/inputs.js';
+
+export class Controls {
+  constructor(touchRoot) {
+    this.keys = new Set();
+    this.touch = { left: false, right: false, throttle: false, brake: false, drift: false };
+    this.touchRoot = touchRoot;
+    this.enabled = true;
+    this.onAnyKey = null;
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      this.keys.add(e.code);
+      if (this.onAnyKey) this.onAnyKey(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+    if (touchRoot) this.bindTouch(touchRoot);
+  }
+
+  bindTouch(root) {
+    const bind = (el, name) => {
+      const on = (e) => { e.preventDefault(); this.touch[name] = true; el.classList.add('active'); try { el.setPointerCapture(e.pointerId); } catch {} };
+      const off = (e) => { e.preventDefault(); this.touch[name] = false; el.classList.remove('active'); };
+      el.addEventListener('pointerdown', on);
+      el.addEventListener('pointerup', off);
+      el.addEventListener('pointercancel', off);
+      el.addEventListener('pointerleave', off);
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+    };
+    root.querySelectorAll('[data-touch]').forEach((el) => bind(el, el.dataset.touch));
+  }
+
+  getInput() {
+    if (!this.enabled) return emptyInput();
+    const k = this.keys, t = this.touch;
+    const inp = emptyInput();
+    const left = k.has('ArrowLeft') || k.has('KeyA') || t.left;
+    const right = k.has('ArrowRight') || k.has('KeyD') || t.right;
+    inp.steer = (right ? 1 : 0) - (left ? 1 : 0);
+    inp.throttle = (k.has('ArrowUp') || k.has('KeyW') || t.throttle) ? 1 : 0;
+    inp.brake = (k.has('ArrowDown') || k.has('KeyS') || t.brake) ? 1 : 0;
+    inp.drift = (k.has('Space') || k.has('ShiftLeft') || k.has('ShiftRight') || t.drift) ? 1 : 0;
+    return inp;
+  }
+}

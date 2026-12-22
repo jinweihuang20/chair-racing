@@ -1,0 +1,389 @@
+// 比賽模擬：固定時間步進、與渲染/輸入完全分離。
+// 狀態可序列化（getState / loadState），方便之後做多人同步、回放或除錯。
+
+import { Track, TRACKS } from './track.js';
+import { deriveStats, sanitizeCustom, DEFAULT_CUSTOM } from './chairs.js';
+import { sanitizeInput, emptyInput } from './inputs.js';
+import { aiInput } from './ai.js';
+
+export const FIXED_DT = 1 / 60;
+export const SIM_VERSION = 1;
+
+const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
+const AI_PRESETS = [
+  { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', riderColor: '#222226' },
+  { chairType: 'office', wheel: 'standard', material: 'mesh', color: '#2b2f36', accent: '#888888', accessory: 'cup', riderColor: '#b5483a' },
+  { chairType: 'folding', wheel: 'grip', material: 'plastic', color: '#d8d2c4', accent: '#555555', accessory: 'none', riderColor: '#3d6b4a' },
+  { chairType: 'gaming', wheel: 'standard', material: 'leather', color: '#1f3a6e', accent: '#c0c0c0', accessory: 'fan', riderColor: '#c9a23a' },
+  { chairType: 'office', wheel: 'racing', material: 'fabric', color: '#4a4a4f', accent: '#222222', accessory: 'none', riderColor: '#6a4a7a' },
+];
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function angDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return d;
+}
+
+// 可重現的偽隨機（多人時所有端可用相同種子）
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export class RaceWorld {
+  /**
+   * @param {object} config
+   * @param {string} config.trackId
+   * @param {Array<{id:string,name:string,isAI:boolean,custom:object}>} config.racers
+   * @param {number} [config.laps]
+   * @param {number} [config.seed]
+   */
+  constructor(config) {
+    this.config = JSON.parse(JSON.stringify(config));
+    const def = TRACKS[config.trackId] || TRACKS.office;
+    this.track = new Track(def);
+    this.laps = config.laps || def.laps;
+    this.seed = config.seed ?? 12345;
+    this.rng = mulberry32(this.seed);
+    this.tick = 0;
+    this.time = 0;           // 比賽時間（起步後）
+    this.phase = 'countdown'; // countdown | racing | finished
+    this.countdown = 3.6;
+    this.finishTimer = 0;
+    this.events = [];        // 本步產生的事件（碰撞、過檢查點…），渲染層可拿來播音效/特效
+    this.racers = config.racers.map((rc, i) => this.makeRacer(rc, i));
+    this.placeOnGrid();
+  }
+
+  static singlePlayerConfig({ trackId, custom, opponents = 5, seed }) {
+    const racers = [{ id: 'player', name: '你', isAI: false, custom: sanitizeCustom(custom || DEFAULT_CUSTOM) }];
+    for (let i = 0; i < opponents; i++) {
+      racers.push({ id: 'ai' + i, name: AI_NAMES[i % AI_NAMES.length], isAI: true, custom: sanitizeCustom(AI_PRESETS[i % AI_PRESETS.length]) });
+    }
+    return { trackId, racers, seed };
+  }
+
+  makeRacer(rc, i) {
+    const custom = sanitizeCustom(rc.custom);
+    const stats = deriveStats(custom);
+    return {
+      id: rc.id, index: i, name: rc.name, isAI: !!rc.isAI, custom, stats,
+      x: 0, z: 0, heading: 0, vx: 0, vz: 0,
+      // 視覺用的動態（由模擬計算，保持確定性）
+      yawVis: 0, lean: 0, pitch: 0, wobble: 0, wobbleV: 0, seatSpin: 0,
+      wheelSpin: 0, steerVis: 0,
+      // 賽程
+      s: 0, trackIndex: -1, trackLateral: 0, cpNext: 1, lap: 0, progress: 0,
+      lapStartTime: 0, lastLap: 0, bestLap: 0, finished: false, finishTime: 0, position: i + 1,
+      offTrack: false, hitWall: 0, collisionImpulse: 0, driftAmount: 0,
+      input: emptyInput(),
+      aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
+      aiLatAccel: 11 + this.rng() * 3, stuckTime: 0, wrongWay: false,
+    };
+  }
+
+  placeOnGrid() {
+    const t = this.track;
+    this.racers.forEach((r, i) => {
+      const row = Math.floor(i / 2), col = i % 2;
+      const s = t.length - 6 - row * 3.6;
+      const lat = (col === 0 ? -1 : 1) * t.halfWidth * 0.42;
+      const p = t.pointAtS(s, lat);
+      r.x = p.x; r.z = p.z; r.heading = p.heading;
+      const n = t.nearest(r.x, r.z);
+      r.s = n.s; r.trackIndex = n.index; r.trackLateral = n.lateral;
+      r.cpNext = 1; r.lap = 0;
+      r.progress = n.s - t.length; // 起跑線前為負
+    });
+    this.updatePositions();
+  }
+
+  /**
+   * 推進一個固定步。
+   * @param {Record<string, object>} inputsById 以 racer id 為鍵的輸入；AI 會忽略。
+   */
+  step(inputsById = {}) {
+    const dt = FIXED_DT;
+    this.events = [];
+    this.tick++;
+
+    if (this.phase === 'countdown') {
+      const before = Math.ceil(this.countdown - 0.6);
+      this.countdown -= dt;
+      const after = Math.ceil(this.countdown - 0.6);
+      if (after < before && after >= 0) this.events.push({ type: 'countdown', value: after });
+      if (this.countdown <= 0.6) {
+        this.phase = 'racing';
+        this.events.push({ type: 'go' });
+      }
+    } else if (this.phase === 'racing' || this.phase === 'finished') {
+      this.time += dt;
+    }
+
+    const locked = this.phase === 'countdown';
+    for (const r of this.racers) {
+      let inp;
+      if (locked) inp = emptyInput();
+      else if (r.finished) inp = { steer: 0, throttle: 0.5, brake: 0, drift: 0 }; // 完賽後自動巡航
+      else if (r.isAI) inp = aiInput(this, r);
+      else inp = inputsById[r.id];
+      r.input = sanitizeInput(inp);
+      this.integrate(r, dt);
+    }
+
+    this.resolveChairCollisions();
+    for (const r of this.racers) {
+      this.resolveTrackBounds(r);
+      this.updateProgress(r, dt);
+      this.updateVisualDynamics(r, dt);
+    }
+    this.updatePositions();
+
+    if (this.phase === 'racing') {
+      const player = this.racers.find((r) => !r.isAI);
+      const allDone = this.racers.every((r) => r.finished);
+      if (player && player.finished) this.finishTimer += dt;
+      if (allDone || (player && player.finished && this.finishTimer > 4)) {
+        this.phase = 'finished';
+        this.events.push({ type: 'raceEnd' });
+      }
+      if (!player && allDone) this.phase = 'finished';
+    }
+    return this.events;
+  }
+
+  integrate(r, dt) {
+    const st = r.stats;
+    const inp = r.input;
+    const fx = Math.sin(r.heading), fz = Math.cos(r.heading);
+    const rx = fz, rz = -fx; // 右側向量
+    let vf = r.vx * fx + r.vz * fz;
+    let vl = r.vx * rx + r.vz * rz;
+    const speed = Math.hypot(r.vx, r.vz);
+
+    // 路面：離開賽道的草地/邊緣會變慢
+    const surfaceGrip = r.offTrack ? 0.55 : 1;
+
+    // 油門
+    if (inp.throttle > 0 && vf >= -0.5) {
+      const ratio = clamp(vf / st.maxSpeed, 0, 1.2);
+      const a = st.accel * (1 - ratio * ratio * 0.85) * surfaceGrip;
+      vf += inp.throttle * a * dt;
+    }
+    // 煞車 / 倒車
+    if (inp.brake > 0) {
+      if (vf > 0.3) vf -= inp.brake * st.brake * dt;
+      else vf -= inp.brake * st.accel * 0.45 * dt; // 倒車
+    }
+    vf = Math.max(vf, -5);
+
+    // 阻力
+    const drag = 0.35 + (r.offTrack ? 1.6 : 0);
+    vf -= vf * drag * dt * (inp.throttle > 0 ? 0.35 : 1);
+    if (inp.throttle === 0 && inp.brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 1.2 * dt);
+    const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.6 : 1);
+    if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
+
+    // 轉向
+    const speedFactor = clamp(Math.abs(vf) / 6, 0, 1) * (1 - 0.35 * clamp(Math.abs(vf) / st.maxSpeed, 0, 1));
+    const dir = vf >= 0 ? 1 : -1;
+    const drifting = inp.drift && speed > 6;
+    const turnMul = drifting ? 1.45 : 1;
+    const targetYaw = inp.steer * st.turnRate * speedFactor * dir * turnMul;
+    r.yawRate = (r.yawRate || 0) + (targetYaw - (r.yawRate || 0)) * Math.min(1, (drifting ? 7 : 10) * dt);
+    r.heading += r.yawRate * dt;
+
+    // 側向抓地（漂移時降低）
+    let grip = drifting ? st.driftGrip : st.grip;
+    grip *= surfaceGrip;
+    // 重新以新朝向計算側向速度（轉向會把前進速度轉成側滑）
+    const nfx = Math.sin(r.heading), nfz = Math.cos(r.heading);
+    const nrx = nfz, nrz = -nfx;
+    const wvx = fx * vf + rx * vl, wvz = fz * vf + rz * vl;
+    vf = wvx * nfx + wvz * nfz;
+    vl = wvx * nrx + wvz * nrz;
+    vl *= Math.exp(-grip * dt);
+
+    r.vx = nfx * vf + nrx * vl;
+    r.vz = nfz * vf + nrz * vl;
+    r.x += r.vx * dt;
+    r.z += r.vz * dt;
+
+    r.vf = vf; r.vl = vl;
+    r.driftAmount = clamp(Math.abs(vl) / 4, 0, 1);
+    r.steerVis += (inp.steer - r.steerVis) * Math.min(1, 10 * dt);
+    r.wheelSpin += vf * dt * 8;
+    r.ax = (vf - (r.prevVf || 0)) / dt;
+    r.prevVf = vf;
+  }
+
+  resolveChairCollisions() {
+    const rs = this.racers;
+    for (let i = 0; i < rs.length; i++) {
+      for (let j = i + 1; j < rs.length; j++) {
+        const a = rs[i], b = rs[j];
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const minD = a.stats.radius + b.stats.radius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= minD * minD || d2 === 0) continue;
+        const d = Math.sqrt(d2);
+        const nx = dx / d, nz = dz / d;
+        const overlap = minD - d;
+        const ma = a.stats.mass, mb = b.stats.mass, mt = ma + mb;
+        a.x -= nx * overlap * (mb / mt); a.z -= nz * overlap * (mb / mt);
+        b.x += nx * overlap * (ma / mt); b.z += nz * overlap * (ma / mt);
+        const rvx = b.vx - a.vx, rvz = b.vz - a.vz;
+        const vn = rvx * nx + rvz * nz;
+        if (vn < 0) {
+          const e = 0.45;
+          const jImp = (-(1 + e) * vn) / (1 / ma + 1 / mb);
+          a.vx -= (jImp / ma) * nx; a.vz -= (jImp / ma) * nz;
+          b.vx += (jImp / mb) * nx; b.vz += (jImp / mb) * nz;
+          const impact = Math.abs(vn);
+          if (impact > 1.2) {
+            a.collisionImpulse = Math.max(a.collisionImpulse, impact);
+            b.collisionImpulse = Math.max(b.collisionImpulse, impact);
+            a.wobbleV += impact * 1.2 / ma; b.wobbleV += impact * 1.2 / mb;
+            this.events.push({ type: 'collision', a: a.id, b: b.id, impulse: impact, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
+          }
+        }
+      }
+    }
+  }
+
+  resolveTrackBounds(r) {
+    const t = this.track;
+    const n = t.nearest(r.x, r.z, r.trackIndex);
+    r.trackIndex = n.index;
+    r.s = n.s;
+    r.trackLateral = n.lateral;
+    const limit = t.halfWidth + 0.9 - r.stats.radius * 0.3; // 護欄內側（含路肩）
+    r.offTrack = Math.abs(n.lateral) > t.halfWidth + 0.2;
+    if (Math.abs(n.lateral) > limit) {
+      const p = t.pointAtS(n.s);
+      const sign = Math.sign(n.lateral);
+      const push = Math.abs(n.lateral) - limit;
+      r.x -= p.nx * sign * push;
+      r.z -= p.nz * sign * push;
+      const vn = r.vx * p.nx * sign + r.vz * p.nz * sign;
+      if (vn > 0) {
+        r.vx -= 1.35 * vn * p.nx * sign;
+        r.vz -= 1.35 * vn * p.nz * sign;
+        // 沿牆摩擦（輕微）
+        r.vx *= 0.998; r.vz *= 0.998;
+        if (vn > 1.5) {
+          r.hitWall = vn;
+          r.wobbleV += vn * 0.8;
+          this.events.push({ type: 'wall', id: r.id, impulse: vn, x: r.x, z: r.z });
+        }
+      }
+      r.trackLateral = limit * sign;
+    }
+  }
+
+  updateProgress(r, dt) {
+    const t = this.track;
+    const cpLen = t.length / t.checkpointCount;
+    // 下一個檢查點的弧長
+    const cpS = (r.cpNext * cpLen) % t.length;
+    let ds = r.s - cpS;
+    ds = ((ds % t.length) + t.length) % t.length;
+    // 剛通過檢查點：s 位於檢查點之後一小段內
+    if (ds < cpLen * 0.5 && !r.finished) {
+      if (r.cpNext === 0) {
+        // 通過終點線
+        r.lap += 1;
+        const lapTime = this.time - r.lapStartTime;
+        if (r.lap > 1) {
+          r.lastLap = lapTime;
+          if (!r.bestLap || lapTime < r.bestLap) r.bestLap = lapTime;
+        }
+        r.lapStartTime = this.time;
+        this.events.push({ type: 'lap', id: r.id, lap: r.lap });
+        if (r.lap >= this.laps) {
+          r.finished = true;
+          r.finishTime = this.time;
+          this.events.push({ type: 'finish', id: r.id, time: this.time });
+        }
+      } else {
+        this.events.push({ type: 'checkpoint', id: r.id, cp: r.cpNext });
+      }
+      r.cpNext = (r.cpNext + 1) % t.checkpointCount;
+    }
+    // 進度：完成圈數 * 長度 + s（起跑前 s 接近 length，progress 為負）
+    let prog = r.lap * t.length + r.s;
+    // 若剛倒退跨越終點線造成 s 跳動，保持連續
+    if (r.lap === 0 && r.s > t.length * 0.5) prog -= t.length;
+    r.progress = prog;
+
+    const speed = Math.hypot(r.vx, r.vz);
+    if (this.phase === 'racing' && !r.finished && speed < 1.2) r.stuckTime += dt; else r.stuckTime = Math.max(0, r.stuckTime - dt * 2);
+    const moveHeading = Math.atan2(r.vx, r.vz);
+    const p = t.pointAtS(r.s);
+    r.wrongWay = speed > 2 && Math.cos(angDiff(moveHeading, p.heading)) < -0.3;
+  }
+
+  updateVisualDynamics(r, dt) {
+    // 椅面慣性旋轉：椅子轉向時，椅面因為慣性稍微落後
+    const yaw = r.yawRate || 0;
+    r.seatSpin += (-yaw * 0.12 - r.seatSpin) * Math.min(1, 6 * dt);
+    // 側傾：離心力讓騎士往彎外傾
+    const latAcc = yaw * (r.vf || 0);
+    const targetLean = clamp(-latAcc * 0.012, -0.22, 0.22);
+    r.lean += (targetLean - r.lean) * Math.min(1, 6 * dt);
+    // 前後傾：加速後仰、煞車前傾
+    const ax = clamp(r.ax || 0, -30, 30);
+    const targetPitch = clamp(-ax * 0.006, -0.12, 0.14);
+    r.pitch += (targetPitch - r.pitch) * Math.min(1, 7 * dt);
+    // 彈簧晃動
+    const k = 60, c = 6.5;
+    const drive = -yaw * (r.vf || 0) * 0.004 + (r.driftAmount || 0) * Math.sin(this.time * 23 + r.index) * 0.05;
+    r.wobbleV += (-k * (r.wobble - drive) - c * r.wobbleV) * dt;
+    r.wobble += r.wobbleV * dt;
+    r.wobble = clamp(r.wobble, -0.3, 0.3);
+    r.collisionImpulse *= Math.exp(-6 * dt);
+    r.hitWall *= Math.exp(-6 * dt);
+  }
+
+  updatePositions() {
+    const order = [...this.racers].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishTime - b.finishTime;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.progress - a.progress;
+    });
+    order.forEach((r, i) => { r.position = i + 1; });
+  }
+
+  getStandings() {
+    return [...this.racers].sort((a, b) => a.position - b.position);
+  }
+
+  // ---- 序列化 ----
+  getState() {
+    return {
+      v: SIM_VERSION,
+      tick: this.tick, time: this.time, phase: this.phase, countdown: this.countdown, finishTimer: this.finishTimer,
+      racers: this.racers.map((r) => {
+        const { stats, custom, input, ...rest } = r;
+        return { ...rest, input: { ...input } };
+      }),
+    };
+  }
+
+  loadState(state) {
+    this.tick = state.tick; this.time = state.time; this.phase = state.phase;
+    this.countdown = state.countdown; this.finishTimer = state.finishTimer;
+    for (const rs of state.racers) {
+      const r = this.racers.find((x) => x.id === rs.id);
+      if (r) Object.assign(r, rs, { input: { ...rs.input } });
+    }
+  }
+}
