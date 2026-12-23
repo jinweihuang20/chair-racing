@@ -1,0 +1,632 @@
+import crypto from 'node:crypto';
+import { RaceWorld, AI_NAMES, AI_PRESETS } from '../src/sim/world.js';
+import { TRACKS, isOpenTrack, normalizeDirection } from '../src/sim/track.js';
+import { sanitizeCustom } from '../src/sim/chairs.js';
+import { sanitizeInput, emptyInput } from '../src/sim/inputs.js';
+import { playerIdKey } from '../src/sim/playerId.js';
+import {
+  SNAPSHOT_EVERY_TICKS,
+  DEFAULT_MAX_PLAYERS,
+  MIN_MAX_PLAYERS,
+  MAX_MAX_PLAYERS,
+  ALLOWED_LAPS,
+  ROOM_NAME_MAX,
+  RECONNECT_GRACE_MS,
+  FINISH_GRACE_SEC,
+} from './config.js';
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MAX_INPUT_QUEUE = 16;
+
+function decodeInput(raw) {
+  if (Array.isArray(raw)) {
+    return sanitizeInput({ leftFoot: raw[0], rightFoot: raw[1], brake: raw[2], drift: raw[3] });
+  }
+  return sanitizeInput(raw);
+}
+
+function isNewerSeq(seq, prev) {
+  return seq > prev || (prev - seq > 10000);
+}
+const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
+
+export function generateRoomCode(existingCodes) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    let code = '';
+    for (let i = 0; i < 5; i++) {
+      code += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+    }
+    if (!existingCodes.has(code)) return code;
+  }
+  return crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 6);
+}
+
+export function sanitizeRoomName(raw, fallback) {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(CONTROL_RE, '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return fallback;
+  return [...cleaned].slice(0, ROOM_NAME_MAX).join('');
+}
+
+export class GameRoom {
+  constructor({ code, number, name, hostPlayer, trackId = 'office', direction = 'forward', laps, maxPlayers = DEFAULT_MAX_PLAYERS, aiFill = true, isPublic = true, onChange, onEmpty }) {
+    this.code = code;
+    this.number = number;
+    this.trackId = TRACKS[trackId] ? trackId : 'office';
+    this.laps = ALLOWED_LAPS.includes(Number(laps)) ? Number(laps) : TRACKS[this.trackId].laps;
+    this.direction = normalizeDirection(this.trackId, direction);
+    if (isOpenTrack(this.trackId)) this.laps = 1; // 單程賽道固定跑一趟
+    this.maxPlayers = Math.max(MIN_MAX_PLAYERS, Math.min(MAX_MAX_PLAYERS, Number(maxPlayers) || DEFAULT_MAX_PLAYERS));
+    this.aiFill = aiFill !== false;
+    this.isPublic = isPublic !== false;
+    this.name = sanitizeRoomName(name, `${hostPlayer.name} 的房間`);
+    this.phase = 'lobby'; // lobby | racing | results
+    this.players = [];
+    this.world = null;
+    this.raceConfig = null;
+    this.lastActivity = Date.now();
+    this.createdAt = Date.now();
+    this.tickCounter = 0;
+    this.lastStandings = null;
+    this.onChange = onChange;
+    this.onEmpty = onEmpty;
+
+    this.addPlayerInternal(hostPlayer, true);
+  }
+
+  get host() {
+    return this.players.find((p) => p.isHost) || this.players[0] || null;
+  }
+
+  get connectedCount() {
+    return this.players.filter((p) => p.connected).length;
+  }
+
+  get playerCount() {
+    return this.players.length;
+  }
+
+  get isFull() {
+    return this.players.length >= this.maxPlayers;
+  }
+
+  get isJoinable() {
+    return this.phase === 'lobby' && !this.isFull;
+  }
+
+  hasNameKey(key, excludePlayerId = null) {
+    return this.players.some((p) => p.id !== excludePlayerId && p.nameKey === key);
+  }
+
+  touch() {
+    this.lastActivity = Date.now();
+  }
+
+  addPlayerInternal(info, isHost = false) {
+    const slot = {
+      id: info.id || `p_${crypto.randomBytes(4).toString('hex')}`,
+      token: info.token || crypto.randomBytes(16).toString('hex'),
+      name: info.name,
+      nameKey: playerIdKey(info.name),
+      custom: sanitizeCustom(info.custom),
+      ready: isHost ? true : false,
+      isHost,
+      connected: true,
+      disconnectedAt: 0,
+      ws: info.ws,
+      lastInput: emptyInput(),
+      inputQueue: [],
+      inputSeq: 0, // 最後收到的 seq
+      ackedSeq: 0, // 伺服器實際已模擬完成的 seq
+      pingMs: 0,
+      joinedAt: Date.now(),
+    };
+    this.players.push(slot);
+    this.touch();
+    return slot;
+  }
+
+  addPlayer(info) {
+    if (this.phase !== 'lobby') return { ok: false, code: 'RACE_IN_PROGRESS', message: '比賽已經開始，請選擇其他房間或等本場結束' };
+    if (this.isFull) return { ok: false, code: 'ROOM_FULL', message: '此房間已滿' };
+    const key = playerIdKey(info.name);
+    if (this.hasNameKey(key)) {
+      return { ok: false, code: 'DUPLICATE_NAME', message: `此房間已有相同遊戲 ID「${info.name}」，請更換後再加入` };
+    }
+    const slot = this.addPlayerInternal(info, false);
+    this.broadcast({ type: 'player_notice', code: 'JOIN', text: `${slot.name} 加入了房間` }, slot.id);
+    this.broadcastRoomState();
+    this.onChange?.();
+    return { ok: true, player: slot };
+  }
+
+  reconnectPlayer(playerId, token, ws) {
+    const slot = this.players.find((p) => p.id === playerId && p.token === token);
+    if (!slot) return { ok: false, code: 'RECONNECT_FAILED', message: '無法恢復連線，房間或身分已失效' };
+    if (slot.ws && slot.ws !== ws) {
+      try { slot.ws.close(4001, 'replaced'); } catch { /* ignore */ }
+    }
+    slot.ws = ws;
+    slot.connected = true;
+    slot.disconnectedAt = 0;
+    slot.lastInput = emptyInput();
+    slot.inputQueue = [];
+    slot.inputSeq = 0;
+    slot.ackedSeq = 0;
+    this.touch();
+
+    if (this.phase === 'racing' && this.world) {
+      const r = this.world.racers.find((x) => x.id === slot.id);
+      if (r) {
+        r.isAI = false;
+        r.disconnected = false;
+      }
+    }
+
+    this.broadcast({ type: 'player_notice', code: 'RECONNECT', text: `${slot.name} 已重新連線` }, slot.id);
+    this.sendTo(slot, {
+      type: 'room_joined',
+      code: this.code,
+      playerId: slot.id,
+      token: slot.token,
+      reconnected: true,
+      room: this.toPublicState(),
+    });
+    if (this.phase === 'racing' && this.world && this.raceConfig) {
+      this.sendTo(slot, {
+        type: 'race_start',
+        config: this.raceConfig,
+        seed: this.raceConfig.seed,
+        yourId: slot.id,
+        state: this.world.getNetState(),
+        resumed: true,
+      });
+    } else if (this.phase === 'results' && this.lastStandings) {
+      this.sendTo(slot, {
+        type: 'race_end',
+        standings: this.lastStandings,
+        room: this.toPublicState(),
+      });
+    }
+    this.broadcastRoomState();
+    this.onChange?.();
+    return { ok: true, player: slot };
+  }
+
+  handleDisconnect(playerId, ws) {
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot) return;
+    if (slot.ws && slot.ws !== ws) return; // 舊連線已被取代
+    slot.ws = null;
+    slot.connected = false;
+    slot.disconnectedAt = Date.now();
+    slot.lastInput = emptyInput();
+    slot.inputQueue = [];
+    this.touch();
+
+    if (this.phase === 'racing' && this.world) {
+      const r = this.world.racers.find((x) => x.id === slot.id);
+      if (r) {
+        r.isAI = true;
+        r.disconnected = true;
+      }
+      this.broadcast({ type: 'player_notice', code: 'DISCONNECT', text: `${slot.name} 暫時離線，由 AI 暫代駕駛` });
+    } else {
+      this.broadcast({ type: 'player_notice', code: 'DISCONNECT', text: `${slot.name} 暫時斷線` });
+    }
+
+    // 全部斷線且在非比賽中，等寬限時間後再移除（或立即讓位檢查在 sweep 中處理）
+    if (this.phase !== 'racing' && this.connectedCount === 0) {
+      // 保留寬限時間讓手機重整重連
+    }
+    this.broadcastRoomState();
+    this.onChange?.();
+  }
+
+  removePlayer(playerId, reason = 'LEAVE') {
+    const idx = this.players.findIndex((p) => p.id === playerId);
+    if (idx === -1) return;
+    const [removed] = this.players.splice(idx, 1);
+    removed.ws = null;
+    this.touch();
+
+    if (this.phase === 'racing' && this.world) {
+      const r = this.world.racers.find((x) => x.id === removed.id);
+      if (r) {
+        r.isAI = true;
+        r.disconnected = true;
+      }
+    }
+
+    if (this.players.length === 0) {
+      this.world = null;
+      this.onEmpty?.(this.code);
+      return;
+    }
+
+    if (removed.isHost) {
+      this.promoteNextHost();
+    }
+
+    if (reason === 'LEAVE') {
+      this.broadcast({ type: 'player_notice', code: 'LEAVE', text: `${removed.name} 離開了房間` });
+    }
+    this.broadcastRoomState();
+    this.onChange?.();
+  }
+
+  promoteNextHost() {
+    for (const p of this.players) p.isHost = false;
+    const candidate = this.players.find((p) => p.connected) || this.players[0];
+    if (!candidate) return;
+    candidate.isHost = true;
+    candidate.ready = true;
+    this.broadcast({ type: 'player_notice', code: 'HOST_CHANGE', text: `房主已移交給 ${candidate.name}` });
+  }
+
+  sweepDisconnected(now) {
+    let changed = false;
+    // 在大廳/結算時，移除斷線超過寬限期的玩家；比賽中先保留名額給 AI 代駕直到比賽結束
+    if (this.phase !== 'racing') {
+      const expired = this.players.filter((p) => !p.connected && now - p.disconnectedAt > RECONNECT_GRACE_MS);
+      for (const p of expired) {
+        this.removePlayer(p.id, 'TIMEOUT');
+        changed = true;
+      }
+    } else if (this.connectedCount === 0) {
+      // 比賽中所有人都已斷線且超過寬限期，直接結束並清理房間
+      const allExpired = this.players.every((p) => !p.connected && now - p.disconnectedAt > RECONNECT_GRACE_MS);
+      if (allExpired) {
+        this.players = [];
+        this.world = null;
+        this.onEmpty?.(this.code);
+        return true;
+      }
+    }
+    return changed;
+  }
+
+  setReady(playerId, ready) {
+    if (this.phase !== 'lobby') return;
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot || slot.isHost) return;
+    slot.ready = !!ready;
+    this.touch();
+    this.broadcastRoomState();
+    this.onChange?.();
+  }
+
+  updateProfile(playerId, { name, custom }) {
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot) return { ok: false, code: 'NOT_IN_ROOM', message: '不在此房間中' };
+    if (this.phase === 'racing') return { ok: false, code: 'RACE_IN_PROGRESS', message: '比賽進行中無法修改資料' };
+    let changed = false;
+    if (typeof name === 'string') {
+      const key = playerIdKey(name);
+      if (this.hasNameKey(key, slot.id)) {
+        return { ok: false, code: 'DUPLICATE_NAME', message: `此房間已有相同遊戲 ID「${name}」` };
+      }
+      if (slot.name !== name) {
+        const old = slot.name;
+        slot.name = name;
+        slot.nameKey = key;
+        this.broadcast({ type: 'player_notice', code: 'RENAME', text: `${old} 更名為 ${name}` });
+        changed = true;
+      }
+    }
+    if (custom && typeof custom === 'object') {
+      slot.custom = sanitizeCustom(custom);
+      changed = true;
+    }
+    if (changed) {
+      this.touch();
+      this.broadcastRoomState();
+      this.onChange?.();
+    }
+    return { ok: true };
+  }
+
+  updateSettings(playerId, settings) {
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot || !slot.isHost) return { ok: false, code: 'NOT_HOST', message: '只有房主可以變更房間設定' };
+    if (this.phase === 'racing') return { ok: false, code: 'RACE_IN_PROGRESS', message: '比賽進行中無法變更設定' };
+
+    if (settings.trackId && TRACKS[settings.trackId]) this.trackId = settings.trackId;
+    if (settings.direction !== undefined) this.direction = settings.direction === 'reverse' ? 'reverse' : 'forward';
+    this.direction = normalizeDirection(this.trackId, this.direction);
+    if (settings.laps !== undefined && ALLOWED_LAPS.includes(Number(settings.laps))) this.laps = Number(settings.laps);
+    if (isOpenTrack(this.trackId)) this.laps = 1;
+    if (typeof settings.aiFill === 'boolean') this.aiFill = settings.aiFill;
+    if (typeof settings.isPublic === 'boolean') this.isPublic = settings.isPublic;
+    if (typeof settings.name === 'string') this.name = sanitizeRoomName(settings.name, this.name);
+    if (settings.maxPlayers !== undefined) {
+      const req = Math.max(MIN_MAX_PLAYERS, Math.min(MAX_MAX_PLAYERS, Number(settings.maxPlayers) || this.maxPlayers));
+      this.maxPlayers = Math.max(this.players.length, req);
+    }
+    this.touch();
+    this.broadcastRoomState();
+    this.onChange?.();
+    return { ok: true };
+  }
+
+  startRace(playerId, { allowFromResults = false } = {}) {
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot || !slot.isHost) return { ok: false, code: 'NOT_HOST', message: '只有房主可以開始比賽' };
+    if (this.phase === 'racing') return { ok: false, code: 'ALREADY_RACING', message: '比賽正在進行中' };
+    if (!allowFromResults && this.phase !== 'lobby') return { ok: false, code: 'INVALID_STATE', message: '目前狀態無法開始比賽' };
+
+    // 清理已經離線逾時的玩家
+    const activePlayers = this.players.filter((p) => p.connected);
+    if (activePlayers.length === 0) return { ok: false, code: 'EMPTY', message: '沒有連線中的玩家' };
+    if (!this.aiFill && activePlayers.length < 2) {
+      return { ok: false, code: 'NEED_PLAYERS', message: '未開啟 AI 補位時，至少需要 2 位玩家才能開賽' };
+    }
+    const notReady = activePlayers.filter((p) => !p.isHost && !p.ready);
+    if (!allowFromResults && notReady.length > 0) {
+      return { ok: false, code: 'NOT_READY', message: `還有 ${notReady.length} 位玩家尚未準備` };
+    }
+
+    // 移除在大廳中已斷線的人（比賽由在線玩家開賽）
+    this.players = activePlayers;
+    const racers = this.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      isAI: false,
+      isBotFill: false,
+      custom: sanitizeCustom(p.custom),
+    }));
+
+    if (this.aiFill) {
+      const targetCount = Math.min(8, Math.max(this.maxPlayers, racers.length));
+      const aiNeeded = Math.max(0, Math.min(targetCount, 8) - racers.length);
+      for (let i = 0; i < aiNeeded; i++) {
+        racers.push({
+          id: `ai${i}`,
+          name: AI_NAMES[i % AI_NAMES.length],
+          isAI: true,
+          isBotFill: true,
+          custom: sanitizeCustom(AI_PRESETS[i % AI_PRESETS.length]),
+        });
+      }
+    }
+
+    const seed = crypto.randomInt(1, 0x7fffffff);
+    this.raceConfig = {
+      trackId: this.trackId,
+      direction: this.direction,
+      laps: this.laps,
+      seed,
+      multiplayer: true,
+      finishGrace: FINISH_GRACE_SEC,
+      racers,
+    };
+    this.world = new RaceWorld(this.raceConfig);
+    this.phase = 'racing';
+    this.tickCounter = 0;
+    this.lastStandings = null;
+    for (const p of this.players) {
+      p.lastInput = emptyInput();
+      p.inputQueue = [];
+      p.inputSeq = 0;
+      p.ackedSeq = 0;
+    }
+    this.touch();
+
+    const initialState = this.world.getNetState();
+    for (const p of this.players) {
+      this.sendTo(p, {
+        type: 'race_start',
+        config: this.raceConfig,
+        seed,
+        yourId: p.id,
+        state: initialState,
+      });
+    }
+    this.broadcastRoomState();
+    this.onChange?.();
+    return { ok: true };
+  }
+
+  returnToLobby(playerId) {
+    const slot = this.players.find((p) => p.id === playerId);
+    if (this.phase === 'lobby') return { ok: true };
+    // 允許房主從結算畫面帶全員回大廳
+    if (!slot || !slot.isHost) return { ok: false, code: 'NOT_HOST', message: '只有房主可以帶大家回到大廳' };
+    if (this.phase !== 'results') return { ok: false, code: 'INVALID_STATE', message: '比賽尚未結束' };
+
+    this.phase = 'lobby';
+    this.world = null;
+    this.raceConfig = null;
+    this.lastStandings = null;
+    // 移除結算期間已斷線的玩家
+    this.players = this.players.filter((p) => p.connected);
+    if (this.players.length === 0) {
+      this.onEmpty?.(this.code);
+      return { ok: true };
+    }
+    if (!this.players.some((p) => p.isHost)) this.promoteNextHost();
+    for (const p of this.players) {
+      p.ready = p.isHost;
+      p.lastInput = emptyInput();
+      p.inputQueue = [];
+      p.inputSeq = 0;
+      p.ackedSeq = 0;
+    }
+    this.touch();
+    this.broadcast({ type: 'returned_to_lobby', room: this.toPublicState() });
+    this.broadcastRoomState();
+    this.onChange?.();
+    return { ok: true };
+  }
+
+  setInput(playerId, seq, input, batch = null) {
+    if (this.phase !== 'racing' || !this.world) return;
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot || !slot.connected) return;
+    if (this.world.phase !== 'racing') {
+      // 倒數階段不累積輸入佇列
+      return;
+    }
+
+    if (Array.isArray(batch) && batch.length > 0) {
+      const limit = Math.min(batch.length, MAX_INPUT_QUEUE);
+      const slice = batch.length > limit ? batch.slice(batch.length - limit) : batch;
+      for (const item of slice) {
+        if (!item) continue;
+        const s = Number(item.s) | 0;
+        if (s <= 0) continue;
+        if (!isNewerSeq(s, slot.inputSeq)) continue;
+        slot.inputSeq = s;
+        slot.inputQueue.push({ seq: s, input: decodeInput(item.i) });
+      }
+    } else {
+      // 向下相容舊客戶端（僅送單筆 { seq, input }）
+      const cleanSeq = Number(seq) | 0;
+      const cleanInput = decodeInput(input);
+      if (cleanSeq > 0 && isNewerSeq(cleanSeq, slot.inputSeq)) {
+        slot.inputSeq = cleanSeq;
+        slot.inputQueue.push({ seq: cleanSeq, input: cleanInput });
+      } else {
+        slot.lastInput = cleanInput;
+      }
+    }
+
+    // 防止輸入佇列無限累積造成延遲上升；丟棄過舊項目時同步推進 ackedSeq
+    while (slot.inputQueue.length > MAX_INPUT_QUEUE) {
+      const dropped = slot.inputQueue.shift();
+      slot.lastInput = dropped.input;
+      if (isNewerSeq(dropped.seq, slot.ackedSeq)) slot.ackedSeq = dropped.seq;
+    }
+    this.touch();
+  }
+
+  step() {
+    if (this.phase !== 'racing' || !this.world) return;
+    const inputsById = {};
+    const racing = this.world.phase === 'racing';
+    for (const p of this.players) {
+      if (!p.connected) continue;
+      if (!racing) {
+        p.inputQueue.length = 0;
+        p.lastInput = emptyInput();
+        inputsById[p.id] = p.lastInput;
+        continue;
+      }
+      if (p.inputQueue.length > 0) {
+        const next = p.inputQueue.shift();
+        p.lastInput = next.input;
+        if (isNewerSeq(next.seq, p.ackedSeq)) p.ackedSeq = next.seq;
+      }
+      inputsById[p.id] = p.lastInput;
+    }
+    const events = this.world.step(inputsById);
+    this.tickCounter++;
+
+    if (events.length) {
+      this.pendingEvents = (this.pendingEvents || []).concat(
+        events.filter((e) => e.type !== 'push').slice(0, 16)
+      );
+    }
+
+    if (this.world.phase === 'finished') {
+      this.finishRace();
+      return;
+    }
+
+    if (this.tickCounter % SNAPSHOT_EVERY_TICKS === 0) {
+      const ack = {};
+      for (const p of this.players) ack[p.id] = p.ackedSeq;
+      this.broadcast({
+        type: 'state',
+        s: this.world.getNetState(),
+        ev: this.pendingEvents || [],
+        ack,
+      });
+      this.pendingEvents = [];
+    }
+  }
+
+  finishRace() {
+    this.phase = 'results';
+    const standings = this.world.getStandings().map((r) => ({
+      id: r.id,
+      name: r.name,
+      isAI: r.isAI,
+      isBotFill: r.isBotFill,
+      disconnected: r.disconnected,
+      position: r.position,
+      finished: r.finished,
+      finishTime: r.finishTime,
+      bestLap: r.bestLap,
+      custom: r.custom,
+    }));
+    this.lastStandings = standings;
+    // 先送最後一次狀態確保所有客戶端一致進入 finished
+    const ack = {};
+    for (const p of this.players) ack[p.id] = p.ackedSeq;
+    this.broadcast({ type: 'state', s: this.world.getNetState(), ev: [{ type: 'raceEnd' }], ack });
+    this.broadcast({ type: 'race_end', standings, room: this.toPublicState() });
+    this.world = null;
+    this.pendingEvents = [];
+    this.touch();
+    this.onChange?.();
+  }
+
+  toSummary() {
+    const h = this.host;
+    return {
+      code: this.code,
+      number: this.number,
+      name: this.name,
+      hostId: h ? h.id : null,
+      hostName: h ? h.name : '',
+      trackId: this.trackId,
+      direction: this.direction,
+      laps: this.laps,
+      playerCount: this.players.length,
+      maxPlayers: this.maxPlayers,
+      aiFill: this.aiFill,
+      phase: this.phase,
+      isFull: this.isFull,
+      isJoinable: this.isJoinable,
+      isPublic: this.isPublic,
+    };
+  }
+
+  toPublicState() {
+    const h = this.host;
+    return {
+      ...this.toSummary(),
+      players: this.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        custom: p.custom,
+        ready: p.ready,
+        isHost: p.isHost,
+        connected: p.connected,
+        pingMs: p.pingMs,
+      })),
+    };
+  }
+
+  sendTo(slot, msg) {
+    if (!slot || !slot.ws || slot.ws.readyState !== 1) return;
+    try {
+      slot.ws.send(JSON.stringify(msg));
+    } catch { /* ignore send error */ }
+  }
+
+  broadcast(msg, excludePlayerId = null) {
+    const payload = JSON.stringify(msg);
+    for (const p of this.players) {
+      if (excludePlayerId && p.id === excludePlayerId) continue;
+      if (p.ws && p.ws.readyState === 1) {
+        try { p.ws.send(payload); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  broadcastRoomState() {
+    this.broadcast({ type: 'room_state', room: this.toPublicState() });
+  }
+}

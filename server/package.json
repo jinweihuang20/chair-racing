@@ -1,0 +1,16 @@
+{
+  "name": "chair-racing-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "椅子賽車 多人連線權威伺服器（Node.js + WebSocket，與前端共用 src/sim 模擬核心）",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
