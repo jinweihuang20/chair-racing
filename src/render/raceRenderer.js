@@ -235,8 +235,9 @@ export class RaceRenderer {
         z = lerp(v.prev.z, r.z, alpha);
         h = lerpAngle(v.prev.heading, r.heading, alpha);
       }
+      let off = null;
       if (this.getRenderOffset && mode !== 'results') {
-        const off = this.getRenderOffset(r.id);
+        off = this.getRenderOffset(r.id);
         if (off) { x += off.x; z += off.z; h += off.h; }
       }
       states.push({ x, z, h });
@@ -270,15 +271,19 @@ export class RaceRenderer {
         ud.lean.rotation.z = 0;
         ud.lean.rotation.x = 0;
         const swayK = ud.swayFactor ?? 1;
+        const lean = r.lean + (off?.lean || 0);
+        const pitch = r.pitch + (off?.pitch || 0);
+        const wobble = r.wobble + (off?.wobble || 0);
+        const seatSpin = r.seatSpin + (off?.seatSpin || 0);
         if (ud.sway) {
-          ud.sway.rotation.z = -(r.lean + r.wobble) * swayK;
-          ud.sway.rotation.x = -(r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
+          ud.sway.rotation.z = -(lean + wobble) * swayK;
+          ud.sway.rotation.x = -(pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
         }
-        ud.swivel.rotation.y = r.seatSpin;
+        ud.swivel.rotation.y = seatSpin;
         if (ud.rider) {
           const upper = ud.rider.userData.upper;
-          upper.rotation.z = -(r.lean + r.wobble) * 0.8 * swayK;
-          upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
+          upper.rotation.z = -(lean + wobble) * 0.8 * swayK;
+          upper.rotation.x = -pitch * 1.3 + this.pushLean(r);
           if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
           if (ud.rider.userData.keepFeetAboveFloor) ud.rider.userData.keepFeetAboveFloor();
         }

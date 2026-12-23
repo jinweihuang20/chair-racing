@@ -504,10 +504,11 @@ export class RaceWorld {
     }
   }
 
-  // 精簡網路快照（20 Hz 廣播用，數值適度四捨五入降低頻寬）
+  // 精簡網路快照（20 Hz 廣播用，數值適度四捨五入降低頻寬；尾部欄位 46..50 向下相容）
   getNetState() {
     const r2 = (v) => Math.round((v || 0) * 100) / 100;
     const r3 = (v) => Math.round((v || 0) * 1000) / 1000;
+    const r4 = (v) => Math.round((v || 0) * 10000) / 10000;
     return {
       t: this.tick,
       tm: r3(this.time),
@@ -516,19 +517,21 @@ export class RaceWorld {
       ft: r2(this.finishTimer),
       rs: this.racers.map((r) => [
         r.id,
-        r3(r.x), r3(r.z), r3(r.heading),
-        r2(r.vx), r2(r.vz), r2(r.vf), r2(r.vl), r2(r.yawRate),
-        r2(r.lean), r2(r.pitch), r2(r.wobble), r2(r.seatSpin), r2(r.wheelSpin), r2(r.steerVis),
-        r2(r.s), r.trackIndex, r.cpNext, r.lap, r2(r.progress),
+        r4(r.x), r4(r.z), r4(r.heading),
+        r3(r.vx), r3(r.vz), r3(r.vf), r3(r.vl), r3(r.yawRate),
+        r3(r.lean), r3(r.pitch), r3(r.wobble), r3(r.seatSpin), r3(r.wheelSpin), r3(r.steerVis),
+        r3(r.s), r.trackIndex, r.cpNext, r.lap, r3(r.progress),
         r3(r.lapStartTime), r3(r.lastLap), r3(r.bestLap),
         r.finished ? 1 : 0, r3(r.finishTime), r.position,
         r.offTrack ? 1 : 0, r.wrongWay ? 1 : 0,
-        r2(r.collisionImpulse), r2(r.hitWall), r2(r.driftAmount),
+        r3(r.collisionImpulse), r3(r.hitWall), r3(r.driftAmount),
         r3(r.pushL), r3(r.pushR), r3(r.pushLCd), r3(r.pushRCd),
-        r2(r.pushPowL), r2(r.pushPowR),
+        r3(r.pushPowL), r3(r.pushPowR),
         r.prevLeftFoot ? 1 : 0, r.prevRightFoot ? 1 : 0, r.lastFoot,
         r.isAI ? 1 : 0, r.disconnected ? 1 : 0,
         r.input.leftFoot ? 1 : 0, r.input.rightFoot ? 1 : 0, r2(r.input.brake), r.input.drift ? 1 : 0,
+        // 向下相容擴充欄位（供客戶端重播與視覺動態精確對齊）
+        r3(r.wobbleV), r3(r.ax), r3(r.prevVf), r.footTurn || 0, r.pushCount || 0,
       ]),
     };
   }
@@ -547,6 +550,13 @@ export class RaceWorld {
     r.prevLeftFoot = a[37]; r.prevRightFoot = a[38]; r.lastFoot = a[39];
     r.isAI = !!a[40]; r.disconnected = !!a[41];
     r.input = { leftFoot: a[42], rightFoot: a[43], brake: a[44], drift: a[45] };
+    if (a.length > 46) {
+      r.wobbleV = a[46] || 0;
+      r.ax = a[47] || 0;
+      r.prevVf = a[48] || 0;
+      r.footTurn = a[49] || 0;
+      r.pushCount = a[50] || 0;
+    }
   }
 
   applyNetState(s) {

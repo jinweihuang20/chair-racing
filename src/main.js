@@ -1916,6 +1916,7 @@ function frame(now) {
     const world = session.world;
     if ((!paused || isMultiplayerRace) && state !== 'results') {
       session.submitLocalInput(paused ? { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0 } : controls.getInput());
+      // 單機模式由 raceRenderer.snapshot() 提供步間內插；多人模式由 NetworkSession 在每個固定步前保存 prev，避免與遠端快照內插衝突或雙重內插
       if (!isMultiplayerRace) raceRenderer.snapshot();
       session.update(dt);
       for (const e of session.drainEvents()) {

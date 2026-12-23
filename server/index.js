@@ -237,12 +237,12 @@ wss.on('connection', (ws) => {
     ws.lastSeen = now;
     ws.isAlive = true;
 
-    // 簡易速率限制（每秒最多 120 則訊息，足夠 60Hz 輸入＋控制訊息）
+    // 簡易速率限制（每秒最多 180 則訊息，足夠 60Hz 逐步輸入＋突發重傳＋控制訊息）
     if (now - ws.msgWindowStart > 1000) {
       ws.msgWindowStart = now;
       ws.msgCount = 0;
     }
-    if (++ws.msgCount > 120) return;
+    if (++ws.msgCount > 180) return;
 
     let msg;
     try { msg = JSON.parse(raw.toString('utf8')); }
@@ -430,7 +430,7 @@ wss.on('connection', (ws) => {
       case 'input': {
         const room = rooms.get(ws.roomCode);
         if (!room) return;
-        room.setInput(ws.playerId, msg.seq, msg.input);
+        room.setInput(ws.playerId, msg.seq, msg.input, msg.inputs);
         break;
       }
     }

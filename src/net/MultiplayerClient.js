@@ -244,5 +244,9 @@ export class MultiplayerClient {
   startRace() { return this.send({ type: 'start_race' }); }
   rematch() { return this.send({ type: 'rematch' }); }
   returnLobby() { return this.send({ type: 'return_lobby' }); }
-  sendInput(seq, input) { return this.send({ type: 'input', seq, input }); }
+  sendInput(seq, input, inputs = null) {
+    const payload = { type: 'input', seq, input };
+    if (Array.isArray(inputs) && inputs.length) payload.inputs = inputs;
+    return this.send(payload);
+  }
 }

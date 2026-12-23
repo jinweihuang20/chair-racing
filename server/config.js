@@ -28,7 +28,7 @@ export function isOriginAllowed(origin) {
 }
 
 export const PROTOCOL_VERSION = 1;
-export const SERVER_VERSION = '0.1.0-beta';
+export const SERVER_VERSION = '0.1.1-beta';
 
 export const TICK_RATE = 60;
 export const SNAPSHOT_EVERY_TICKS = 3; // 20 Hz

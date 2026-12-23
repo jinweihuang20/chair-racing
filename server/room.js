@@ -16,6 +16,18 @@ import {
 } from './config.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MAX_INPUT_QUEUE = 16;
+
+function decodeInput(raw) {
+  if (Array.isArray(raw)) {
+    return sanitizeInput({ leftFoot: raw[0], rightFoot: raw[1], brake: raw[2], drift: raw[3] });
+  }
+  return sanitizeInput(raw);
+}
+
+function isNewerSeq(seq, prev) {
+  return seq > prev || (prev - seq > 10000);
+}
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
 
 export function generateRoomCode(existingCodes) {
@@ -101,7 +113,9 @@ export class GameRoom {
       disconnectedAt: 0,
       ws: info.ws,
       lastInput: emptyInput(),
-      inputSeq: 0,
+      inputQueue: [],
+      inputSeq: 0, // 最後收到的 seq
+      ackedSeq: 0, // 伺服器實際已模擬完成的 seq
       pingMs: 0,
       joinedAt: Date.now(),
     };
@@ -134,6 +148,9 @@ export class GameRoom {
     slot.connected = true;
     slot.disconnectedAt = 0;
     slot.lastInput = emptyInput();
+    slot.inputQueue = [];
+    slot.inputSeq = 0;
+    slot.ackedSeq = 0;
     this.touch();
 
     if (this.phase === 'racing' && this.world) {
@@ -182,6 +199,7 @@ export class GameRoom {
     slot.connected = false;
     slot.disconnectedAt = Date.now();
     slot.lastInput = emptyInput();
+    slot.inputQueue = [];
     this.touch();
 
     if (this.phase === 'racing' && this.world) {
@@ -382,7 +400,9 @@ export class GameRoom {
     this.lastStandings = null;
     for (const p of this.players) {
       p.lastInput = emptyInput();
+      p.inputQueue = [];
       p.inputSeq = 0;
+      p.ackedSeq = 0;
     }
     this.touch();
 
@@ -422,6 +442,9 @@ export class GameRoom {
     for (const p of this.players) {
       p.ready = p.isHost;
       p.lastInput = emptyInput();
+      p.inputQueue = [];
+      p.inputSeq = 0;
+      p.ackedSeq = 0;
     }
     this.touch();
     this.broadcast({ type: 'returned_to_lobby', room: this.toPublicState() });
@@ -430,23 +453,65 @@ export class GameRoom {
     return { ok: true };
   }
 
-  setInput(playerId, seq, input) {
+  setInput(playerId, seq, input, batch = null) {
     if (this.phase !== 'racing' || !this.world) return;
     const slot = this.players.find((p) => p.id === playerId);
     if (!slot || !slot.connected) return;
-    const cleanSeq = Number(seq) | 0;
-    if (cleanSeq > slot.inputSeq || slot.inputSeq - cleanSeq > 10000) {
-      slot.inputSeq = cleanSeq;
+    if (this.world.phase !== 'racing') {
+      // 倒數階段不累積輸入佇列
+      return;
     }
-    slot.lastInput = sanitizeInput(input);
+
+    if (Array.isArray(batch) && batch.length > 0) {
+      const limit = Math.min(batch.length, MAX_INPUT_QUEUE);
+      const slice = batch.length > limit ? batch.slice(batch.length - limit) : batch;
+      for (const item of slice) {
+        if (!item) continue;
+        const s = Number(item.s) | 0;
+        if (s <= 0) continue;
+        if (!isNewerSeq(s, slot.inputSeq)) continue;
+        slot.inputSeq = s;
+        slot.inputQueue.push({ seq: s, input: decodeInput(item.i) });
+      }
+    } else {
+      // 向下相容舊客戶端（僅送單筆 { seq, input }）
+      const cleanSeq = Number(seq) | 0;
+      const cleanInput = decodeInput(input);
+      if (cleanSeq > 0 && isNewerSeq(cleanSeq, slot.inputSeq)) {
+        slot.inputSeq = cleanSeq;
+        slot.inputQueue.push({ seq: cleanSeq, input: cleanInput });
+      } else {
+        slot.lastInput = cleanInput;
+      }
+    }
+
+    // 防止輸入佇列無限累積造成延遲上升；丟棄過舊項目時同步推進 ackedSeq
+    while (slot.inputQueue.length > MAX_INPUT_QUEUE) {
+      const dropped = slot.inputQueue.shift();
+      slot.lastInput = dropped.input;
+      if (isNewerSeq(dropped.seq, slot.ackedSeq)) slot.ackedSeq = dropped.seq;
+    }
     this.touch();
   }
 
   step() {
     if (this.phase !== 'racing' || !this.world) return;
     const inputsById = {};
+    const racing = this.world.phase === 'racing';
     for (const p of this.players) {
-      if (p.connected) inputsById[p.id] = p.lastInput;
+      if (!p.connected) continue;
+      if (!racing) {
+        p.inputQueue.length = 0;
+        p.lastInput = emptyInput();
+        inputsById[p.id] = p.lastInput;
+        continue;
+      }
+      if (p.inputQueue.length > 0) {
+        const next = p.inputQueue.shift();
+        p.lastInput = next.input;
+        if (isNewerSeq(next.seq, p.ackedSeq)) p.ackedSeq = next.seq;
+      }
+      inputsById[p.id] = p.lastInput;
     }
     const events = this.world.step(inputsById);
     this.tickCounter++;
@@ -464,7 +529,7 @@ export class GameRoom {
 
     if (this.tickCounter % SNAPSHOT_EVERY_TICKS === 0) {
       const ack = {};
-      for (const p of this.players) ack[p.id] = p.inputSeq;
+      for (const p of this.players) ack[p.id] = p.ackedSeq;
       this.broadcast({
         type: 'state',
         s: this.world.getNetState(),
@@ -492,7 +557,7 @@ export class GameRoom {
     this.lastStandings = standings;
     // 先送最後一次狀態確保所有客戶端一致進入 finished
     const ack = {};
-    for (const p of this.players) ack[p.id] = p.inputSeq;
+    for (const p of this.players) ack[p.id] = p.ackedSeq;
     this.broadcast({ type: 'state', s: this.world.getNetState(), ev: [{ type: 'raceEnd' }], ack });
     this.broadcast({ type: 'race_end', standings, room: this.toPublicState() });
     this.world = null;
