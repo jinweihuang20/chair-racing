@@ -1485,6 +1485,7 @@ async function syncLobbyEnvironmentAndLineup(room) {
       });
     } finally {
       foregroundWaiting--;
+      if (state === 'mpLobby') hideLoading();
     }
   } else {
     if (showChair) showChair.visible = false;
