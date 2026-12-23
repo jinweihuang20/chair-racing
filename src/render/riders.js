@@ -143,12 +143,17 @@ function prepareFloorFix(mesh) {
       }
     }
     for (let k = 0; k < n; k++) if (disp[k] > max) max = disp[k];
+    // 頭部、頭髮等部位的踩地形態鍵全為 0：這些網格不需要修正，也不複製幾何。
+    // （若照樣計算，smoothstep 的上下界都是 0 會得到 0/0 = NaN，頂點 Y 變成 NaN，整個頭就消失了）
+    if (!(max > 1e-5)) return null;
     const w = new Float32Array(n);
     for (let k = 0; k < n; k++) w[k] = smoothstep(0.3 * max, 0.65 * max, disp[k]);
     weights[side] = w;
   }
   // 複製幾何，避免改到其他共用同一模型的騎士
+  // 只複製頂點座標（會被改寫），形態鍵等其他屬性共用原本的資料
   mesh.geometry = geo.clone();
+  mesh.geometry.setAttribute('position', geo.attributes.position.clone());
   const pos = mesh.geometry.attributes.position;
   return {
     mesh, pos, base: Float32Array.from(pos.array), weights,

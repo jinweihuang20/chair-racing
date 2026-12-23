@@ -4,7 +4,10 @@ import { pbrSet, meshFabricTexture, clothTexture } from './assets.js';
 import { createRealisticRider } from './riders.js';
 
 // 椅子模型：局部座標 +Z 為前方，Y 向上，原點在地面中央。
-// 結構：root > lean（側傾/前後傾/晃動）> [base（椅腳，不跟著椅面轉）, swivel（椅面，會慣性旋轉）, rider]
+// 結構：root > lean（保留，不再傾斜）> [base（椅腳與輪子，永遠貼地）, sway（上半部依椅子類型左右搖）> swivel（椅面，會慣性旋轉）> rider]
+
+// 上半部左右搖的幅度倍率：電競椅椅背高、搖得明顯；辦公椅較硬，只小幅搖；摺疊椅是剛性骨架，不搖。
+export const SWAY_FACTOR = { gaming: 1.0, office: 0.45, folding: 0 };
 
 const matCache = new Map();
 function cached(key, make) {
@@ -507,7 +510,14 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
   const lean = new THREE.Group();
   root.add(lean);
   lean.add(parts.base);
-  lean.add(parts.swivel);
+  // 上半部搖擺：椅腳與輪子留在 lean 下保持貼地；椅面、椅背、騎士放在 sway 下，
+  // 以氣壓棒頂端（椅面下方）為支點左右搖，輪子不會跟著轉進地面。
+  const sway = new THREE.Group();
+  const pivotY = c.chairType === 'folding' ? 0.44 : 0.4;
+  sway.position.y = pivotY;
+  parts.swivel.position.y = -pivotY;
+  sway.add(parts.swivel);
+  lean.add(sway);
   let rider = null;
   if (withRider) {
     rider = buildRider(c, parts.seatTop, c.chairType, riderVariant);
@@ -521,7 +531,7 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
     if (c.accessory === 'cup') parts.swivel.add(accessory);
     else parts.swivel.add(accessory);
   }
-  root.userData = { lean, base: parts.base, swivel: parts.swivel, rider, accessory, casters: parts.base.userData.casters || [] };
+  root.userData = { lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, casters: parts.base.userData.casters || [] };
   return root;
 }
 

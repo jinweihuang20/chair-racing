@@ -107,12 +107,19 @@ export class RaceRenderer {
       const speed = Math.hypot(r.vx, r.vz);
       // 側傾 + 晃動
       // 模型轉了 180 度，局部座標的左右/前後傾方向也要反號
-      ud.lean.rotation.z = -(r.lean + r.wobble);
-      ud.lean.rotation.x = -(r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10));
+      // 椅腳與輪子不傾斜，永遠貼在地面上；左右搖只作用在上半部（sway），幅度依椅子類型
+      ud.lean.rotation.z = 0;
+      ud.lean.rotation.x = 0;
+      const swayK = ud.swayFactor ?? 1;
+      if (ud.sway) {
+        ud.sway.rotation.z = -(r.lean + r.wobble) * swayK;
+        // 前後傾也只動上半部，且摺疊椅（剛性）不傾
+        ud.sway.rotation.x = -(r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
+      }
       ud.swivel.rotation.y = r.seatSpin;
       if (ud.rider) {
         const upper = ud.rider.userData.upper;
-        upper.rotation.z = -(r.lean + r.wobble) * 0.8;
+        upper.rotation.z = -(r.lean + r.wobble) * 0.8 * swayK;
         upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
         if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(legPoseFor(r));
         // 姿勢與傾斜都套用後，把沉到地板下的腳抬回地面上
