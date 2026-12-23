@@ -4,6 +4,7 @@ import { buildEnvironment } from './trackMesh.js';
 import { radialShadowTexture } from './assets.js';
 import { PUSH } from '../sim/world.js';
 import { legPoseFor } from './footPose.js';
+import { applyVictoryPose } from './victoryPoses.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 function lerpAngle(a, b, t) {
@@ -25,10 +26,8 @@ export class RaceRenderer {
     this.camInit = false;
     this.shake = 0;
     this.time = 0;
+    this.victoryTime = 0;
     this.isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500;
-    // 已建立過的賽道場景（環境、光源、環境光照/背景設定）依賽道保留。
-    // 以前切到別條賽道時會把目前場景整個丟掉，切回來或第一次切過去都要重新建立幾何、重新上傳貼圖與陰影貼圖；
-    // 保留後切回已看過的賽道只要把場景放回，第一次切到的賽道也可以在選單閒置時先在背景建好。
     this.envCache = new Map();
     this.envTrackId = null;
   }
@@ -37,7 +36,6 @@ export class RaceRenderer {
     return (this.envTrackId === trackId && !!this.envGroup) || this.envCache.has(trackId);
   }
 
-  // 把目前的賽道場景從畫面移開但保留（不釋放幾何、貼圖、陰影貼圖）
   parkEnv() {
     if (!this.envGroup || !this.envTrackId) return;
     this.scene.remove(this.envGroup);
@@ -71,6 +69,7 @@ export class RaceRenderer {
 
   async load(world, { shadows = true, reuseEnv = false } = {}) {
     this.world = world;
+    this.victoryTime = 0;
     const trackId = world.track.def.id;
     if (reuseEnv && this.envGroup) {
       this.clear({ keepEnv: true });
@@ -92,7 +91,6 @@ export class RaceRenderer {
     this.envGroup = group;
     this.cfg = cfg;
 
-    // 主光源（陰影）
     const sun = new THREE.DirectionalLight(cfg.sun.color, cfg.sun.intensity);
     sun.position.set(...cfg.sun.dir).multiplyScalar(30);
     sun.castShadow = shadows;
@@ -113,10 +111,18 @@ export class RaceRenderer {
 
   addRacers(world) {
     const blobTex = radialShadowTexture();
+    const player = world.racers.find((r) => !r.isAI);
+    const playerVariant = player ? (player.custom.riderIndex ?? 0) : 0;
+    let aiCounter = 0;
     for (const r of world.racers) {
-      const model = buildChair(r.custom, { riderVariant: r.index ?? 0 });
+      // 玩家永遠使用自選角色；AI 輪流分配三位角色，增加場上多樣性
+      const variant = !r.isAI ? playerVariant : (aiCounter++ % 3);
+      const model = buildChair(r.custom, { riderVariant: variant });
       this.scene.add(model);
-      const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.55 }));
+      const blob = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.5, 1.5),
+        new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.55 })
+      );
       blob.rotation.x = -Math.PI / 2;
       blob.position.y = 0.015;
       this.scene.add(blob);
@@ -125,7 +131,6 @@ export class RaceRenderer {
     this.camInit = false;
   }
 
-  // keepEnv = true：保留目前的場景、光源與陰影貼圖，只清掉椅子（同一條賽道在選單與比賽之間切換時使用）
   clear({ keepEnv = false } = {}) {
     for (const v of this.views) {
       this.scene.remove(v.model); disposeObject(v.model);
@@ -135,12 +140,10 @@ export class RaceRenderer {
     }
     this.views = [];
     if (keepEnv && this.envGroup) return;
-    // 換到別條賽道：目前的場景保留起來，之後切回來可以直接用
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
     if (this.sun) {
       this.scene.remove(this.sun); this.scene.remove(this.sun.target);
-      // 釋放陰影貼圖，否則每次重建場景都會留下一張 2048x2048 的陰影貼圖
       if (this.sun.shadow) this.sun.shadow.dispose();
       this.sun = null;
     }
@@ -149,7 +152,6 @@ export class RaceRenderer {
 
   addShake(v) { this.shake = Math.min(0.5, this.shake + v); }
 
-  // 儲存上一步狀態供內插
   snapshot() {
     for (const v of this.views) {
       const r = v.r;
@@ -159,11 +161,14 @@ export class RaceRenderer {
 
   update(dt, alpha, mode = 'race') {
     this.time += dt;
+    if (mode === 'results') this.victoryTime += dt;
+    else this.victoryTime = 0;
+
     const states = [];
-    for (const v of this.views) {
+    this.views.forEach((v, idx) => {
       const r = v.r;
       let x = r.x, z = r.z, h = r.heading;
-      if (v.prev && alpha < 1) {
+      if (v.prev && alpha < 1 && mode !== 'results') {
         x = lerp(v.prev.x, r.x, alpha);
         z = lerp(v.prev.z, r.z, alpha);
         h = lerpAngle(v.prev.heading, r.heading, alpha);
@@ -171,36 +176,42 @@ export class RaceRenderer {
       states.push({ x, z, h });
       const m = v.model;
       m.position.set(x, 0, z);
-      // 椅背朝前：整個椅子（含騎士）相對行進方向轉 180 度，騎士面向後方
-      m.rotation.y = h + Math.PI;
+      const baseYaw = h + Math.PI;
       const ud = m.userData;
       const speed = Math.hypot(r.vx, r.vz);
-      // 側傾 + 晃動
-      // 模型轉了 180 度，局部座標的左右/前後傾方向也要反號
-      // 椅腳與輪子不傾斜，永遠貼在地面上；左右搖只作用在上半部（sway），幅度依椅子類型
-      ud.lean.rotation.z = 0;
-      ud.lean.rotation.x = 0;
-      const swayK = ud.swayFactor ?? 1;
-      if (ud.sway) {
-        ud.sway.rotation.z = -(r.lean + r.wobble) * swayK;
-        // 前後傾也只動上半部，且摺疊椅（剛性）不傾
-        ud.sway.rotation.x = -(r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
+
+      if (mode === 'results' && idx === 0) {
+        // 結算畫面：玩家騎士演出所選的勝利姿勢
+        ud.lean.rotation.set(0, 0, 0);
+        applyVictoryPose(m, r.custom.victoryPose || 'nod', this.victoryTime, r.custom.chairType, baseYaw);
+      } else {
+        // 椅背朝前：整個椅子（含騎士）相對行進方向轉 180 度，騎士面向後方
+        m.rotation.y = baseYaw;
+        ud.lean.rotation.z = 0;
+        ud.lean.rotation.x = 0;
+        const swayK = ud.swayFactor ?? 1;
+        if (ud.sway) {
+          ud.sway.rotation.z = -(r.lean + r.wobble) * swayK;
+          ud.sway.rotation.x = -(r.pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
+        }
+        ud.swivel.rotation.y = r.seatSpin;
+        if (ud.rider) {
+          const upper = ud.rider.userData.upper;
+          upper.rotation.z = -(r.lean + r.wobble) * 0.8 * swayK;
+          upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
+          if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
+          if (ud.rider.userData.keepFeetAboveFloor) ud.rider.userData.keepFeetAboveFloor();
+        }
       }
-      ud.swivel.rotation.y = r.seatSpin;
-      if (ud.rider) {
-        const upper = ud.rider.userData.upper;
-        upper.rotation.z = -(r.lean + r.wobble) * 0.8 * swayK;
-        upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
-        if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
-        // 姿勢與傾斜都套用後，把沉到地板下的腳抬回地面上
-        if (ud.rider.userData.keepFeetAboveFloor) ud.rider.userData.keepFeetAboveFloor();
-      }
+
       // 滾輪：輪子朝向移動方向，並隨速度旋轉
       const moveDir = speed > 0.5 ? Math.atan2(r.vx, r.vz) : h;
       for (const c of ud.casters) {
-        let rel = moveDir - (h + Math.PI);
+        const rel = moveDir - m.rotation.y;
         c.userData.fork.rotation.y = rel;
-        c.userData.fork.children.forEach((ch) => { if (ch.geometry && ch.geometry.type === 'CylinderGeometry' && ch.rotation.z !== 0) ch.rotation.x = r.wheelSpin; });
+        c.userData.fork.children.forEach((ch) => {
+          if (ch.geometry && ch.geometry.type === 'CylinderGeometry' && ch.rotation.z !== 0) ch.rotation.x = r.wheelSpin;
+        });
       }
       if (ud.accessory) {
         const a = ud.accessory;
@@ -215,10 +226,14 @@ export class RaceRenderer {
           }
           pos.needsUpdate = true;
         }
+        if (a.userData.jetGlow) {
+          const pulse = 0.65 + 0.35 * Math.sin(this.time * (6 + speed * 0.5));
+          a.userData.jetGlow.emissiveIntensity = 0.9 * pulse + Math.min(0.8, speed * 0.04);
+        }
       }
       v.blob.position.set(x, 0.016, z);
       v.blob.visible = v.hiddenNear !== true;
-    }
+    });
 
     // 相機
     const pv = this.views[0];
@@ -226,11 +241,25 @@ export class RaceRenderer {
     const ps = states[0];
     const r = pv.r;
     const speed = Math.hypot(r.vx, r.vz);
-    if (mode === 'race') {
-      // 稍微拉遠、視線放低，讓騎士往前踩到地面的腳完整留在畫面內
-      const back = (this.portrait ? 3.3 : 3.3) + speed * 0.02;
+    if (mode === 'results') {
+      // 結算展示鏡頭：移到騎士正前方偏側邊，讓上半畫面完整呈現人物、頭盔、改裝與勝利姿勢
+      const portrait = innerWidth / innerHeight < 1;
+      const orbit = ps.h + Math.PI + 0.48 + Math.sin(this.victoryTime * 0.45) * 0.42;
+      const dist = portrait ? 3.2 : 2.65;
+      const height = portrait ? 1.55 : 1.38;
+      const desired = new THREE.Vector3(ps.x + Math.sin(orbit) * dist, height, ps.z + Math.cos(orbit) * dist);
+      // 視線略微往下，把椅子抬到畫面上半部，避開底部的結算卡片
+      const lookY = portrait ? 0.18 : 0.42;
+      const look = new THREE.Vector3(ps.x, lookY, ps.z);
+      this.camPos.lerp(desired, 1 - Math.exp(-dt * 4.5));
+      this.camLook.lerp(look, 1 - Math.exp(-dt * 5.0));
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camera.fov = lerp(this.camera.fov, 54, 1 - Math.exp(-dt * 3));
+      this.camera.updateProjectionMatrix();
+    } else if (mode === 'race') {
+      const back = 3.3 + speed * 0.02;
       const height = (this.portrait ? 2.25 : 2.05) + speed * 0.006;
-      // 相機朝向：跟隨椅子朝向但稍微平滑，漂移時看向速度方向
       const velH = speed > 2 ? Math.atan2(r.vx, r.vz) : ps.h;
       const targetH = lerpAngle(ps.h, velH, 0.35 * (r.driftAmount || 0) + 0.15);
       if (this.camHeading === undefined || !this.camInit) this.camHeading = targetH;
@@ -246,7 +275,6 @@ export class RaceRenderer {
       }
       this.camera.position.copy(this.camPos);
       if (this.shake > 0.001) {
-        // 撞擊震動用連續的正弦擺動，不用每幀亂數，避免畫面整片亂跳
         this.camera.position.x += Math.sin(this.time * 47) * this.shake * 0.09;
         this.camera.position.y += Math.sin(this.time * 39 + 1.3) * this.shake * 0.07;
         this.shake *= Math.exp(-dt * 6);
@@ -257,7 +285,6 @@ export class RaceRenderer {
       this.camera.updateProjectionMatrix();
     }
 
-    // 陰影跟隨玩家
     if (this.sun) {
       const d = this.cfg.sun.dir;
       this.sun.position.set(ps.x + d[0] * 30, d[1] * 30, ps.z + d[2] * 30);
@@ -265,10 +292,6 @@ export class RaceRenderer {
     }
   }
 
-  // 腿部姿勢平滑：滑行（coast）姿勢與坐姿的腳高度差約 7 公分，而且滑行時會帶動大腿/髖部。
-  // 開始踩地的那一步腳從滑行姿勢直接變回坐姿、踩完結束那一步又直接變回滑行姿勢，
-  // 煞車按下/放開也會直接切換，腿和髖部就會一格一格地跳。
-  // 這裡讓顯示用的形態鍵權重以短時間常數追上目標，姿勢切換變成快速但不跳動的過渡。
   smoothLegPose(v, r, dt) {
     const target = legPoseFor(r);
     if (!v.legShown || dt <= 0) { v.legShown = { ...target }; return v.legShown; }
@@ -283,7 +306,6 @@ export class RaceRenderer {
     return shown;
   }
 
-  // 踩地時上身略微前傾（往騎士面向的方向）
   pushLean(r) {
     let m = 0;
     for (const t of [r.pushL, r.pushR]) {
@@ -292,8 +314,6 @@ export class RaceRenderer {
     return m * 0.16;
   }
 
-  // 椅背朝前後，跟在後面的對手會面向鏡頭、離鏡頭很近時會擋住畫面：
-  // 離鏡頭太近的其他椅子先隱藏（拉遠後再出現）
   hideNearCamera(mode) {
     const cam = this.camera.position;
     this.views.forEach((v, i) => {

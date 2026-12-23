@@ -1,4 +1,4 @@
-// 椅子種類與改裝選項（模擬層只關心操控參數；外觀由渲染層決定）
+// 椅子種類、人物與改裝選項（模擬層只關心操控參數；外觀與進度不影響速度或物理公平性）
 
 export const CHAIR_TYPES = {
   office: {
@@ -61,14 +61,98 @@ export const MATERIALS = {
   plastic: { id: 'plastic', name: '塑膠' },
 };
 
+// 三位可選騎士（Microsoft Rocketbox，MIT 授權）
+export const RIDERS = {
+  0: { id: 0, key: 'r0', name: '阿翰', desc: '男・條紋 Polo 衫、卡其短褲與運動鞋' },
+  1: { id: 1, key: 'r1', name: '大偉', desc: '男・戶外機能背心、棕色工裝褲與靴子' },
+  2: { id: 2, key: 'r2', name: '小琳', desc: '女・休閒上衣、深色短褲與平底鞋' },
+};
+
+// 外觀配件（全部純裝飾，不影響速度與操控）
 export const ACCESSORIES = {
-  none: { id: 'none', name: '無' },
-  fan: { id: 'fan', name: '小電風扇' },
-  cup: { id: 'cup', name: '杯架（附珍奶）' },
-  flag: { id: 'flag', name: '小旗子' },
+  none: { id: 'none', name: '無', cost: 0 },
+  fan: { id: 'fan', name: '小電風扇', cost: 0 },
+  cup: { id: 'cup', name: '杯架（附珍奶）', cost: 0 },
+  flag: { id: 'flag', name: '小旗子', cost: 0 },
+  coffee: { id: 'coffee', name: '手搖咖啡組', cost: 35, desc: '不鏽鋼保溫隨行杯與側掛杯架' },
+  duck: { id: 'duck', name: '黃色橡膠鴨', cost: 45, desc: '亮面橡膠小鴨，陪你衝過終點線' },
+  horn: { id: 'horn', name: '復古按壓喇叭', cost: 55, desc: '鍍鉻喇叭管與橡膠氣囊' },
+  umbrella: { id: 'umbrella', name: '折疊晴雨傘', cost: 70, desc: '魔鬼氈綁在椅背上的備用折傘' },
+  lamp: { id: 'lamp', name: '夾式小檯燈', cost: 85, desc: '金屬關節夾燈，暖光陪你加班夜跑' },
+  jet: { id: 'jet', name: '裝飾噴射筒', cost: 150, desc: 'DIY 雙鋼瓶造型噴射筒（純裝飾，不影響速度）' },
+};
+
+// 頭盔（純外觀）
+export const HELMETS = {
+  none: { id: 'none', name: '無頭盔', cost: 0 },
+  commuter: { id: 'commuter', name: '通勤安全帽', cost: 0, desc: '霧面通風半罩單車帽，附反光條與下巴帶' },
+  hardHat: { id: 'hardHat', name: '工程安全帽', cost: 40, desc: '經典補強肋工程帽，工務魂滿點' },
+  openFace: { id: 'openFace', name: '復古半罩帽', cost: 60, desc: '鍍鉻飾邊搭配弧形茶色泡泡鏡' },
+  pilot: { id: 'pilot', name: '飛行員皮帽', cost: 90, desc: '車縫皮革帽搭配黃銅護目鏡' },
+  fullFace: { id: 'fullFace', name: '全罩競速帽', cost: 120, desc: '空氣力學尾翼、電鍍鏡片與賽車條紋' },
+};
+
+// 椅背改裝（純外觀）
+export const BACK_STYLES = {
+  standard: { id: 'standard', name: '標準椅背', cost: 0 },
+  headrest: { id: 'headrest', name: '加裝頭枕', cost: 0, desc: '記憶棉頸靠枕，附彈性固定帶' },
+  lumbar: { id: 'lumbar', name: '腰靠升級', cost: 40, desc: '人體工學弧形腰墊與快扣綁帶' },
+  number: { id: 'number', name: '賽事號碼牌', cost: 65, desc: '鎖在椅背背面的拉絲金屬號碼牌（對手看得超清楚）' },
+};
+
+// 座墊改裝（純外觀）
+export const SEAT_PADS = {
+  standard: { id: 'standard', name: '標準坐墊', cost: 0 },
+  gel: { id: 'gel', name: '凝膠透氣墊', cost: 40, desc: '涼感蜂巢凝膠薄墊，透氣防滑' },
+  memory: { id: 'memory', name: '記憶棉厚墊', cost: 55, desc: '深灰記憶棉滾邊坐墊，久坐也舒服' },
+  racingTrim: { id: 'racingTrim', name: '競速滾邊墊', cost: 80, desc: '麂皮觸感中心墊加上飾條車縫' },
+};
+
+// 勝利姿勢（結算畫面與改裝畫面預覽）
+export const VICTORY_POSES = {
+  nod: { id: 'nod', name: '點頭致意', cost: 0, desc: '冷靜帥氣地左右擺動並點頭致意' },
+  spin: { id: 'spin', name: '轉椅慶祝', cost: 0, desc: '雙腳微抬，在椅面上轉一圈慶祝' },
+  leanBack: { id: 'leanBack', name: '霸氣後仰', cost: 50, desc: '微後仰搭配節奏性輕晃，一臉輕鬆' },
+  bounce: { id: 'bounce', name: '興奮彈跳', cost: 65, desc: '開心上下律動並交替踢腳慶祝' },
+  driftShow: { id: 'driftShow', name: '甩尾謝幕', cost: 90, desc: '快速左右切擺展示過彎姿態' },
+};
+
+// 稱號（顯示在選單、改裝畫面與賽果表）
+export const TITLES = {
+  rookie: { id: 'rookie', name: '辦公室新人', cost: 0 },
+  intern: { id: 'intern', name: '飆椅實習生', cost: 30 },
+  commuter: { id: 'commuter', name: '走廊通勤王', cost: 50 },
+  bobaRacer: { id: 'bobaRacer', name: '珍奶飆車手', cost: 75 },
+  overtime: { id: 'overtime', name: '加班甩尾王', cost: 100 },
+  safetyFirst: { id: 'safetyFirst', name: '安全帽達人', cost: 120 },
+  kingOfOffice: { id: 'kingOfOffice', name: '茶水間傳說', cost: 180 },
 };
 
 export const COLOR_PRESETS = ['#1b1b1d', '#7a1f1f', '#1f3a6e', '#e8e4dc', '#b5651d', '#2f5d3a', '#d9a441', '#c2447a'];
+export const ACCENT_PRESETS = ['#b08d57', '#d94436', '#2c6fb8', '#e8e4dc', '#18181b', '#3ca370', '#e0a83a', '#c2447a'];
+export const SHIRT_PRESETS = ['#3b5b8c', '#8e2d2d', '#2d5a3c', '#1f2328', '#d6d1c6', '#c88b2e', '#634378', '#3c6e71'];
+export const PANTS_PRESETS = ['#2a2f38', '#4a3d2f', '#5a6068', '#1c1d20', '#7c6a52', '#263a52', '#3a4a37', '#6c584c'];
+export const SHOES_PRESETS = ['#1d1d1f', '#e5e2db', '#5a3a24', '#2e3e58', '#8a2c2c', '#4f5459', '#b89464', '#2f4538'];
+export const HELMET_PRESETS = ['#24272c', '#e6e4de', '#e2b72b', '#8f2424', '#1d3c6d', '#2e5940', '#c46224', '#5c4b3a'];
+
+export const UNLOCK_GROUPS = {
+  accessories: ACCESSORIES,
+  helmets: HELMETS,
+  backStyles: BACK_STYLES,
+  seatPads: SEAT_PADS,
+  victoryPoses: VICTORY_POSES,
+  titles: TITLES,
+};
+
+// custom 欄位對應的解鎖群組
+export const CUSTOM_TO_GROUP = {
+  accessory: 'accessories',
+  helmet: 'helmets',
+  backStyle: 'backStyles',
+  seatPad: 'seatPads',
+  victoryPose: 'victoryPoses',
+  title: 'titles',
+};
 
 export const DEFAULT_CUSTOM = {
   chairType: 'office',
@@ -77,8 +161,19 @@ export const DEFAULT_CUSTOM = {
   color: '#1b1b1d',
   accent: '#b08d57',
   accessory: 'fan',
+  backStyle: 'standard',
+  seatPad: 'standard',
+  riderIndex: 0,
   riderColor: '#3b5b8c',
+  pantsColor: '',
+  shoesColor: '',
+  helmet: 'none',
+  helmetColor: '#24272c',
+  victoryPose: 'nod',
+  title: 'rookie',
 };
+
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function sanitizeCustom(c) {
   const out = { ...DEFAULT_CUSTOM, ...(c || {}) };
@@ -86,14 +181,107 @@ export function sanitizeCustom(c) {
   if (!WHEEL_OPTIONS[out.wheel]) out.wheel = DEFAULT_CUSTOM.wheel;
   if (!MATERIALS[out.material]) out.material = DEFAULT_CUSTOM.material;
   if (!ACCESSORIES[out.accessory]) out.accessory = DEFAULT_CUSTOM.accessory;
-  const hex = /^#[0-9a-fA-F]{6}$/;
-  if (!hex.test(out.color)) out.color = DEFAULT_CUSTOM.color;
-  if (!hex.test(out.accent)) out.accent = DEFAULT_CUSTOM.accent;
-  if (!hex.test(out.riderColor)) out.riderColor = DEFAULT_CUSTOM.riderColor;
+  if (!HELMETS[out.helmet]) out.helmet = DEFAULT_CUSTOM.helmet;
+  if (!BACK_STYLES[out.backStyle]) out.backStyle = DEFAULT_CUSTOM.backStyle;
+  if (!SEAT_PADS[out.seatPad]) out.seatPad = DEFAULT_CUSTOM.seatPad;
+  if (!VICTORY_POSES[out.victoryPose]) out.victoryPose = DEFAULT_CUSTOM.victoryPose;
+  if (!TITLES[out.title]) out.title = DEFAULT_CUSTOM.title;
+  const ri = Number(out.riderIndex);
+  out.riderIndex = Number.isInteger(ri) && RIDERS[ri] ? ri : DEFAULT_CUSTOM.riderIndex;
+  if (!HEX_RE.test(out.color)) out.color = DEFAULT_CUSTOM.color;
+  if (!HEX_RE.test(out.accent)) out.accent = DEFAULT_CUSTOM.accent;
+  if (!HEX_RE.test(out.riderColor)) out.riderColor = DEFAULT_CUSTOM.riderColor;
+  if (out.pantsColor !== '' && !HEX_RE.test(out.pantsColor)) out.pantsColor = '';
+  if (out.shoesColor !== '' && !HEX_RE.test(out.shoesColor)) out.shoesColor = '';
+  if (!HEX_RE.test(out.helmetColor)) out.helmetColor = DEFAULT_CUSTOM.helmetColor;
   return out;
 }
 
-// 由改裝計算實際操控參數
+export function starterUnlocked() {
+  const out = {};
+  for (const [gk, map] of Object.entries(UNLOCK_GROUPS)) {
+    out[gk] = Object.values(map).filter((item) => !item.cost).map((item) => item.id);
+  }
+  return out;
+}
+
+export function defaultProgress() {
+  return {
+    parts: 0,
+    unlocked: starterUnlocked(),
+    racesFinished: 0,
+    wins: 0,
+    clearedTracks: [],
+  };
+}
+
+export function sanitizeProgress(raw) {
+  const base = starterUnlocked();
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const parts = Math.max(0, Math.floor(Number(src.parts) || 0));
+  const unlocked = {};
+  for (const [gk, map] of Object.entries(UNLOCK_GROUPS)) {
+    const set = new Set(base[gk]);
+    const list = src.unlocked && Array.isArray(src.unlocked[gk]) ? src.unlocked[gk] : [];
+    for (const id of list) {
+      if (map[id]) set.add(id);
+    }
+    unlocked[gk] = Array.from(set);
+  }
+  const racesFinished = Math.max(0, Math.floor(Number(src.racesFinished) || 0));
+  const wins = Math.max(0, Math.floor(Number(src.wins) || 0));
+  const clearedTracks = Array.isArray(src.clearedTracks) ? [...new Set(src.clearedTracks.filter((x) => typeof x === 'string'))] : [];
+  return { parts, unlocked, racesFinished, wins, clearedTracks };
+}
+
+export function isUnlocked(progress, group, id) {
+  const map = UNLOCK_GROUPS[group];
+  if (!map || !map[id]) return false;
+  if (!map[id].cost) return true;
+  const list = progress && progress.unlocked && progress.unlocked[group];
+  return Array.isArray(list) && list.includes(id);
+}
+
+export function unlockItem(progress, group, id) {
+  const map = UNLOCK_GROUPS[group];
+  const item = map && map[id];
+  if (!item) return { ok: false, reason: 'invalid' };
+  if (isUnlocked(progress, group, id)) return { ok: true, already: true };
+  if ((progress.parts || 0) < item.cost) return { ok: false, reason: 'insufficient', need: item.cost - (progress.parts || 0) };
+  progress.parts -= item.cost;
+  if (!progress.unlocked[group]) progress.unlocked[group] = [];
+  if (!progress.unlocked[group].includes(id)) progress.unlocked[group].push(id);
+  return { ok: true, spent: item.cost };
+}
+
+// 確保已裝備的外觀項目都是已解鎖的（防止損毀或手改存檔）
+export function sanitizeEquipped(custom, progress) {
+  const out = sanitizeCustom(custom);
+  for (const [ck, gk] of Object.entries(CUSTOM_TO_GROUP)) {
+    if (!isUnlocked(progress, gk, out[ck])) out[ck] = DEFAULT_CUSTOM[ck];
+  }
+  return out;
+}
+
+// 完賽獎勵計算（單位：零件）
+const PLACE_REWARDS = [60, 45, 35, 25, 20, 15];
+export function calcRaceReward({ position, isNewBest = false, isFirstTrackClear = false }) {
+  const idx = Math.max(0, Math.min(PLACE_REWARDS.length - 1, (position || 6) - 1));
+  const base = PLACE_REWARDS[idx];
+  const lines = [{ label: `第 ${position} 名`, amount: base }];
+  let total = base;
+  if (isNewBest) {
+    lines.push({ label: '刷新最佳單圈', amount: 15 });
+    total += 15;
+  }
+  if (isFirstTrackClear) {
+    lines.push({ label: '首次完賽獎勵', amount: 30 });
+    total += 30;
+  }
+  return { total, lines };
+}
+
+// 由改裝計算實際操控參數（只有椅子種類與輪子影響操控；其他外觀項目維持公平）
 export function deriveStats(custom) {
   const c = sanitizeCustom(custom);
   const base = CHAIR_TYPES[c.chairType];

@@ -194,3 +194,80 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
   #touch .brake { left: calc(50% - 60px); }
   #touch .drift { left: calc(50% + 4px); }
 }
+
+
+/* 人物、稱號、零件、分頁與改裝擴充 */
+.player-badge {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 10px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(14, 16, 20, 0.72); border: 1px solid var(--line);
+  backdrop-filter: blur(8px); font-size: 13px; color: var(--text); text-shadow: none;
+}
+.title-pill {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  background: rgba(224, 176, 80, 0.22); border: 1px solid rgba(224, 176, 80, 0.55);
+  color: #f4cb6e; font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+}
+.parts-pill {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1); border: 1px solid var(--line);
+  color: #f2f2f0; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.title-mini {
+  display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px;
+  background: rgba(224, 176, 80, 0.2); border: 1px solid rgba(224, 176, 80, 0.45);
+  color: #f4cb6e; font-size: 11px; font-weight: 600; vertical-align: 1px;
+}
+
+.garage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.garage-head h2 { margin: 0 0 4px; font-size: 20px; }
+.garage-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.garage-tabs {
+  display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 6px;
+  border-bottom: 1px solid var(--line); scrollbar-width: none;
+}
+.garage-tabs::-webkit-scrollbar { display: none; }
+.garage-tabs .tab {
+  flex: 0 0 auto; border: 1px solid var(--line); background: rgba(255,255,255,0.04);
+  border-radius: 999px; padding: 6px 13px; font-size: 14px; font-weight: 600; color: var(--muted);
+}
+.garage-tabs .tab.active {
+  border-color: var(--accent); background: rgba(224,176,80,0.2); color: var(--text);
+}
+.garage-panel { display: flex; flex-direction: column; overflow: hidden; }
+.garage-body { flex: 1 1 auto; overflow-y: auto; padding-right: 2px; min-height: 0; }
+.row .opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.chip.mini { padding: 5px 10px; font-size: 13px; }
+.chip.locked { opacity: 0.78; border-style: dashed; }
+.chip .cost { margin-left: 5px; color: #f4cb6e; font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums; }
+.unlock-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 8px; padding: 9px 12px; border-radius: 10px;
+  background: rgba(224, 176, 80, 0.12); border: 1px solid rgba(224, 176, 80, 0.45);
+}
+.unlock-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.unlock-info b { font-size: 14px; color: #f4cb6e; }
+.unlock-info span { font-size: 12px; color: var(--muted); }
+.btn.small { padding: 7px 14px; font-size: 14px; flex: 0 0 auto; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 結算畫面改靠下，讓上半部完整呈現騎士的勝利姿勢 */
+#results { justify-content: flex-end; align-items: center; background: linear-gradient(180deg, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.28) 50%, rgba(0,0,0,0.58) 100%); }
+#results .results-panel { width: min(560px, 100%); max-height: 54vh; display: flex; flex-direction: column; overflow: hidden; }
+#pause .results-panel { width: min(360px, 100%); }
+.results-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.reward-badge {
+  flex: 0 0 auto; padding: 5px 12px; border-radius: 999px;
+  background: linear-gradient(180deg, #e8bd62, #c4922f); color: #1a1408;
+  font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums;
+}
+.reward-breakdown { font-size: 12px; color: #f4cb6e; margin-bottom: 8px; }
+.table-wrap { overflow: auto; flex: 1 1 auto; min-height: 0; }
+@media (max-width: 720px) and (orientation: portrait) {
+  .garage-panel { max-height: 56vh; }
+  #results .results-panel { max-height: 52vh; }
+}
+@media (max-width: 480px) {
+  .row .label { width: 64px; font-size: 11px; letter-spacing: 0.08em; }
+  .chip { padding: 5px 11px; font-size: 14px; }
+}

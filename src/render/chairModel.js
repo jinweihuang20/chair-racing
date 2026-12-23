@@ -11,6 +11,208 @@ export const SWAY_FACTOR = { gaming: 1.0, office: 0.45, folding: 0 };
 
 const matCache = new Map();
 let flagTexShared = null;
+
+let gelTexShared = null;
+let plateTexShared = null;
+
+function gelHoneycombTexture() {
+  if (gelTexShared) return gelTexShared;
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 256;
+  const gg = cv.getContext('2d');
+  gg.fillStyle = '#1b354d';
+  gg.fillRect(0, 0, 256, 256);
+  gg.strokeStyle = '#3b6d94';
+  gg.lineWidth = 3;
+  const r = 14, dx = r * 1.5, dy = r * Math.sqrt(3);
+  for (let row = -1; row < 20; row++) {
+    for (let col = -1; col < 20; col++) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 ? dy / 2 : 0);
+      gg.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const px = cx + Math.cos(a) * (r - 1.5);
+        const py = cy + Math.sin(a) * (r - 1.5);
+        if (k === 0) gg.moveTo(px, py); else gg.lineTo(px, py);
+      }
+      gg.closePath();
+      gg.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(2, 2);
+  t.colorSpace = THREE.SRGBColorSpace;
+  gelTexShared = t;
+  return t;
+}
+
+function racePlateTexture(numText = '07') {
+  if (plateTexShared) return plateTexShared;
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 176;
+  const gg = cv.getContext('2d');
+  gg.fillStyle = '#e7e4dc';
+  gg.fillRect(0, 0, 256, 176);
+  gg.strokeStyle = '#181a1f';
+  gg.lineWidth = 10;
+  gg.strokeRect(8, 8, 240, 160);
+  gg.fillStyle = '#c23a2f';
+  gg.fillRect(14, 14, 228, 26);
+  gg.fillStyle = '#f8f6f0';
+  gg.font = 'bold 16px sans-serif';
+  gg.textAlign = 'center';
+  gg.fillText('CHAIR GP', 128, 33);
+  gg.fillStyle = '#181a1f';
+  gg.font = '900 104px sans-serif';
+  gg.textAlign = 'center';
+  gg.textBaseline = 'middle';
+  gg.fillText(numText, 128, 108);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  plateTexShared = t;
+  return t;
+}
+
+// ---------- 椅背改裝（純裝飾） ----------
+function buildBackStyle(kind, chairType, c) {
+  if (!kind || kind === 'standard') return null;
+  const g = new THREE.Group();
+  g.userData.kind = kind;
+  const acc = accentMaterial(c.accent || '#b08d57');
+  const darkFoam = cached('memFoam', () => new THREE.MeshPhysicalMaterial({ color: 0x26282e, roughness: 0.88, sheen: 0.45, sheenRoughness: 0.8 }));
+  const strapMat = cached('eqStrap', () => new THREE.MeshStandardMaterial({ color: 0x151619, roughness: 0.85 }));
+
+  if (kind === 'headrest') {
+    if (chairType === 'gaming') {
+      // 加厚賽車頸靠枕 + 側耳飾條
+      const pillow = mesh(new RoundedBoxGeometry(0.32, 0.17, 0.11, 4, 0.055), darkFoam, 0, 1.29, -0.37);
+      pillow.rotation.x = -0.2;
+      g.add(pillow);
+      for (const s of [-1, 1]) {
+        const cap = mesh(new RoundedBoxGeometry(0.035, 0.12, 0.08, 2, 0.015), acc, s * 0.155, 1.29, -0.37);
+        cap.rotation.x = -0.2;
+        g.add(cap);
+      }
+    } else if (chairType === 'folding') {
+      const y = 0.92, z = -0.31;
+      const pillow = mesh(new RoundedBoxGeometry(0.26, 0.12, 0.075, 4, 0.035), darkFoam, 0, y, z + 0.03);
+      g.add(pillow);
+      for (const s of [-1, 1]) {
+        const band = mesh(new THREE.BoxGeometry(0.022, 0.024, 0.06), strapMat, s * 0.09, y, z - 0.005);
+        g.add(band);
+      }
+    } else {
+      // 辦公椅：立桿 + 曲面記憶棉頭枕
+      g.add(mesh(new RoundedBoxGeometry(0.036, 0.18, 0.018, 2, 0.006), shared.blackPlastic(), 0, 1.09, -0.335));
+      const pillow = mesh(new RoundedBoxGeometry(0.3, 0.14, 0.075, 4, 0.035), darkFoam, 0, 1.18, -0.285);
+      pillow.rotation.x = 0.12;
+      g.add(pillow);
+      const trim = mesh(new RoundedBoxGeometry(0.26, 0.018, 0.078, 2, 0.008), acc, 0, 1.18, -0.285);
+      trim.rotation.x = 0.12;
+      g.add(trim);
+    }
+  } else if (kind === 'lumbar') {
+    const pos = chairType === 'gaming'
+      ? { y: 0.72, z: -0.25, rx: -0.2, w: 0.34, h: 0.15 }
+      : chairType === 'folding'
+        ? { y: 0.66, z: -0.24, rx: -0.08, w: 0.32, h: 0.13 }
+        : { y: 0.67, z: -0.21, rx: -0.1, w: 0.36, h: 0.14 };
+    const pad = mesh(new RoundedBoxGeometry(pos.w, pos.h, 0.075, 4, 0.035), darkFoam, 0, pos.y, pos.z);
+    pad.rotation.x = pos.rx;
+    g.add(pad);
+    const band = mesh(new RoundedBoxGeometry(pos.w + 0.09, 0.028, 0.09, 2, 0.006), strapMat, 0, pos.y, pos.z - 0.04);
+    band.rotation.x = pos.rx;
+    g.add(band);
+    for (const s of [-1, 1]) {
+      const buckle = mesh(new THREE.BoxGeometry(0.028, 0.034, 0.018), shared.brushedAlu(), s * (pos.w * 0.5 + 0.04), pos.y, pos.z - 0.085);
+      buckle.rotation.x = pos.rx;
+      g.add(buckle);
+    }
+    const piping = mesh(new RoundedBoxGeometry(pos.w - 0.04, 0.012, 0.078, 2, 0.005), acc, 0, pos.y + 0.032, pos.z + 0.004);
+    piping.rotation.x = pos.rx;
+    g.add(piping);
+  } else if (kind === 'number') {
+    const pos = chairType === 'gaming'
+      ? { y: 0.96, z: -0.435, rx: -0.2, w: 0.28, h: 0.19 }
+      : chairType === 'folding'
+        ? { y: 0.77, z: -0.32, rx: -0.08, w: 0.26, h: 0.17 }
+        : { y: 0.84, z: -0.34, rx: -0.1, w: 0.27, h: 0.18 };
+    const plate = new THREE.Group();
+    plate.position.set(0, pos.y, pos.z);
+    plate.rotation.x = pos.rx;
+    plate.rotation.y = Math.PI; // 朝向椅背外側（行進方向/追尾鏡頭）
+    plate.add(mesh(new RoundedBoxGeometry(pos.w + 0.02, pos.h + 0.02, 0.01, 2, 0.004), shared.brushedAlu(), 0, 0, -0.005));
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(pos.w, pos.h),
+      cached('racePlate', () => new THREE.MeshStandardMaterial({ map: racePlateTexture('07'), roughness: 0.35, metalness: 0.15 }))
+    );
+    face.position.z = 0.001;
+    plate.add(face);
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const rivet = mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.006, 8), shared.chrome(), sx * (pos.w * 0.44), sy * (pos.h * 0.42), 0.002);
+        rivet.rotation.x = Math.PI / 2;
+        plate.add(rivet);
+      }
+    }
+    g.add(plate);
+  }
+  return g;
+}
+
+// ---------- 座墊改裝（純裝飾，薄型設計避免人物懸浮） ----------
+function buildSeatPad(kind, chairType, c, seatTop) {
+  if (!kind || kind === 'standard') return null;
+  const g = new THREE.Group();
+  g.userData.kind = kind;
+  const w = chairType === 'folding' ? 0.39 : chairType === 'gaming' ? 0.46 : 0.46;
+  const d = chairType === 'folding' ? 0.37 : 0.44;
+  const z = chairType === 'gaming' ? 0.02 : chairType === 'folding' ? 0.0 : 0.01;
+  const acc = accentMaterial(c.accent || '#b08d57');
+
+  if (kind === 'gel') {
+    const mat = cached('gelPad', () => new THREE.MeshPhysicalMaterial({
+      map: gelHoneycombTexture(),
+      roughness: 0.25,
+      metalness: 0.0,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.18,
+    }));
+    g.add(mesh(new RoundedBoxGeometry(w, 0.014, d, 3, 0.006), mat, 0, seatTop + 0.006, z));
+  } else if (kind === 'memory') {
+    const mat = cached('memPad', () => new THREE.MeshPhysicalMaterial({
+      color: 0x2c2f36,
+      roughness: 0.9,
+      sheen: 0.5,
+      sheenRoughness: 0.8,
+    }));
+    g.add(mesh(new RoundedBoxGeometry(w + 0.01, 0.018, d + 0.01, 4, 0.009), mat, 0, seatTop + 0.007, z));
+    const rim = pipingLoop(w + 0.012, d + 0.012, 0.006, shared.blackPlastic());
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set(0, seatTop + 0.016, z);
+    g.add(rim);
+  } else if (kind === 'racingTrim') {
+    const suede = cached('suedePad', () => new THREE.MeshPhysicalMaterial({
+      color: 0x1c1d21,
+      roughness: 0.96,
+      sheen: 0.8,
+      sheenColor: new THREE.Color(0x50545e),
+      sheenRoughness: 0.9,
+    }));
+    g.add(mesh(new RoundedBoxGeometry(w, 0.014, d, 3, 0.006), suede, 0, seatTop + 0.006, z));
+    for (const s of [-1, 1]) {
+      g.add(mesh(new RoundedBoxGeometry(0.022, 0.016, d - 0.04, 2, 0.006), acc, s * (w * 0.36), seatTop + 0.007, z));
+    }
+    const st = stitchLoop(w - 0.04, d - 0.04, 0.01, seamMaterial());
+    st.rotation.x = -Math.PI / 2;
+    st.position.set(0, seatTop + 0.0135, z);
+    g.add(st);
+  }
+  return g;
+}
+
 function cached(key, make) {
   if (!matCache.has(key)) matCache.set(key, make());
   return matCache.get(key);
@@ -238,7 +440,7 @@ function buildOffice(c) {
   }
   // 調整桿
   swivel.add(tube([[0.08, 0.41, 0], [0.24, 0.4, 0.02]], 0.006, shared.chrome(), 6));
-  return { base, swivel, seatTop: 0.515, backZ: -0.24, accessoryMount: { fan: [0, 1.06, -0.3], cup: [0.3, 0.7, 0.08], flag: [-0.2, 0.78, -0.3] } };
+  return { base, swivel, seatTop: 0.515, backZ: -0.24, accessoryMount: { fan: [0, 1.06, -0.3], cup: [0.3, 0.7, 0.08], flag: [-0.2, 0.78, -0.3], coffee: [0.3, 0.7, 0.08], duck: [-0.28, 0.71, 0.09], horn: [0.28, 0.71, -0.06], umbrella: [0.24, 0.72, -0.3], lamp: [-0.24, 0.85, -0.29], jet: [0, 0.74, -0.32] } };
 }
 
 // ---------- 電競椅 ----------
@@ -294,7 +496,7 @@ function buildGaming(c) {
     swivel.add(mesh(new RoundedBoxGeometry(0.035, 0.2, 0.05, 2, 0.012), shared.blackPlastic(), s * 0.31, 0.58, -0.02));
     swivel.add(mesh(new RoundedBoxGeometry(0.08, 0.035, 0.27, 2, 0.015), shared.darkPlastic(), s * 0.31, 0.69, 0.0));
   }
-  return { base, swivel, seatTop: 0.52, backZ: -0.25, accessoryMount: { fan: [0, 1.42, -0.42], cup: [0.34, 0.71, 0.1], flag: [-0.2, 1.25, -0.4] } };
+  return { base, swivel, seatTop: 0.52, backZ: -0.25, accessoryMount: { fan: [0, 1.42, -0.42], cup: [0.34, 0.71, 0.1], flag: [-0.2, 1.25, -0.4], coffee: [0.34, 0.71, 0.1], duck: [-0.31, 0.72, 0.1], horn: [0.31, 0.72, -0.05], umbrella: [0.27, 0.84, -0.38], lamp: [-0.25, 1.18, -0.38], jet: [0, 0.86, -0.42] } };
 }
 
 // ---------- 摺疊椅（裝上輪子）----------
@@ -327,7 +529,7 @@ function buildFolding(c) {
   back.add(mesh(new RoundedBoxGeometry(0.43, 0.3, 0.03, 3, 0.014), uph, 0, 0.28, 0));
   swivel.add(back);
   swivel.add(tube([[-hw, 0.92, bz - 0.08], [hw, 0.92, bz - 0.08]], 0.012, frameMat, 2));
-  return { base, swivel, seatTop: 0.475, backZ: bz - 0.06, accessoryMount: { fan: [0, 0.97, bz - 0.1], cup: [hw + 0.02, 0.62, 0.05], flag: [-0.18, 0.92, bz - 0.1] } };
+  return { base, swivel, seatTop: 0.475, backZ: bz - 0.06, accessoryMount: { fan: [0, 0.97, bz - 0.1], cup: [hw + 0.02, 0.62, 0.05], flag: [-0.18, 0.92, bz - 0.1], coffee: [hw + 0.02, 0.62, 0.05], duck: [-hw, 0.93, bz - 0.08], horn: [hw, 0.93, bz - 0.08], umbrella: [hw + 0.01, 0.68, bz - 0.08], lamp: [-hw + 0.02, 0.92, bz - 0.08], jet: [0, 0.69, bz - 0.08] } };
 }
 
 // ---------- 配件 ----------
@@ -406,6 +608,108 @@ function buildAccessory(kind, c) {
     g.add(flag);
     g.userData.flag = flag;
     g.userData.flagBase = flag.geometry.attributes.position.array.slice();
+  } else if (kind === 'coffee') {
+    // 手搖咖啡組：不鏽鋼隨行保溫杯 + 矽膠防燙套 + 側掛架
+    const holder = mesh(new THREE.CylinderGeometry(0.044, 0.039, 0.085, 20, 1, true), shared.blackPlastic(), 0, -0.02, 0);
+    holder.material = holder.material.clone(); holder.material.side = THREE.DoubleSide;
+    g.add(holder);
+    g.add(mesh(new THREE.CylinderGeometry(0.035, 0.029, 0.145, 22), shared.brushedAlu(), 0, 0.036, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.036, 0.033, 0.062, 22), cached('coffeeGrip', () => new THREE.MeshStandardMaterial({ color: 0x2c2018, roughness: 0.85 })), 0, 0.03, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.037, 0.036, 0.022, 22), shared.blackPlastic(), 0, 0.114, 0));
+    g.add(mesh(new THREE.BoxGeometry(0.018, 0.01, 0.022), shared.blackPlastic(), 0, 0.128, 0.018));
+  } else if (kind === 'duck') {
+    // 亮面黃色橡膠小鴨（附固定夾具）
+    g.add(mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.02, 16), shared.blackPlastic(), 0, -0.01, 0));
+    const duckMat = cached('duckYellow', () => new THREE.MeshPhysicalMaterial({ color: 0xf4c41f, roughness: 0.28, clearcoat: 0.65, clearcoatRoughness: 0.2 }));
+    const beakMat = cached('duckBeak', () => new THREE.MeshPhysicalMaterial({ color: 0xe3621d, roughness: 0.35, clearcoat: 0.4 }));
+    const body = mesh(new THREE.SphereGeometry(0.044, 18, 14), duckMat, 0, 0.028, 0);
+    body.scale.set(0.92, 0.78, 1.15);
+    g.add(body);
+    const tail = mesh(new THREE.ConeGeometry(0.022, 0.042, 12), duckMat, 0, 0.046, -0.048);
+    tail.rotation.x = -0.75;
+    g.add(tail);
+    const head = mesh(new THREE.SphereGeometry(0.032, 18, 14), duckMat, 0, 0.072, 0.024);
+    g.add(head);
+    const beak = mesh(new THREE.SphereGeometry(0.018, 12, 10), beakMat, 0, 0.068, 0.056);
+    beak.scale.set(1.0, 0.45, 1.1);
+    g.add(beak);
+    for (const s of [-1, 1]) {
+      g.add(mesh(new THREE.SphereGeometry(0.0045, 8, 8), shared.blackPlastic(), s * 0.016, 0.082, 0.049));
+      const wing = mesh(new THREE.SphereGeometry(0.024, 12, 10), duckMat, s * 0.036, 0.032, -0.005);
+      wing.scale.set(0.4, 0.7, 1.1);
+      g.add(wing);
+    }
+  } else if (kind === 'horn') {
+    // 復古鍍鉻按壓喇叭
+    const bracket = mesh(new THREE.BoxGeometry(0.018, 0.045, 0.022), shared.blackPlastic(), 0, -0.018, 0);
+    g.add(bracket);
+    const hornTube = mesh(new THREE.CylinderGeometry(0.038, 0.01, 0.14, 20), shared.chrome(), 0, 0.025, 0.04);
+    hornTube.rotation.x = Math.PI / 2 - 0.12;
+    g.add(hornTube);
+    const rim = mesh(new THREE.TorusGeometry(0.038, 0.004, 8, 24), shared.chrome(), 0, 0.033, 0.11);
+    g.add(rim);
+    const bulb = mesh(new THREE.SphereGeometry(0.028, 16, 12), shared.rubber(), 0, 0.016, -0.042);
+    bulb.scale.set(0.95, 0.95, 1.25);
+    g.add(bulb);
+    const collar = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 14), shared.chrome(), 0, 0.02, -0.018);
+    collar.rotation.x = Math.PI / 2;
+    g.add(collar);
+  } else if (kind === 'umbrella') {
+    // 折疊晴雨傘（魔鬼氈綁在椅背側面）
+    const umb = new THREE.Group();
+    umb.rotation.z = 0.22;
+    umb.add(mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.34, 16), cached('umbNavy', () => new THREE.MeshStandardMaterial({ color: 0x1e2c44, roughness: 0.78 })), 0, 0.02, 0));
+    umb.add(mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.024, 16), shared.blackPlastic(), 0, 0.08, 0));
+    umb.add(mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.024, 16), shared.blackPlastic(), 0, -0.05, 0));
+    umb.add(mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.06, 8), shared.chrome(), 0, 0.21, 0));
+    umb.add(mesh(new THREE.CylinderGeometry(0.014, 0.013, 0.07, 14), cached('woodHandle', () => new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.55 })), 0, 0.26, 0));
+    umb.add(mesh(new THREE.SphereGeometry(0.014, 12, 10), shared.blackPlastic(), 0, -0.155, 0));
+    g.add(umb);
+  } else if (kind === 'lamp') {
+    // 夾式金屬小檯燈（暖色 LED 燈泡）
+    g.add(mesh(new RoundedBoxGeometry(0.045, 0.036, 0.06, 2, 0.008), shared.blackPlastic(), 0, -0.01, 0));
+    g.add(tube([[0, 0.005, 0], [0, 0.14, -0.05], [0, 0.24, 0.05], [0, 0.21, 0.11]], 0.006, shared.brushedAlu(), 16));
+    g.add(mesh(new THREE.SphereGeometry(0.012, 10, 8), shared.blackPlastic(), 0, 0.14, -0.05));
+    const shade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.055, 0.072, 20, 1, true),
+      shared.blackPlastic().clone()
+    );
+    shade.material.side = THREE.DoubleSide;
+    shade.position.set(0, 0.185, 0.125);
+    shade.rotation.x = 0.55;
+    shade.castShadow = true;
+    g.add(shade);
+    const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff0c8, emissive: 0xffd27d, emissiveIntensity: 1.5, roughness: 0.2 });
+    g.add(mesh(new THREE.SphereGeometry(0.02, 12, 10), bulbMat, 0, 0.175, 0.128));
+  } else if (kind === 'jet') {
+    // DIY 雙鋼瓶裝飾噴射筒（純外觀，不影響速度與推進）
+    const tankMat = cached('jetTank', () => new THREE.MeshStandardMaterial({ color: 0xbac0c7, metalness: 0.92, roughness: 0.28 }));
+    const valveRed = cached('jetValve', () => new THREE.MeshPhysicalMaterial({ color: 0xb52b22, roughness: 0.32, clearcoat: 0.5 }));
+    const glowMat = new THREE.MeshStandardMaterial({ color: 0x7fd8ff, emissive: 0x38b6ff, emissiveIntensity: 0.85, roughness: 0.2 });
+    // 固定背架
+    g.add(mesh(new RoundedBoxGeometry(0.28, 0.036, 0.022, 2, 0.006), shared.blackPlastic(), 0, 0.08, 0.01));
+    g.add(mesh(new RoundedBoxGeometry(0.28, 0.036, 0.022, 2, 0.006), shared.blackPlastic(), 0, -0.07, 0.01));
+    for (const s of [-1, 1]) {
+      const tx = s * 0.085;
+      // 主鋼瓶
+      g.add(mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.27, 22), tankMat, tx, 0.01, -0.055));
+      g.add(mesh(new THREE.SphereGeometry(0.052, 20, 12), tankMat, tx, 0.145, -0.055));
+      // 束帶
+      g.add(mesh(new THREE.TorusGeometry(0.054, 0.005, 8, 24), shared.chrome(), tx, 0.08, -0.055).rotateX(Math.PI / 2));
+      g.add(mesh(new THREE.TorusGeometry(0.054, 0.005, 8, 24), shared.chrome(), tx, -0.07, -0.055).rotateX(Math.PI / 2));
+      // 閥門紅環
+      g.add(mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.032, 16), valveRed, tx, 0.198, -0.055));
+      // 裝飾噴嘴
+      g.add(mesh(new THREE.CylinderGeometry(0.036, 0.054, 0.068, 20), shared.darkPlastic(), tx, -0.155, -0.055));
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.012, 18), glowMat);
+      ring.position.set(tx, -0.186, -0.055);
+      g.add(ring);
+    }
+    // 中央簡易壓力錶 + 編織軟管
+    g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.014, 16), shared.chrome(), 0, 0.16, -0.045).rotateX(Math.PI / 2));
+    g.add(mesh(new THREE.CircleGeometry(0.016, 14), cached('gaugeFace', () => new THREE.MeshStandardMaterial({ color: 0xf4f0e4, roughness: 0.4 })), 0, 0.16, -0.053).rotateY(Math.PI));
+    g.add(tube([[-0.085, 0.21, -0.055], [0, 0.24, -0.055], [0.085, 0.21, -0.055]], 0.006, shared.rubber(), 12));
+    g.userData.jetGlow = glowMat;
   }
   return g;
 }
@@ -437,7 +741,13 @@ function limb(a, b, r, mat) {
 }
 
 function buildRider(c, seatTop, type, variant) {
-  const real = createRealisticRider(seatTop, variant, c.riderColor || '#3b5b8c');
+  const real = createRealisticRider(seatTop, variant, {
+    shirtColor: c.riderColor || '#3b5b8c',
+    pantsColor: c.pantsColor || '',
+    shoesColor: c.shoesColor || '',
+    helmet: c.helmet || 'none',
+    helmetColor: c.helmetColor || '#24272c',
+  });
   if (real) return real;
   const M = riderMaterials(c.riderColor || '#3b5b8c');
   const rider = new THREE.Group();
@@ -520,9 +830,14 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
   parts.swivel.position.y = -pivotY;
   sway.add(parts.swivel);
   lean.add(sway);
+  const seatPad = buildSeatPad(c.seatPad, c.chairType, c, parts.seatTop);
+  if (seatPad) parts.swivel.add(seatPad);
+  const backStyle = buildBackStyle(c.backStyle, c.chairType, c);
+  if (backStyle) parts.swivel.add(backStyle);
   let rider = null;
   if (withRider) {
-    rider = buildRider(c, parts.seatTop, c.chairType, riderVariant);
+    const rv = riderVariant !== undefined ? riderVariant : (c.riderIndex ?? 0);
+    rider = buildRider(c, parts.seatTop, c.chairType, rv);
     parts.swivel.add(rider);
   }
   let accessory = null;
@@ -530,10 +845,9 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
     accessory = buildAccessory(c.accessory, c);
     const m = parts.accessoryMount[c.accessory] || parts.accessoryMount.fan;
     accessory.position.set(...m);
-    if (c.accessory === 'cup') parts.swivel.add(accessory);
-    else parts.swivel.add(accessory);
+    parts.swivel.add(accessory);
   }
-  root.userData = { lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, casters: parts.base.userData.casters || [] };
+  root.userData = { lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, seatPad, backStyle, casters: parts.base.userData.casters || [] };
   return root;
 }
 

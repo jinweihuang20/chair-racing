@@ -34,11 +34,11 @@ export const WOBBLE_HIT_MAX = 1.3;
 
 const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
 const AI_PRESETS = [
-  { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', riderColor: '#222226' },
-  { chairType: 'office', wheel: 'standard', material: 'mesh', color: '#2b2f36', accent: '#888888', accessory: 'cup', riderColor: '#b5483a' },
-  { chairType: 'folding', wheel: 'grip', material: 'plastic', color: '#d8d2c4', accent: '#555555', accessory: 'none', riderColor: '#3d6b4a' },
-  { chairType: 'gaming', wheel: 'standard', material: 'leather', color: '#1f3a6e', accent: '#c0c0c0', accessory: 'fan', riderColor: '#c9a23a' },
-  { chairType: 'office', wheel: 'racing', material: 'fabric', color: '#4a4a4f', accent: '#222222', accessory: 'none', riderColor: '#6a4a7a' },
+  { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', backStyle: 'number', seatPad: 'racingTrim', riderColor: '#222226', pantsColor: '#1f2328', shoesColor: '#8a2c2c', helmet: 'fullFace', helmetColor: '#8f2424', victoryPose: 'driftShow' },
+  { chairType: 'office', wheel: 'standard', material: 'mesh', color: '#2b2f36', accent: '#888888', accessory: 'cup', backStyle: 'headrest', seatPad: 'gel', riderColor: '#b5483a', pantsColor: '#2a2f38', helmet: 'commuter', helmetColor: '#e6e4de', victoryPose: 'nod' },
+  { chairType: 'folding', wheel: 'grip', material: 'plastic', color: '#d8d2c4', accent: '#555555', accessory: 'duck', backStyle: 'standard', seatPad: 'memory', riderColor: '#3d6b4a', helmet: 'hardHat', helmetColor: '#e2b72b', victoryPose: 'bounce' },
+  { chairType: 'gaming', wheel: 'standard', material: 'leather', color: '#1f3a6e', accent: '#c0c0c0', accessory: 'jet', backStyle: 'lumbar', seatPad: 'standard', riderColor: '#c9a23a', pantsColor: '#263a52', helmet: 'openFace', helmetColor: '#1d3c6d', victoryPose: 'spin' },
+  { chairType: 'office', wheel: 'racing', material: 'fabric', color: '#4a4a4f', accent: '#222222', accessory: 'coffee', backStyle: 'headrest', seatPad: 'standard', riderColor: '#6a4a7a', shoesColor: '#5a3a24', helmet: 'pilot', helmetColor: '#5c4b3a', victoryPose: 'leanBack' },
 ];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

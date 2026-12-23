@@ -1,41 +1,115 @@
 import * as THREE from 'three';
 
-// 依貼圖特徵把騎士的「上衣」區域換成玩家選的衣服顏色。
-// Rocketbox 貼圖把皮膚、衣服烘在同一張圖上，所以先離線分析產生區域遮罩：
-//   R = 上衣區域   G = 亮度細節（保留條紋、皺褶）
-// 遮罩由 tools 產生，若不存在則維持原服裝。
+// 依離線產生的區域遮罩，分別替換騎士的上衣、褲子與鞋子顏色，保留布料皺褶、條紋與鞋帶細節：
+//   rider_{i}_mask.png      : R = 上衣區域, G = 上衣亮度細節
+//   rider_{i}_gear_mask.png : R = 褲子/短褲區域, G = 鞋子區域, B = 正規化亮度細節
 
 const base = import.meta.env.BASE_URL;
 const maskCache = new Map();
+const gearCache = new Map();
 const loader = new THREE.TextureLoader();
+
+let _emptyMask = null;
+function emptyMask() {
+  if (!_emptyMask) {
+    const data = new Uint8Array([0, 0, 0, 255]);
+    const t = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    t.colorSpace = THREE.NoColorSpace;
+    t.needsUpdate = true;
+    _emptyMask = t;
+  }
+  return _emptyMask;
+}
 
 export function loadTintMask(index) {
   if (maskCache.has(index)) return maskCache.get(index);
   const p = new Promise((resolve) => {
-    loader.load(base + `models/rider_${index}_mask.png`, (t) => { t.flipY = false; t.colorSpace = THREE.NoColorSpace; resolve(t); }, undefined, () => resolve(null));
+    loader.load(
+      base + `models/rider_${index}_mask.png`,
+      (t) => { t.flipY = false; t.colorSpace = THREE.NoColorSpace; resolve(t); },
+      undefined,
+      () => resolve(null)
+    );
   });
   maskCache.set(index, p);
   return p;
 }
 
-export function applyShirtTint(material, mask, color) {
-  if (!mask) return;
-  const col = new THREE.Color(color);
+export function loadGearMask(index) {
+  if (gearCache.has(index)) return gearCache.get(index);
+  const p = new Promise((resolve) => {
+    loader.load(
+      base + `models/rider_${index}_gear_mask.png`,
+      (t) => { t.flipY = false; t.colorSpace = THREE.NoColorSpace; resolve(t); },
+      undefined,
+      () => resolve(null)
+    );
+  });
+  gearCache.set(index, p);
+  return p;
+}
+
+export function applyOutfitTint(material, shirtMask, gearMask, { shirtColor, pantsColor, shoesColor } = {}) {
+  const hasShirt = !!(shirtMask && shirtColor);
+  const hasPants = !!(gearMask && pantsColor);
+  const hasShoes = !!(gearMask && shoesColor);
+  if (!hasShirt && !hasPants && !hasShoes) return;
+
+  const sCol = new THREE.Color(hasShirt ? shirtColor : '#ffffff');
+  const pCol = new THREE.Color(hasPants ? pantsColor : '#ffffff');
+  const shCol = new THREE.Color(hasShoes ? shoesColor : '#ffffff');
+  const tShirt = shirtMask || emptyMask();
+  const tGear = gearMask || emptyMask();
+
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTintMask = { value: mask };
-    shader.uniforms.uShirtColor = { value: col };
+    shader.uniforms.uTintMask = { value: tShirt };
+    shader.uniforms.uShirtColor = { value: sCol };
+    shader.uniforms.uShirtOn = { value: hasShirt ? 1.0 : 0.0 };
+    shader.uniforms.uGearMask = { value: tGear };
+    shader.uniforms.uPantsColor = { value: pCol };
+    shader.uniforms.uPantsOn = { value: hasPants ? 1.0 : 0.0 };
+    shader.uniforms.uShoesColor = { value: shCol };
+    shader.uniforms.uShoesOn = { value: hasShoes ? 1.0 : 0.0 };
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uTintMask;\nuniform vec3 uShirtColor;')
-      .replace('#include <map_fragment>', `#include <map_fragment>
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uTintMask;
+uniform vec3 uShirtColor;
+uniform float uShirtOn;
+uniform sampler2D uGearMask;
+uniform vec3 uPantsColor;
+uniform float uPantsOn;
+uniform vec3 uShoesColor;
+uniform float uShoesOn;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
       {
-        vec4 mk = texture2D(uTintMask, vMapUv);
-        float m = mk.r;
-        float lum = mk.g;
-        // 以亮度細節調變目標顏色，保留布料紋理
-        vec3 tinted = uShirtColor * (0.35 + lum * 1.3);
-        diffuseColor.rgb = mix(diffuseColor.rgb, tinted, m);
-      }`);
+        if (uShirtOn > 0.5) {
+          vec4 mk = texture2D(uTintMask, vMapUv);
+          vec3 tinted = uShirtColor * (0.35 + mk.g * 1.3);
+          diffuseColor.rgb = mix(diffuseColor.rgb, tinted, mk.r);
+        }
+        if (uPantsOn > 0.5 || uShoesOn > 0.5) {
+          vec4 gm = texture2D(uGearMask, vMapUv);
+          float detail = 0.28 + gm.b * 1.18;
+          if (uPantsOn > 0.5) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, uPantsColor * detail, gm.r);
+          }
+          if (uShoesOn > 0.5) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, uShoesColor * detail, gm.g);
+          }
+        }
+      }`
+      );
   };
-  material.customProgramCacheKey = () => 'shirtTint';
+  material.customProgramCacheKey = () => 'outfitTint';
   material.needsUpdate = true;
+}
+
+// 相容舊呼叫介面
+export function applyShirtTint(material, mask, color) {
+  applyOutfitTint(material, mask, null, { shirtColor: color });
 }

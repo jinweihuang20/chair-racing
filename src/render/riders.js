@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { loadTintMask, applyShirtTint } from './riderTint.js';
+import { loadTintMask, loadGearMask, applyOutfitTint } from './riderTint.js';
+import { buildHelmet } from './helmets.js';
 
 // 擬真騎士：Microsoft Rocketbox 人物（MIT 授權，見 public/models/LICENSE-Microsoft-Rocketbox.txt）
 // 在 Blender 中擺成坐姿，並為左右腳各自烘焙數個踩地姿勢為形態鍵（morph targets）：
@@ -17,14 +18,17 @@ const VARIANTS = [
   { file: 'models/rider_1.glb', seatY: 0.45 },
   { file: 'models/rider_2.glb', seatY: 0.50 },
 ];
+export const RIDER_COUNT = VARIANTS.length;
 const loaded = [];
 const masks = [];
+const gearMasks = [];
 let counter = 0;
 
 export async function preloadRiders() {
   const loader = new GLTFLoader();
-  // 上衣遮罩與模型同時下載，不再等模型下載完才開始下載遮罩
+  // 上衣遮罩、褲鞋遮罩與模型同時下載，不再等模型下載完才開始下載遮罩
   const maskPromises = VARIANTS.map((_, i) => loadTintMask(i));
+  const gearPromises = VARIANTS.map((_, i) => loadGearMask(i));
   await Promise.all(VARIANTS.map(async (v, i) => {
     try {
       const gltf = await loader.loadAsync(base + v.file);
@@ -50,7 +54,9 @@ export async function preloadRiders() {
         }
       });
       loaded[i] = root;
-      masks[i] = await maskPromises[i];
+      const [sm, gm] = await Promise.all([maskPromises[i], gearPromises[i]]);
+      masks[i] = sm;
+      gearMasks[i] = gm;
     } catch (e) {
       console.warn('騎士模型載入失敗', v.file, e);
     }
@@ -72,19 +78,33 @@ function cloneModel(src) {
 }
 
 // 建立一位騎士。variant 未指定時輪流使用不同人物。
-export function createRealisticRider(seatTop, variant, shirtColor) {
+// outfit 可傳入舊格式（上衣顏色字串）或物件 { shirtColor, pantsColor, shoesColor, helmet, helmetColor }。
+export function createRealisticRider(seatTop, variant, outfit) {
   const avail = VARIANTS.map((_, i) => i).filter((i) => loaded[i]);
   if (!avail.length) return null;
-  const vi = variant === undefined ? avail[counter++ % avail.length] : avail[variant % avail.length];
+  const vi = variant === undefined ? avail[counter++ % avail.length] : (loaded[variant] ? variant : avail[Math.abs(variant) % avail.length]);
+  const opts = typeof outfit === 'string' ? { shirtColor: outfit } : (outfit || {});
   const model = cloneModel(loaded[vi]);
   model.traverse((o) => {
     if (!o.isMesh) return;
-    if (shirtColor && masks[vi]) {
-      for (const m of [].concat(o.material)) {
-        if (/_body$/.test(m.name)) applyShirtTint(m, masks[vi], shirtColor);
+    for (const m of [].concat(o.material)) {
+      if (/_body$/.test(m.name)) {
+        applyOutfitTint(m, masks[vi], gearMasks[vi], {
+          shirtColor: opts.shirtColor,
+          pantsColor: opts.pantsColor,
+          shoesColor: opts.shoesColor,
+        });
       }
     }
   });
+
+  // 頭盔掛在 model 底下（不含形態鍵），跟著滑行姿勢與上半部傾斜移動，不會影響頭部/頭髮網格
+  let helmet = null;
+  if (opts.helmet && opts.helmet !== 'none') {
+    helmet = buildHelmet(opts.helmet, opts.helmetColor || '#24272c', vi);
+    if (helmet) model.add(helmet);
+  }
+
   const rider = new THREE.Group();
   const upper = new THREE.Group();
   rider.add(upper);
@@ -94,6 +114,8 @@ export function createRealisticRider(seatTop, variant, shirtColor) {
   rider.userData.upper = upper;
   rider.userData.realistic = true;
   rider.userData.model = model;
+  rider.userData.variant = vi;
+  rider.userData.helmet = helmet;
 
   const morphMeshes = [];
   model.traverse((o) => {

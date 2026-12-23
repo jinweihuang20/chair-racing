@@ -2,15 +2,22 @@ import * as THREE from 'three';
 import './ui/style.css';
 import { TRACKS, Track } from './sim/track.js';
 import { RaceWorld } from './sim/world.js';
-import { CHAIR_TYPES, WHEEL_OPTIONS, MATERIALS, ACCESSORIES, COLOR_PRESETS, DEFAULT_CUSTOM, sanitizeCustom, deriveStats } from './sim/chairs.js';
+import {
+  CHAIR_TYPES, WHEEL_OPTIONS, MATERIALS, RIDERS,
+  ACCESSORIES, HELMETS, BACK_STYLES, SEAT_PADS, VICTORY_POSES, TITLES,
+  COLOR_PRESETS, ACCENT_PRESETS, SHIRT_PRESETS, PANTS_PRESETS, SHOES_PRESETS, HELMET_PRESETS,
+  DEFAULT_CUSTOM, CUSTOM_TO_GROUP, UNLOCK_GROUPS,
+  sanitizeCustom, sanitizeProgress, sanitizeEquipped, defaultProgress,
+  isUnlocked, unlockItem, calcRaceReward, deriveStats,
+} from './sim/chairs.js';
 import { createSession } from './session/index.js';
 import { Controls } from './input/controls.js';
 import { RaceRenderer } from './render/raceRenderer.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
-import { buildEnvironment } from './render/trackMesh.js';
 import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
 import { prefetchSceneAssets, prefetchOtherTracks, ALL_TRACK_IDS, waitForTextures } from './render/assets.js';
+import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -19,13 +26,25 @@ function loadSave() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      return { custom: sanitizeCustom(d.custom), trackId: TRACKS[d.trackId] ? d.trackId : 'office', best: d.best || {} };
+      const progress = sanitizeProgress(d.progress);
+      const custom = sanitizeEquipped(d.custom, progress);
+      return {
+        version: 2,
+        custom,
+        trackId: TRACKS[d.trackId] ? d.trackId : 'office',
+        best: d.best && typeof d.best === 'object' ? d.best : {},
+        progress,
+      };
     }
   } catch (e) { /* 忽略損毀的存檔 */ }
-  return { custom: { ...DEFAULT_CUSTOM }, trackId: 'office', best: {} };
+  const progress = defaultProgress();
+  return { version: 2, custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', best: {}, progress };
 }
 function persist() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* 無痕模式等 */ }
+  try {
+    save.version = 2;
+    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+  } catch (e) { /* 無痕模式等 */ }
 }
 const save = loadSave();
 
@@ -33,7 +52,11 @@ const app = document.getElementById('app');
 app.innerHTML = `
   <div id="loading">載入中…</div>
   <div id="menu" class="screen hidden">
-    <div class="brand"><h1>椅子<span>賽車</span></h1><p>坐穩了，椅背朝前，雙腳交替踩地往前衝！踩左腳往左轉、踩右腳往右轉。</p></div>
+    <div class="brand">
+      <h1>椅子<span>賽車</span></h1>
+      <p>坐穩了，椅背朝前，雙腳交替踩地往前衝！踩左腳往左轉、踩右腳往右轉。</p>
+      <div class="player-badge" id="menuBadge"></div>
+    </div>
     <div class="menu-bottom">
       <div class="panel">
         <div class="label">選擇賽道</div>
@@ -48,16 +71,19 @@ app.innerHTML = `
   </div>
   <div id="garage" class="screen hidden">
     <div class="panel garage-panel">
-      <h2>椅子與改裝</h2>
-      <div class="row"><div class="label">椅子</div><div id="chairOpts" class="row" style="margin:0"></div></div>
-      <div class="chair-desc" id="chairDesc"></div>
-      <div class="stats" id="statsBars"></div>
-      <div class="row"><div class="label">輪子</div><div id="wheelOpts" class="row" style="margin:0"></div></div>
-      <div class="row"><div class="label">材質</div><div id="matOpts" class="row" style="margin:0"></div></div>
-      <div class="row"><div class="label">椅面顏色</div><div id="colorOpts" class="row" style="margin:0"></div><input type="color" id="colorPick" /></div>
-      <div class="row"><div class="label">配件</div><div id="accOpts" class="row" style="margin:0"></div></div>
-      <div class="row"><div class="label">衣服顏色</div><div id="riderOpts" class="row" style="margin:0"></div></div>
-      <div class="garage-actions"><button class="btn" id="btnGarageBack">返回</button><button class="btn primary" id="btnGarageStart">開始比賽</button></div>
+      <div class="garage-head">
+        <div>
+          <h2>椅子與改裝</h2>
+          <div class="garage-meta"><span class="title-pill" id="garageTitleBadge"></span><span class="parts-pill" id="garageParts"></span></div>
+        </div>
+      </div>
+      <div class="garage-tabs" id="garageTabs"></div>
+      <div class="garage-body" id="garageBody"></div>
+      <div class="unlock-bar hidden" id="unlockBar"></div>
+      <div class="garage-actions">
+        <button class="btn" id="btnGarageBack">返回</button>
+        <button class="btn primary" id="btnGarageStart">開始比賽</button>
+      </div>
     </div>
   </div>
   <div id="hud" class="screen hidden">
@@ -97,9 +123,17 @@ app.innerHTML = `
   </div>
   <div id="results" class="screen hidden">
     <div class="panel results-panel">
-      <h2 id="resultsTitle">比賽結果</h2>
-      <div class="sub" id="resultsSub"></div>
-      <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
+      <div class="results-head">
+        <div>
+          <h2 id="resultsTitle">比賽結果</h2>
+          <div class="sub" id="resultsSub"></div>
+        </div>
+        <div class="reward-badge" id="resultsReward"></div>
+      </div>
+      <div class="reward-breakdown" id="resultsRewardBreakdown"></div>
+      <div class="table-wrap">
+        <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
+      </div>
       <div class="garage-actions">
         <button class="btn" id="btnResultsMenu">回到主選單</button>
         <button class="btn" id="btnResultsGarage">改裝</button>
@@ -112,14 +146,11 @@ app.innerHTML = `
 const $ = (id) => document.getElementById(id);
 
 // ---------- 手機遊玩時關閉瀏覽器觸控手勢 ----------
-// 比賽中（body.playing）：擋掉雙指縮放、雙擊放大、長按選單/放大鏡、選取文字。
-// 遊戲按鈕用 pointerdown 觸發，不受影響；選單與改裝畫面不攔截，維持原本操作。
 (() => {
   const playing = () => document.body.classList.contains('playing');
   const stop = (e) => { if (playing() && e.cancelable) e.preventDefault(); };
   for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, stop, { passive: false });
   document.addEventListener('touchmove', (e) => { if (playing() && e.touches && e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
-  // 雙擊放大交給 touch-action: none 處理；不攔截 touchend，避免影響左右腳快速交替點擊
   document.addEventListener('dblclick', stop, { passive: false });
   document.addEventListener('contextmenu', stop);
   document.addEventListener('selectstart', stop);
@@ -146,47 +177,92 @@ function resize() {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxPR));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  camera.baseAspect = w / h;
-  camera.fov = w / h < 1 ? 74 : 62;
-  raceRenderer.portrait = w / h < 1;
-  raceRenderer.baseFov = camera.fov;
   camera.updateProjectionMatrix();
+  raceRenderer.portrait = w / h < 1;
 }
 addEventListener('resize', resize);
 resize();
 
 // ---------- 狀態 ----------
-let state = 'loading'; // menu | garage | race | pause | results
+let state = 'loading'; // loading | menu | garage | race | pause | results
 let session = null;
 let envKey = null;
-// 目前場景實際是哪一條賽道（比賽中 envKey 會清成 null，但場景本身仍保留）
 let envTrackId = null;
 let envPrepared = false;
 let showChair = null;
 let showAngle = 0;
+let previewPoseTime = 0;
+let garageTab = 'rider'; // rider | look | chair | gear | pose
+// 點選尚未解鎖的項目時只暫時預覽，不寫入存檔
+let previewLock = null; // { customKey, group, id }
 let paused = false;
 let resultsShown = false;
-// 準備場景期間為 true：主迴圈不推進比賽、也不另外畫畫面，載入畫面一直蓋著
 let preparing = false;
 let loadingToken = 0;
+
 function showLoading() { loadingToken++; $('loading').classList.remove('hidden'); }
 function hideLoading() { $('loading').classList.add('hidden'); }
 
-// 把展示用椅子擺成選單/改裝畫面第一幀的樣子（與主迴圈相同的擺法）
+function effectiveCustom() {
+  if (!previewLock) return save.custom;
+  return { ...save.custom, [previewLock.customKey]: previewLock.id };
+}
+
+function updateMenuBadge() {
+  const t = TITLES[save.custom.title] || TITLES.rookie;
+  const r = RIDERS[save.custom.riderIndex] || RIDERS[0];
+  $('menuBadge').innerHTML = `<span class="title-pill">${t.name}</span><span>${r.name}</span><span class="parts-pill">零件 ${save.progress.parts}</span>`;
+}
+
 function poseShowScene() {
   if (!showChair) return;
   const base = showChair.userData.baseHeading || 0;
-  const orbit = state === 'garage' ? showAngle : showAngle * 0.6;
-  // 椅背朝前：展示的椅子也轉 180 度，讓騎士面向鏡頭、椅背朝賽道前方
-  showChair.rotation.y = base + Math.PI;
-  const cx = showChair.position.x, cz = showChair.position.z;
-  const radius = state === 'garage' ? 2.6 : 4.2;
-  // 從椅子前方繞到側邊展示
-  const a = base + Math.PI * 0.8 + Math.sin(orbit) * 0.6;
   const portrait = innerWidth / innerHeight < 1;
-  const rr = portrait ? radius * 1.35 : radius;
-  camera.position.set(cx + Math.sin(a) * rr, state === 'garage' ? 1.25 : 1.9, cz + Math.cos(a) * rr);
-  camera.lookAt(cx, state === 'garage' && portrait ? -0.6 : 0.75, cz);
+  const isGarage = state === 'garage';
+  const orbit = isGarage ? showAngle : showAngle * 0.6;
+  const cx = showChair.position.x, cz = showChair.position.z;
+
+  // 依改裝分頁微調鏡頭角度，方便看頭盔/服裝或椅背裝備
+  let radius = isGarage ? 2.6 : 4.2;
+  let height = isGarage ? 1.25 : 1.9;
+  let targetY = isGarage && portrait ? -0.55 : 0.75;
+  let angleCenter = Math.PI * 0.8;
+  let sweep = 0.6;
+
+  if (isGarage && garageTab === 'look') {
+    radius = portrait ? 2.3 : 1.95;
+    height = 1.38;
+    targetY = portrait ? 0.55 : 1.05;
+    angleCenter = Math.PI * 0.86;
+    sweep = 0.52;
+  } else if (isGarage && garageTab === 'gear') {
+    radius = portrait ? 2.7 : 2.35;
+    height = 1.22;
+    targetY = portrait ? -0.35 : 0.82;
+    angleCenter = Math.PI * 0.32;
+    sweep = 0.95;
+  } else if (isGarage && garageTab === 'pose') {
+    radius = portrait ? 2.9 : 2.45;
+    height = 1.28;
+    targetY = portrait ? -0.45 : 0.78;
+    angleCenter = Math.PI * 0.88;
+    sweep = 0.45;
+  }
+
+  const baseYaw = base + Math.PI;
+  if (isGarage && garageTab === 'pose') {
+    const ec = effectiveCustom();
+    applyVictoryPose(showChair, ec.victoryPose, previewPoseTime, ec.chairType, baseYaw);
+  } else {
+    showChair.rotation.y = baseYaw;
+    resetVictoryPose(showChair);
+  }
+
+  const a = base + angleCenter + Math.sin(orbit) * sweep;
+  const rr = portrait ? radius * 1.28 : radius;
+  camera.position.set(cx + Math.sin(a) * rr, height, cz + Math.cos(a) * rr);
+  camera.lookAt(cx, targetY, cz);
+
   if (raceRenderer.sun) {
     const d = raceRenderer.cfg.sun.dir;
     raceRenderer.sun.position.set(cx + d[0] * 30, d[1] * 30, cz + d[2] * 30);
@@ -196,7 +272,6 @@ function poseShowScene() {
   if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor();
 }
 
-// 選單/改裝畫面：椅子與場景都放好後，準備完成才收起載入畫面
 async function finishShowScreen() {
   const token = loadingToken;
   preparing = true;
@@ -215,7 +290,9 @@ async function finishShowScreen() {
 const controls = new Controls($('touch'));
 
 function show(id) {
-  for (const s of ['menu', 'garage', 'hud', 'pause', 'results']) $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
+  for (const s of ['menu', 'garage', 'hud', 'pause', 'results']) {
+    $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
+  }
 }
 
 // ---------- 選單 UI ----------
@@ -230,7 +307,6 @@ function renderTrackSelect() {
     b.onclick = async () => {
       save.trackId = t.id; persist(); renderTrackSelect();
       if (envKey === t.id) return;
-      // 立刻蓋上載入畫面，並擋住背景預先建立，整個切換期間獨佔場景
       foregroundWaiting++;
       foregroundTrack = t.id;
       showLoading();
@@ -244,59 +320,300 @@ function renderTrackSelect() {
     box.appendChild(b);
   }
   $('trackDesc').textContent = TRACKS[save.trackId].desc;
+  updateMenuBadge();
 }
 
-function chipGroup(container, options, current, onPick, labelFn = (o) => o.name) {
-  container.innerHTML = '';
+// ---------- 改裝 UI ----------
+const GARAGE_TABS = [
+  { id: 'rider', label: '角色' },
+  { id: 'look', label: '外觀' },
+  { id: 'chair', label: '椅子' },
+  { id: 'gear', label: '裝備' },
+  { id: 'pose', label: '姿勢與稱號' },
+];
+
+function makeRow(label) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  const lbl = document.createElement('div');
+  lbl.className = 'label';
+  lbl.textContent = label;
+  const wrap = document.createElement('div');
+  wrap.className = 'opts';
+  row.appendChild(lbl);
+  row.appendChild(wrap);
+  return { row, wrap };
+}
+
+function addChips(container, options, currentId, onPick, { group, labelFn } = {}) {
   for (const o of Object.values(options)) {
+    const unlocked = group ? isUnlocked(save.progress, group, o.id) : true;
     const b = document.createElement('button');
-    b.className = 'chip' + (o.id === current ? ' selected' : '');
-    b.textContent = labelFn(o);
-    b.onclick = () => onPick(o.id);
+    b.className = 'chip' + (o.id === currentId ? ' selected' : '') + (unlocked ? '' : ' locked');
+    const name = labelFn ? labelFn(o) : o.name;
+    if (unlocked) {
+      b.textContent = name;
+    } else {
+      b.innerHTML = `🔒 ${name}<small class="cost">${o.cost}</small>`;
+    }
+    b.onclick = () => onPick(o, unlocked);
     container.appendChild(b);
   }
 }
-function swatches(container, current, onPick) {
-  container.innerHTML = '';
-  for (const c of COLOR_PRESETS) {
+
+function addSwatches(container, presets, current, onPick, { allowOriginal = false } = {}) {
+  if (allowOriginal) {
+    const orig = document.createElement('button');
+    orig.className = 'chip mini' + (current === '' ? ' selected' : '');
+    orig.textContent = '原色';
+    orig.onclick = () => onPick('');
+    container.appendChild(orig);
+  }
+  for (const col of presets) {
     const b = document.createElement('button');
-    b.className = 'swatch' + (c.toLowerCase() === current.toLowerCase() ? ' selected' : '');
-    b.style.background = c;
-    b.onclick = () => onPick(c);
+    b.className = 'swatch' + (current && col.toLowerCase() === current.toLowerCase() ? ' selected' : '');
+    b.style.background = col;
+    b.onclick = () => onPick(col);
     container.appendChild(b);
+  }
+}
+
+function pickCosmetic(customKey, item, unlocked) {
+  const group = CUSTOM_TO_GROUP[customKey];
+  if (unlocked) {
+    previewLock = null;
+    save.custom[customKey] = item.id;
+    onCustomChanged(customKey === 'victoryPose');
+  } else {
+    previewLock = { customKey, group, id: item.id };
+    if (customKey === 'victoryPose') previewPoseTime = 0;
+    renderGarage();
+    rebuildShowChair();
+  }
+}
+
+function renderUnlockBar() {
+  const bar = $('unlockBar');
+  if (!previewLock) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  const item = UNLOCK_GROUPS[previewLock.group][previewLock.id];
+  const have = save.progress.parts;
+  const canBuy = have >= item.cost;
+  bar.classList.remove('hidden');
+  bar.innerHTML = `
+    <div class="unlock-info">
+      <b>🔒 ${item.name}</b>
+      <span>${item.desc ? item.desc + '・' : ''}需要 ${item.cost} 零件${canBuy ? '' : '（還差 ' + (item.cost - have) + '）'}</span>
+    </div>
+    <button class="btn small ${canBuy ? 'primary' : ''}" id="btnUnlockNow" ${canBuy ? '' : 'disabled'}>
+      ${canBuy ? '解鎖並裝備' : '零件不足'}
+    </button>
+  `;
+  const btn = $('btnUnlockNow');
+  if (btn && canBuy) {
+    btn.onclick = () => {
+      const res = unlockItem(save.progress, previewLock.group, previewLock.id);
+      if (res.ok) {
+        save.custom[previewLock.customKey] = previewLock.id;
+        previewLock = null;
+        persist();
+        renderGarage();
+        rebuildShowChair();
+        updateMenuBadge();
+      }
+    };
   }
 }
 
 function renderGarage() {
-  const c = save.custom;
-  chipGroup($('chairOpts'), CHAIR_TYPES, c.chairType, (id) => { c.chairType = id; onCustomChanged(); });
-  chipGroup($('wheelOpts'), WHEEL_OPTIONS, c.wheel, (id) => { c.wheel = id; onCustomChanged(); });
-  chipGroup($('matOpts'), MATERIALS, c.material, (id) => { c.material = id; onCustomChanged(); });
-  chipGroup($('accOpts'), ACCESSORIES, c.accessory, (id) => { c.accessory = id; onCustomChanged(); });
-  swatches($('colorOpts'), c.color, (col) => { c.color = col; onCustomChanged(); });
-  swatches($('riderOpts'), c.riderColor, (col) => { c.riderColor = col; onCustomChanged(); });
-  $('colorPick').value = c.color;
-  $('chairDesc').textContent = CHAIR_TYPES[c.chairType].desc;
-  const st = deriveStats(c);
-  const rows = [
-    ['極速', (st.maxSpeed - 18) / 12],
-    ['踩地推力', (st.pushMul * st.accel - 9) / 8],
-    ['操控', (st.turnRate - 1.5) / 1.6],
-    ['抓地', (st.grip - 5) / 5],
-  ];
-  $('statsBars').innerHTML = rows.map(([n, v]) => `<span>${n}</span><div class="bar"><i style="width:${Math.round(Math.max(0.08, Math.min(1, v)) * 100)}%"></i></div>`).join('');
-}
-$('colorPick').addEventListener('input', (e) => { save.custom.color = e.target.value; onCustomChanged(); });
+  const c = effectiveCustom();
+  const tInfo = TITLES[save.custom.title] || TITLES.rookie;
+  $('garageTitleBadge').textContent = tInfo.name;
+  $('garageParts').textContent = `零件 ${save.progress.parts}`;
 
-function onCustomChanged() {
+  // 分頁按鈕
+  const tabsEl = $('garageTabs');
+  tabsEl.innerHTML = '';
+  for (const t of GARAGE_TABS) {
+    const b = document.createElement('button');
+    b.className = 'tab' + (t.id === garageTab ? ' active' : '');
+    b.textContent = t.label;
+    b.onclick = () => {
+      if (garageTab === t.id) return;
+      garageTab = t.id;
+      previewLock = null;
+      previewPoseTime = 0;
+      renderGarage();
+      rebuildShowChair();
+      poseShowScene();
+    };
+    tabsEl.appendChild(b);
+  }
+
+  const body = $('garageBody');
+  body.innerHTML = '';
+
+  if (garageTab === 'rider') {
+    const { row, wrap } = makeRow('角色');
+    addChips(wrap, RIDERS, c.riderIndex, (o) => {
+      save.custom.riderIndex = o.id;
+      previewLock = null;
+      onCustomChanged();
+    });
+    body.appendChild(row);
+    const desc = document.createElement('div');
+    desc.className = 'chair-desc';
+    desc.textContent = RIDERS[c.riderIndex].desc;
+    body.appendChild(desc);
+
+    const hint = document.createElement('div');
+    hint.className = 'help';
+    hint.style.marginTop = '8px';
+    hint.textContent = '三位角色皆可直接選用，且能力完全相同；AI 對手也會隨機輪流使用不同角色與裝備。';
+    body.appendChild(hint);
+  } else if (garageTab === 'look') {
+    const rH = makeRow('頭盔');
+    addChips(rH.wrap, HELMETS, c.helmet, (o, u) => pickCosmetic('helmet', o, u), { group: 'helmets' });
+    body.appendChild(rH.row);
+    if (HELMETS[c.helmet] && HELMETS[c.helmet].desc) {
+      const hd = document.createElement('div');
+      hd.className = 'chair-desc';
+      hd.textContent = HELMETS[c.helmet].desc;
+      body.appendChild(hd);
+    }
+
+    const rHC = makeRow('頭盔顏色');
+    addSwatches(rHC.wrap, HELMET_PRESETS, c.helmetColor, (col) => { save.custom.helmetColor = col; onCustomChanged(); });
+    body.appendChild(rHC.row);
+
+    const rS = makeRow('上衣顏色');
+    addSwatches(rS.wrap, SHIRT_PRESETS, c.riderColor, (col) => { save.custom.riderColor = col; onCustomChanged(); });
+    body.appendChild(rS.row);
+
+    const rP = makeRow('褲子顏色');
+    addSwatches(rP.wrap, PANTS_PRESETS, c.pantsColor, (col) => { save.custom.pantsColor = col; onCustomChanged(); }, { allowOriginal: true });
+    body.appendChild(rP.row);
+
+    const rSh = makeRow('鞋子顏色');
+    addSwatches(rSh.wrap, SHOES_PRESETS, c.shoesColor, (col) => { save.custom.shoesColor = col; onCustomChanged(); }, { allowOriginal: true });
+    body.appendChild(rSh.row);
+  } else if (garageTab === 'chair') {
+    const rC = makeRow('椅子');
+    addChips(rC.wrap, CHAIR_TYPES, c.chairType, (o) => { save.custom.chairType = o.id; onCustomChanged(); });
+    body.appendChild(rC.row);
+
+    const desc = document.createElement('div');
+    desc.className = 'chair-desc';
+    desc.textContent = CHAIR_TYPES[c.chairType].desc;
+    body.appendChild(desc);
+
+    const st = deriveStats(c);
+    const stats = document.createElement('div');
+    stats.className = 'stats';
+    const rows = [
+      ['極速', (st.maxSpeed - 18) / 12],
+      ['踩地推力', (st.pushMul * st.accel - 9) / 8],
+      ['操控', (st.turnRate - 1.5) / 1.6],
+      ['抓地', (st.grip - 5) / 5],
+    ];
+    stats.innerHTML = rows.map(([n, v]) => `<span>${n}</span><div class="bar"><i style="width:${Math.round(Math.max(0.08, Math.min(1, v)) * 100)}%"></i></div>`).join('');
+    body.appendChild(stats);
+
+    const rW = makeRow('輪子');
+    addChips(rW.wrap, WHEEL_OPTIONS, c.wheel, (o) => { save.custom.wheel = o.id; onCustomChanged(); });
+    body.appendChild(rW.row);
+
+    const rM = makeRow('材質');
+    addChips(rM.wrap, MATERIALS, c.material, (o) => { save.custom.material = o.id; onCustomChanged(); });
+    body.appendChild(rM.row);
+
+    const rCol = makeRow('椅面顏色');
+    addSwatches(rCol.wrap, COLOR_PRESETS, c.color, (col) => { save.custom.color = col; onCustomChanged(); });
+    const cp = document.createElement('input');
+    cp.type = 'color';
+    cp.value = c.color;
+    cp.addEventListener('input', (e) => { save.custom.color = e.target.value; onCustomChanged(); });
+    rCol.wrap.appendChild(cp);
+    body.appendChild(rCol.row);
+
+    const rAcc = makeRow('飾條顏色');
+    addSwatches(rAcc.wrap, ACCENT_PRESETS, c.accent, (col) => { save.custom.accent = col; onCustomChanged(); });
+    body.appendChild(rAcc.row);
+  } else if (garageTab === 'gear') {
+    const rB = makeRow('椅背改裝');
+    addChips(rB.wrap, BACK_STYLES, c.backStyle, (o, u) => pickCosmetic('backStyle', o, u), { group: 'backStyles' });
+    body.appendChild(rB.row);
+    if (BACK_STYLES[c.backStyle] && BACK_STYLES[c.backStyle].desc) {
+      const d = document.createElement('div');
+      d.className = 'chair-desc';
+      d.textContent = BACK_STYLES[c.backStyle].desc;
+      body.appendChild(d);
+    }
+
+    const rP = makeRow('座墊改裝');
+    addChips(rP.wrap, SEAT_PADS, c.seatPad, (o, u) => pickCosmetic('seatPad', o, u), { group: 'seatPads' });
+    body.appendChild(rP.row);
+    if (SEAT_PADS[c.seatPad] && SEAT_PADS[c.seatPad].desc) {
+      const d = document.createElement('div');
+      d.className = 'chair-desc';
+      d.textContent = SEAT_PADS[c.seatPad].desc;
+      body.appendChild(d);
+    }
+
+    const rA = makeRow('配件');
+    addChips(rA.wrap, ACCESSORIES, c.accessory, (o, u) => pickCosmetic('accessory', o, u), { group: 'accessories' });
+    body.appendChild(rA.row);
+    if (ACCESSORIES[c.accessory] && ACCESSORIES[c.accessory].desc) {
+      const d = document.createElement('div');
+      d.className = 'chair-desc';
+      d.textContent = ACCESSORIES[c.accessory].desc;
+      body.appendChild(d);
+    }
+
+    const note = document.createElement('div');
+    note.className = 'help';
+    note.style.marginTop = '8px';
+    note.textContent = '裝備與配件皆為純外觀改裝，不會改變速度或踩地推力。完賽可獲得零件來解鎖。';
+    body.appendChild(note);
+  } else if (garageTab === 'pose') {
+    const rV = makeRow('勝利姿勢');
+    addChips(rV.wrap, VICTORY_POSES, c.victoryPose, (o, u) => pickCosmetic('victoryPose', o, u), { group: 'victoryPoses' });
+    body.appendChild(rV.row);
+    if (VICTORY_POSES[c.victoryPose] && VICTORY_POSES[c.victoryPose].desc) {
+      const d = document.createElement('div');
+      d.className = 'chair-desc';
+      d.textContent = VICTORY_POSES[c.victoryPose].desc + '（目前正即時預覽）';
+      body.appendChild(d);
+    }
+
+    const rT = makeRow('稱號');
+    addChips(rT.wrap, TITLES, c.title, (o, u) => pickCosmetic('title', o, u), { group: 'titles' });
+    body.appendChild(rT.row);
+
+    const info = document.createElement('div');
+    info.className = 'help';
+    info.style.marginTop = '8px';
+    info.textContent = `已完賽 ${save.progress.racesFinished} 場・奪冠 ${save.progress.wins} 次。每場完賽依名次獲得 15～60 零件，刷新最佳單圈額外 +15，每條賽道首次完賽額外 +30。`;
+    body.appendChild(info);
+  }
+
+  renderUnlockBar();
+}
+
+function onCustomChanged(resetPose = false) {
   persist();
+  if (resetPose) previewPoseTime = 0;
   renderGarage();
   rebuildShowChair();
+  updateMenuBadge();
 }
 
 function rebuildShowChair() {
   if (showChair) { scene.remove(showChair); disposeObject(showChair); }
-  showChair = buildChair(save.custom);
+  showChair = buildChair(effectiveCustom());
   scene.add(showChair);
   placeShowChair();
 }
@@ -309,10 +626,6 @@ function placeShowChair() {
 }
 
 // ---------- 背景預先建立其他賽道 ----------
-// 第一次切換到某條賽道時，除了下載，還要建立場景幾何、產生環境光照貼圖、編譯著色器、上傳貼圖與陰影貼圖，
-// 這些在第一次都會花時間。選單出現後，趁閒置在背景把其他賽道的場景先建好並準備好渲染，
-// 建好的場景收進 raceRenderer 的快取，使用者切換時直接拿出來用。
-// 背景作業期間 preparing = true，主迴圈不會畫畫面，準備時畫到離屏目標，所以畫面不會閃到別條賽道。
 let envLock = Promise.resolve();
 function withEnvLock(fn) {
   const run = envLock.then(fn, fn);
@@ -322,26 +635,13 @@ function withEnvLock(fn) {
 let bgTarget = null;
 const preparedEnvs = new Set();
 let prewarmStarted = false;
-// 有使用者操作（切換賽道、開始比賽、回選單等）在排隊或進行中時 > 0，背景預先建立要讓路
 let foregroundWaiting = 0;
-// 使用者操作要前往的賽道；背景作業若剛好正在建立這條賽道，停下時直接把它留在場景中交給使用者的操作
 let foregroundTrack = null;
-function foreground(fn) {
-  foregroundWaiting++;
-  return withEnvLock(fn).finally(() => { foregroundWaiting--; });
-}
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
-
-// 使用者的操作（切換賽道、開始比賽、回選單等）進行中或已排隊時為 true。
-// 背景預先建立會在每個步驟之間檢查，一旦使用者操作進來，就在目前這一步結束後停下並交還場景，
-// 不會讓使用者的操作等到整條賽道都預先建完。已經建好的部分保留在快取中，之後接著準備。
 const fgBusy = () => foregroundWaiting > 0;
 const later = () => new Promise((r) => setTimeout(r, 0));
-// 背景作業中途停下的賽道：已經建立但還沒準備完成渲染
 const partialEnvs = new Map();
 
-// 在背景把目前放在場景中的賽道準備到可以直接顯示：等貼圖、編譯著色器、上傳貼圖、離屏畫一幀、畫到畫布一幀。
-// 每個步驟之間讓出主執行緒並檢查使用者操作。回傳 true 表示準備完成。
 async function bgPrepareTrack(trackId, track) {
   if (fgBusy()) return false;
   if (showChair) showChair.visible = true;
@@ -357,25 +657,23 @@ async function bgPrepareTrack(trackId, track) {
   await later();
   if (fgBusy()) return false;
   if (!bgTarget) bgTarget = new THREE.WebGLRenderTarget(Math.max(1, canvas.width), Math.max(1, canvas.height), { depthBuffer: true });
-  // 離屏畫一幀（暫時關閉視錐剔除、顯示隱藏物件），建立幾何資料、陰影貼圖等，不會畫到畫面上
-  {
-    const hidden = [], culled = [];
-    scene.traverse((o) => { if (o.visible === false) { hidden.push(o); o.visible = true; } });
-    scene.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
-    const prev = renderer.getRenderTarget();
-    renderer.setRenderTarget(bgTarget);
-    try { renderer.render(scene, camera); } finally {
-      renderer.setRenderTarget(prev);
-      for (const o of hidden) o.visible = false;
-      for (const o of culled) o.frustumCulled = true;
+  const prevTarget = renderer.getRenderTarget();
+  const prevShadowAuto = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = true;
+  renderer.shadowMap.needsUpdate = true;
+  renderer.setRenderTarget(bgTarget);
+  const saved = [];
+  scene.traverse((o) => {
+    if (o.isMesh || o.isSprite || o.isLine || o.isPoints) {
+      saved.push([o, o.visible, o.frustumCulled]);
+      o.visible = true; o.frustumCulled = false;
     }
-  }
+  });
+  renderer.render(scene, camera);
+  for (const [o, v, fc] of saved) { o.visible = v; o.frustumCulled = fc; }
+  renderer.setRenderTarget(prevTarget);
+  renderer.shadowMap.autoUpdate = prevShadowAuto;
   if (fgBusy()) return false;
-  await later();
-  if (fgBusy()) return false;
-  // 畫到渲染目標時用的著色器版本和畫到畫面（含色調映射、輸出色彩空間）不同，
-  // 所以再直接畫到畫布一次，讓畫面用的著色器也先完成首次使用。
-  // 這次繪製和把原本場景畫回畫布之間不會交還控制權給瀏覽器，使用者不會看到別條賽道閃過。
   renderer.render(scene, camera);
   preparedEnvs.add(trackId);
   partialEnvs.delete(trackId);
@@ -396,7 +694,6 @@ async function prewarmTrack(trackId) {
   try {
     raceRenderer.parkEnv();
     if (raceRenderer.restoreEnv(trackId)) {
-      // 之前中途停下、已經建立好的場景，直接接著準備
       track = partialEnvs.get(trackId) || new Track(TRACKS[trackId]);
     } else {
       track = new Track(TRACKS[trackId]);
@@ -407,7 +704,6 @@ async function prewarmTrack(trackId) {
   } catch (e) {
     console.warn('背景預先建立賽道失敗', e);
   } finally {
-    // 使用者剛好要切到這條賽道：直接留在場景中交給使用者的操作，不必先放回原本的場景再換回來
     const handOver = foregroundWaiting > 0 && foregroundTrack === trackId && !!raceRenderer.envGroup && raceRenderer.envTrackId === trackId && state !== 'race';
     if (handOver) {
       envTrackId = trackId;
@@ -415,16 +711,15 @@ async function prewarmTrack(trackId) {
       placeShowChair();
       preparing = false;
     } else {
-    // 把背景建立的賽道收進快取，放回原本的場景
-    if (raceRenderer.envGroup && raceRenderer.envTrackId === trackId) raceRenderer.parkEnv();
-    if (!raceRenderer.envGroup) raceRenderer.restoreEnv(prevTrack);
-    envTrackId = prevTrack;
-    showTrack = savedTrack;
-    if (showChair) showChair.visible = showVisible;
-    placeShowChair();
-    poseShowScene();
-    renderer.render(scene, camera);
-    preparing = false;
+      if (raceRenderer.envGroup && raceRenderer.envTrackId === trackId) raceRenderer.parkEnv();
+      if (!raceRenderer.envGroup) raceRenderer.restoreEnv(prevTrack);
+      envTrackId = prevTrack;
+      showTrack = savedTrack;
+      if (showChair) showChair.visible = showVisible;
+      placeShowChair();
+      poseShowScene();
+      renderer.render(scene, camera);
+      preparing = false;
     }
   }
 }
@@ -432,18 +727,14 @@ async function prewarmTrack(trackId) {
 async function prewarmOtherTracks() {
   if (prewarmStarted) return;
   prewarmStarted = true;
-  // 其他賽道的檔案在背景下載，不必等下載完才開始建立場景（建立時本來就會等自己需要的檔案）
   prefetchOtherTracks(save.trackId).catch(() => {});
-  // 讓選單先畫出幾幀再開始
   await nextFrame(); await nextFrame();
   const todo = ALL_TRACK_IDS.slice();
   while (todo.length) {
-    // 使用者正在切換賽道、開始比賽或離開選單時，背景作業讓路，等使用者的操作完成再繼續
     if (foregroundWaiting > 0 || (state !== 'menu' && state !== 'garage')) { await nextFrame(); continue; }
     const id = todo.shift();
     if (preparedEnvs.has(id)) continue;
     await withEnvLock(() => prewarmTrack(id));
-    // 因使用者操作而中途停下、或暫時無法建立時，排回佇列之後再做；連續失敗太多次就放棄，避免一直重試
     if (!preparedEnvs.has(id)) {
       const n = (prewarmTries.get(id) || 0) + 1;
       prewarmTries.set(id, n);
@@ -457,7 +748,6 @@ const prewarmTries = new Map();
 async function ensureEnvironment(trackId) {
   if (envKey === trackId) return;
   showLoading();
-  // 比賽結束回到選單時，若還是同一條賽道就沿用比賽中的場景，不必重建
   const reuse = envTrackId === trackId && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   if (showChair) { scene.remove(showChair); }
@@ -469,11 +759,11 @@ async function ensureEnvironment(trackId) {
   if (showChair) scene.add(showChair);
   placeShowChair();
   envPrepared = preparedEnvs.has(trackId);
-  // 載入畫面由呼叫端在整個畫面（含展示椅子）準備完成後才收起
 }
 
 // ---------- 流程 ----------
 async function goMenu() {
+  previewLock = null;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
@@ -485,7 +775,8 @@ async function goMenuLocked() {
   state = 'menu';
   endRace();
   await ensureEnvironment(save.trackId);
-  if (!showChair) rebuildShowChair(); else { showChair.visible = true; placeShowChair(); }
+  rebuildShowChair();
+  showChair.visible = true;
   renderTrackSelect();
   show('menu');
   await finishShowScreen();
@@ -494,6 +785,8 @@ async function goMenuLocked() {
   document.body.classList.remove('playing');
 }
 async function goGarage() {
+  previewLock = null;
+  previewPoseTime = 0;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
@@ -504,7 +797,8 @@ async function goGarageLocked() {
   state = 'garage';
   endRace();
   await ensureEnvironment(save.trackId);
-  if (!showChair) rebuildShowChair(); else showChair.visible = true;
+  rebuildShowChair();
+  showChair.visible = true;
   renderGarage();
   show('garage');
   await finishShowScreen();
@@ -519,6 +813,7 @@ function endRace() {
 }
 
 async function startRace() {
+  previewLock = null;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
@@ -532,7 +827,6 @@ async function startRaceLocked() {
   endRace();
   show('race');
   if (showChair) showChair.visible = false;
-  // 選單已經載好同一條賽道的場景時直接沿用，只換上參賽的椅子，開始比賽不必重建整個場景
   const reuse = envTrackId === save.trackId && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   envKey = null;
@@ -541,14 +835,12 @@ async function startRaceLocked() {
   try {
     await raceRenderer.load(session.world, { reuseEnv: reuse });
     envTrackId = save.trackId;
-    // 先把椅子、騎士擺到起跑位置並設定追尾鏡頭，再準備渲染
     raceRenderer.update(0, 1, 'race');
     raceRenderer.hideNearCamera('race');
     await prepareSceneForRender(renderer, scene, camera);
   } catch (e) {
     console.warn('場景準備失敗', e);
   }
-  // 場景全部準備好之後才開始倒數、收起載入畫面
   session.start();
   preparing = false;
   hideLoading();
@@ -669,13 +961,35 @@ function showResults(world) {
   const p = world.racers[0];
   const names = ['冠軍！', '第 2 名', '第 3 名', '第 4 名', '第 5 名', '第 6 名'];
   $('resultsTitle').textContent = p.position === 1 ? '🏆 冠軍！' : `比賽結束・${names[p.position - 1]}`;
+
   const best = save.best[save.trackId];
-  let note = '';
-  if (p.bestLap && (!best || p.bestLap < best)) { save.best[save.trackId] = p.bestLap; persist(); note = '・刷新最佳單圈！'; }
-  $('resultsSub').textContent = `${TRACKS[save.trackId].name}・${world.laps} 圈${note}`;
-  $('resultsBody').innerHTML = world.getStandings().map((r) => `<tr class="${r.isAI ? '' : 'me'}"><td>${r.position}</td><td>${r.name}</td><td><span class="dot" style="background:${r.custom.color}"></span>${CHAIR_TYPES[r.custom.chairType].name}</td><td>${r.finished ? fmtTime(r.finishTime) : '比賽中'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`).join('');
+  const isNewBest = !!(p.bestLap && (!best || p.bestLap < best));
+  if (isNewBest) save.best[save.trackId] = p.bestLap;
+
+  const isFirstClear = !save.progress.clearedTracks.includes(save.trackId);
+  if (isFirstClear) save.progress.clearedTracks.push(save.trackId);
+  save.progress.racesFinished += 1;
+  if (p.position === 1) save.progress.wins += 1;
+
+  const reward = calcRaceReward({ position: p.position, isNewBest, isFirstTrackClear: isFirstClear });
+  save.progress.parts += reward.total;
+  persist();
+  updateMenuBadge();
+
+  const note = isNewBest ? '・刷新最佳單圈！' : '';
+  const poseName = (VICTORY_POSES[save.custom.victoryPose] || VICTORY_POSES.nod).name;
+  $('resultsSub').textContent = `${TRACKS[save.trackId].name}・${world.laps} 圈・姿勢：${poseName}${note}`;
+  $('resultsReward').textContent = `+${reward.total} 零件`;
+  $('resultsRewardBreakdown').textContent = reward.lines.map((l) => `${l.label} +${l.amount}`).join(' ・ ') + ` ｜ 目前零件：${save.progress.parts}`;
+
+  const myTitle = (TITLES[save.custom.title] || TITLES.rookie).name;
+  $('resultsBody').innerHTML = world.getStandings().map((r) => {
+    const label = r.isAI ? r.name : `${r.name} <span class="title-mini">${myTitle}</span>`;
+    return `<tr class="${r.isAI ? '' : 'me'}"><td>${r.position}</td><td>${label}</td><td><span class="dot" style="background:${r.custom.color}"></span>${CHAIR_TYPES[r.custom.chairType].name}</td><td>${r.finished ? fmtTime(r.finishTime) : '比賽中'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
+  }).join('');
+
   show('results');
-  $('hud').classList.remove('hidden');
+  $('pushHint').classList.add('hidden');
   $('touch').classList.remove('show');
   document.body.classList.remove('playing');
 }
@@ -690,35 +1004,28 @@ function frame(now) {
 
   if ((state === 'menu' || state === 'garage') && showChair) {
     showAngle += dt * 0.45;
-    const base = showChair.userData.baseHeading || 0;
-    const orbit = state === 'garage' ? showAngle : showAngle * 0.6;
-    // 椅背朝前：展示的椅子也轉 180 度，讓騎士面向鏡頭、椅背朝賽道前方
-    showChair.rotation.y = base + Math.PI;
-    const cx = showChair.position.x, cz = showChair.position.z;
-    const radius = state === 'garage' ? 2.6 : 4.2;
-    // 從椅子前方繞到側邊展示
-    const a = base + Math.PI * 0.8 + Math.sin(orbit) * 0.6;
-    const portrait = innerWidth / innerHeight < 1;
-    const rr = portrait ? radius * 1.35 : radius;
-    camera.position.set(cx + Math.sin(a) * rr, state === 'garage' ? 1.25 : 1.9, cz + Math.cos(a) * rr);
-    camera.lookAt(cx, state === 'garage' && portrait ? -0.6 : 0.75, cz);
-    // 讓椅子位於畫面偏一側（選單時）
-    if (raceRenderer.sun) {
-      const d = raceRenderer.cfg.sun.dir;
-      raceRenderer.sun.position.set(cx + d[0] * 30, d[1] * 30, cz + d[2] * 30);
-      raceRenderer.sun.target.position.set(cx, 0, cz);
-    }
+    if (state === 'garage' && garageTab === 'pose') previewPoseTime += dt;
+    poseShowScene();
     const acc = showChair.userData.accessory;
     if (acc && acc.userData.spin) acc.userData.spin.rotation.z += dt * 8;
-    const showRider = showChair.userData.rider;
-    if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor();
+    if (acc && acc.userData.jetGlow) acc.userData.jetGlow.emissiveIntensity = 0.7 + 0.3 * Math.sin(now * 0.005);
+    if (acc && acc.userData.flag) {
+      const pos = acc.userData.flag.geometry.attributes.position;
+      const b = acc.userData.flagBase;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = b[i * 3];
+        const k = (bx + 0.13) / 0.26;
+        pos.setZ(i, Math.sin(bx * 18 + now * 0.008) * 0.03 * k);
+      }
+      pos.needsUpdate = true;
+    }
     renderer.render(scene, camera);
     return;
   }
 
   if (session && (state === 'race' || state === 'pause' || state === 'results')) {
     const world = session.world;
-    if (!paused) {
+    if (!paused && state !== 'results') {
       session.submitLocalInput(controls.getInput());
       raceRenderer.snapshot();
       session.update(dt);
@@ -728,28 +1035,27 @@ function frame(now) {
         }
       }
     }
-    raceRenderer.update(dt, session.getAlpha(), 'race');
-    raceRenderer.hideNearCamera('race');
+    const mode = state === 'results' ? 'results' : 'race';
+    raceRenderer.update(dt, session.getAlpha(), mode);
+    raceRenderer.hideNearCamera(mode);
     raceRenderer.render();
-    updateHUD(world);
+    if (state !== 'results') updateHUD(world);
     if (world.phase === 'finished' && !resultsShown) showResults(world);
   }
 }
 
 // ---------- 啟動 ----------
 (async () => {
-  // 騎士模型、場景貼圖同時開始下載，不再一個接一個等
   prefetchSceneAssets(save.trackId);
   const ridersReadyP = preloadRiders();
-  // 招牌等文字貼圖用 canvas 產生，等網頁字型載入完再建立，避免之後字型才換上
   const fontsP = (async () => { try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 忽略 */ } })();
   await Promise.all([ridersReadyP, fontsP]);
   await goMenu();
   requestAnimationFrame(frame);
-  // 供自動化測試/截圖使用
   window.__chairRacing = {
     get state() { return state; },
     get world() { return session ? session.world : null; },
+    get save() { return save; },
     startRace, goMenu, goGarage,
     renderer, scene,
   };
