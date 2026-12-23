@@ -1,0 +1,109 @@
+// 椅子賽車 UI 專用 SVG 圖示與賽道縮圖產生器
+
+const svg = (inner, viewBox = '0 0 24 24', cls = '') =>
+  `<svg viewBox="${viewBox}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${cls ? ` class="${cls}"` : ''}>${inner}</svg>`;
+
+export const ICONS = {
+  lock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  unlock: svg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>'),
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.4"/>'),
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.5 4.5v15l13-7.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4.2" height="15" rx="1"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1"/></svg>',
+  back: svg('<path d="M15 5l-7 7 7 7"/>'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  restart: svg('<path d="M4 12a8 8 0 1 0 2.3-5.6L4 9"/><path d="M4 4v5h5"/>'),
+  home: svg('<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>'),
+  flag: svg('<path d="M5 3v18"/><path d="M5 4h11l-2.2 4L16 12H5"/>'),
+  alert: svg('<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5h.01"/>'),
+  trophy: svg('<path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/><path d="M12 14v4M8 21h8M9 18h6"/>'),
+  parts: svg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7"/>'),
+  // 分頁圖示
+  rider: svg('<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 20.5c1.1-4.2 4-6.3 7.5-6.3s6.4 2.1 7.5 6.3"/>'),
+  helmet: svg('<path d="M4 13a8 8 0 0 1 16 0v3.5a1.5 1.5 0 0 1-1.5 1.5H15l-1.5-2.5H6.5A2.5 2.5 0 0 1 4 13z"/><path d="M11 11.5h8.7"/><path d="M6.5 18l1.2 2"/>'),
+  chair: svg('<path d="M8 3.5h8v8H8z"/><path d="M6.5 11.5h11a1.5 1.5 0 0 1 0 3H6.5a1.5 1.5 0 0 1 0-3z"/><path d="M12 14.5v5"/><path d="M7 20.5h10M8.5 19.5l-1.5 1.5M15.5 19.5l1.5 1.5"/>'),
+  gear: svg('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2z"/>'),
+  pose: svg('<path d="M12 3l2.4 5.4L20 9.1l-4.2 3.9 1.1 5.7L12 15.8l-4.9 2.9 1.1-5.7L4 9.1l5.6-.7z"/>'),
+  camera: svg('<path d="M3 8a2 2 0 0 1 2-2h3l1.5-2h5L16 6h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.4"/>'),
+  rotate: svg('<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'),
+  arrowL: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.5 5l-8 7 8 7z"/></svg>',
+  arrowR: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.5 5l8 7-8 7z"/></svg>',
+  brake: svg('<circle cx="12" cy="12" r="7.5"/><path d="M12 8.5v7M8.5 12h7" stroke-width="0"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>'),
+  drift: svg('<path d="M4 16c4 0 4-8 8-8s4 8 8 8"/><path d="M17 13l3 3-3 3"/>'),
+  // 椅型剪影
+  chairOffice: svg('<rect x="8.5" y="4" width="7" height="7" rx="1.8"/><path d="M6.5 12.5h11"/><path d="M12 12.5v5.5"/><path d="M7.5 19.5h9"/><circle cx="8" cy="20.5" r="1"/><circle cx="16" cy="20.5" r="1"/>'),
+  chairGaming: svg('<path d="M9 3h6l1.2 9.5H7.8z"/><path d="M6.5 12.5h11"/><path d="M6.5 9.5v3M17.5 9.5v3"/><path d="M12 12.5v5.5"/><path d="M7 19.5h10"/><circle cx="7.5" cy="20.5" r="1"/><circle cx="16.5" cy="20.5" r="1"/>'),
+  chairFolding: svg('<path d="M7 4h10v5H7z"/><path d="M6.5 12.5h11"/><path d="M8 9l2 11M16 9l-2 11"/><path d="M8 15h8"/>'),
+  // 品牌標誌
+  emblem: '<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M6 28L13 8h10l-3 11h8l-4 9H6z" fill="currentColor" opacity="0.95"/><path d="M12 24h9l1.2-3H13.1z" fill="#0b0d10"/><circle cx="12" cy="30.5" r="2.2" fill="currentColor"/><circle cx="22.5" cy="30.5" r="2.2" fill="currentColor"/></svg>',
+  wheel: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8"/><path d="M12 4v5M12 15v5M4 12h5M15 12h5"/>'),
+};
+
+export const CHAIR_ICON_MAP = {
+  office: ICONS.chairOffice,
+  gaming: ICONS.chairGaming,
+  folding: ICONS.chairFolding,
+};
+
+export const TRACK_ENV_LABEL = {
+  office: '室內木地板',
+  parking: '水泥柱廊',
+  rooftop: '黃昏柏油',
+};
+
+export const LOADING_TIPS = [
+  '左右腳交替踩地，能維持穩定直線並持續加速。',
+  '連續踩同一隻腳可以轉彎，但單下推力會略為減少。',
+  '椅背朝前才是真正的椅子賽車姿態，重心要抓穩。',
+  '入彎前搭配漂移鍵，可以更犀利地甩過髮夾彎。',
+  '完賽依名次獲得零件，刷新最佳單圈與首次完賽還有額外獎勵。',
+  '所有頭盔、配件、椅背、座墊與稱號都是純外觀，比賽維持公平。',
+];
+
+// 依真實賽道點位繪製 SVG 迷你路線圖
+export function buildTrackSvg(points, { active = false } = {}) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const [x, z] of points) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const W = 120, H = 64, pad = 10;
+  const spanX = Math.max(1, maxX - minX);
+  const spanZ = Math.max(1, maxZ - minZ);
+  const sc = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanZ);
+  const ox = (W - spanX * sc) / 2;
+  const oz = (H - spanZ * sc) / 2;
+  const sx = (x) => ox + (x - minX) * sc;
+  const sz = (z) => oz + (z - minZ) * sc;
+
+  // Catmull-Rom 取樣讓縮圖弧線平順
+  const n = points.length;
+  const cr = (p0, p1, p2, p3, t) => {
+    const t2 = t * t, t3 = t2 * t;
+    return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+  };
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const p0 = points[(i - 1 + n) % n];
+    const p1 = points[i];
+    const p2 = points[(i + 1) % n];
+    const p3 = points[(i + 2) % n];
+    for (let k = 0; k < 6; k++) {
+      const t = k / 6;
+      const x = sx(cr(p0[0], p1[0], p2[0], p3[0], t)).toFixed(1);
+      const y = sz(cr(p0[1], p1[1], p2[1], p3[1], t)).toFixed(1);
+      d += (i === 0 && k === 0 ? 'M' : 'L') + x + ',' + y;
+    }
+  }
+  d += 'Z';
+  const startX = sx(points[0][0]).toFixed(1);
+  const startY = sz(points[0][1]).toFixed(1);
+  const stroke = active ? '#f0b840' : 'rgba(244,246,248,0.68)';
+  const glow = active ? 'rgba(240,184,64,0.28)' : 'rgba(255,255,255,0.12)';
+  return `<svg viewBox="0 0 ${W} ${H}" class="track-svg" aria-hidden="true">
+    <path d="${d}" fill="none" stroke="${glow}" stroke-width="8.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="${d}" fill="none" stroke="${stroke}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${startX}" cy="${startY}" r="3.4" fill="${active ? '#e63946' : '#f0b840'}" stroke="#0b0d10" stroke-width="1.4"/>
+  </svg>`;
+}

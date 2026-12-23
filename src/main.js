@@ -7,7 +7,7 @@ import {
   ACCESSORIES, HELMETS, BACK_STYLES, SEAT_PADS, VICTORY_POSES, TITLES,
   COLOR_PRESETS, ACCENT_PRESETS, SHIRT_PRESETS, PANTS_PRESETS, SHOES_PRESETS, HELMET_PRESETS,
   DEFAULT_CUSTOM, CUSTOM_TO_GROUP, UNLOCK_GROUPS,
-  sanitizeCustom, sanitizeProgress, sanitizeEquipped, defaultProgress,
+  sanitizeProgress, sanitizeEquipped, defaultProgress,
   isUnlocked, unlockItem, calcRaceReward, deriveStats,
 } from './sim/chairs.js';
 import { createSession } from './session/index.js';
@@ -18,6 +18,9 @@ import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
 import { prefetchSceneAssets, prefetchOtherTracks, ALL_TRACK_IDS, waitForTextures } from './render/assets.js';
 import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
+import {
+  ICONS, CHAIR_ICON_MAP, TRACK_ENV_LABEL, LOADING_TIPS, buildTrackSvg,
+} from './ui/icons.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -48,99 +51,179 @@ function persist() {
 }
 const save = loadSave();
 
+const SPEED_ARC_LEN = 188.5; // SVG 半圓弧長度
+const loadingTipText = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
+
 const app = document.getElementById('app');
 app.innerHTML = `
-  <div id="loading">載入中…</div>
-  <div id="menu" class="screen hidden">
-    <div class="brand">
-      <h1>椅子<span>賽車</span></h1>
-      <p>坐穩了，椅背朝前，雙腳交替踩地往前衝！踩左腳往左轉、踩右腳往右轉。</p>
-      <div class="player-badge" id="menuBadge"></div>
+  <div class="vignette"></div>
+
+  <div id="loading">
+    <div class="loading-card">
+      <div class="loading-emblem">${ICONS.emblem}</div>
+      <h1 class="loading-title">椅子<span>賽車</span></h1>
+      <div class="loading-bar"><i></i></div>
+      <div class="loading-status">賽道與車輛準備中…</div>
+      <div class="loading-tip" id="loadingTip">${loadingTipText}</div>
     </div>
-    <div class="menu-bottom">
-      <div class="panel">
-        <div class="label">選擇賽道</div>
-        <div class="track-select" id="trackSelect"></div>
-        <div class="track-desc" id="trackDesc"></div>
+  </div>
+
+  <div id="menu" class="screen hidden">
+    <div class="menu-top">
+      <div class="brand-lockup">
+        <div class="brand-mark">${ICONS.emblem}</div>
+        <div class="brand-text">
+          <h1>椅子<span>賽車</span></h1>
+          <p class="brand-sub">椅背朝前，雙腳踩地往前衝・左腳左轉、右腳右轉</p>
+        </div>
       </div>
-      <div class="menu-buttons">
-        <button class="btn primary" id="btnStart">開始比賽</button>
-        <button class="btn" id="btnGarage">椅子與改裝</button>
+      <button class="driver-card" id="menuDriverCard" type="button" title="前往椅子與改裝">
+        <div class="driver-top">
+          <span class="title-tag" id="menuTitle"></span>
+          <span class="driver-name" id="menuRider"></span>
+        </div>
+        <div class="driver-meta">
+          <span class="driver-chair" id="menuChair"></span>
+          <span class="parts-chip">${ICONS.parts}<span id="menuParts">0</span></span>
+        </div>
+      </button>
+    </div>
+
+    <div class="orbit-hint">${ICONS.rotate}<span>左右拖曳可旋轉預覽</span></div>
+
+    <div class="menu-bottom">
+      <div class="track-deck">
+        <div class="deck-head">
+          <div class="eyebrow">選擇賽道</div>
+          <div class="deck-desc" id="trackDesc"></div>
+        </div>
+        <div class="track-grid" id="trackSelect"></div>
+      </div>
+      <div class="menu-cta">
+        <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>開始比賽</span></button>
+        <button class="btn" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
       </div>
     </div>
   </div>
+
   <div id="garage" class="screen hidden">
-    <div class="panel garage-panel">
-      <div class="garage-head">
-        <div>
-          <h2>椅子與改裝</h2>
-          <div class="garage-meta"><span class="title-pill" id="garageTitleBadge"></span><span class="parts-pill" id="garageParts"></span></div>
+    <div class="garage-topbar">
+      <button class="btn ghost small" id="btnGarageTopBack" type="button">${ICONS.back}<span>返回</span></button>
+      <div class="garage-title-block">
+        <h2>椅子與改裝</h2>
+        <div class="garage-title-meta">
+          <span class="title-tag" id="garageTitleBadge"></span>
+          <span class="parts-chip">${ICONS.parts}<span id="garageParts">0</span></span>
         </div>
       </div>
+    </div>
+
+    <div class="garage-stage-foot">
+      <div class="cam-pills" id="camPills">
+        <span class="cam-ico">${ICONS.camera}</span>
+        <button class="cam-btn active" data-cam="auto" type="button">自動</button>
+        <button class="cam-btn" data-cam="full" type="button">全身</button>
+        <button class="cam-btn" data-cam="head" type="button">頭部</button>
+        <button class="cam-btn" data-cam="rear" type="button">椅背</button>
+      </div>
+      <div class="preview-chip hidden" id="previewChip">${ICONS.lock}<span id="previewChipText"></span></div>
+    </div>
+
+    <div class="garage-panel">
+      <div class="garage-grab"></div>
       <div class="garage-tabs" id="garageTabs"></div>
       <div class="garage-body" id="garageBody"></div>
       <div class="unlock-bar hidden" id="unlockBar"></div>
       <div class="garage-actions">
-        <button class="btn" id="btnGarageBack">返回</button>
-        <button class="btn primary" id="btnGarageStart">開始比賽</button>
+        <button class="btn ghost" id="btnGarageBack" type="button">返回</button>
+        <button class="btn primary" id="btnGarageStart" type="button">${ICONS.play}<span>開始比賽</span></button>
       </div>
     </div>
   </div>
+
   <div id="hud" class="screen hidden">
     <div class="hud-top">
-      <div class="hud-box pos"><span id="posNum">1</span><small id="posTotal">/6</small><div class="label" style="margin:2px 0 0">名次</div></div>
-      <div class="hud-box lapinfo">
-        <div>圈數 <b id="lapNum">1/3</b></div>
-        <div>時間 <b id="timeNum">0:00.000</b></div>
-        <div>本圈 <b id="curLap">0:00.000</b></div>
-        <div>最佳 <b id="bestLap">--</b></div>
-      </div>
-    </div>
-    <button class="btn pause-btn" id="btnPause">❚❚</button>
-    <div class="standings" id="standings"></div>
-    <canvas class="minimap" id="minimap" width="280" height="280"></canvas>
-    <div class="speedo"><div class="kmh" id="speedNum">0</div><div class="unit">km/h</div></div>
-    <div class="center-msg hidden" id="centerMsg"></div>
-    <div class="warn-msg hidden" id="wrongWay">逆走！</div>
-  </div>
-  <div class="push-hint hidden" id="pushHint"></div>
-  <div id="touch">
-    <div class="tbtn footL" data-touch="leftFoot"><span>左腳</span><small>◀ 左轉</small></div>
-    <div class="tbtn footR" data-touch="rightFoot"><span>右腳</span><small>右轉 ▶</small></div>
-    <div class="tbtn brake" data-touch="brake">煞車</div>
-    <div class="tbtn drift" data-touch="drift">漂移</div>
-  </div>
-  <div id="pause" class="screen hidden">
-    <div class="panel results-panel" style="width:min(360px,100%)">
-      <h2>暫停</h2>
-      <div class="help" style="margin-bottom:12px">鍵盤：Q/Z 左腳踩地（往左轉）、E/X 右腳踩地（往右轉）。左右交替踩大致直走並加速，重複踩同一隻腳就往那邊轉；按住不放只會踩一次。↓/S 煞車、空白鍵 漂移、Esc 暫停</div>
-      <div class="garage-actions" style="flex-direction:column">
-        <button class="btn primary" id="btnResume">繼續</button>
-        <button class="btn" id="btnRestart">重新開始</button>
-        <button class="btn" id="btnQuit">回到主選單</button>
-      </div>
-    </div>
-  </div>
-  <div id="results" class="screen hidden">
-    <div class="panel results-panel">
-      <div class="results-head">
-        <div>
-          <h2 id="resultsTitle">比賽結果</h2>
-          <div class="sub" id="resultsSub"></div>
+      <div class="pos-card" id="posCard">
+        <div class="pos-main"><span id="posNum">1</span><small id="posTotal">/6</small></div>
+        <div class="pos-side">
+          <span class="pos-label">名次</span>
+          <span class="pos-lap" id="lapNum">1/3 圈</span>
         </div>
-        <div class="reward-badge" id="resultsReward"></div>
       </div>
-      <div class="reward-breakdown" id="resultsRewardBreakdown"></div>
+      <div class="timing-card">
+        <div class="timing-main"><span class="timing-lbl">總時間</span><b id="timeNum">0:00.000</b></div>
+        <div class="timing-splits">
+          <span>本圈 <b id="curLap">0:00.000</b></span>
+          <span class="best">最佳 <b id="bestLap">--</b></span>
+        </div>
+      </div>
+    </div>
+    <button class="pause-btn" id="btnPause" type="button" aria-label="暫停">${ICONS.pause}</button>
+    <div class="standings" id="standings"></div>
+    <div class="minimap-wrap"><canvas class="minimap" id="minimap" width="260" height="260"></canvas></div>
+    <div class="speedo">
+      <svg class="speedo-svg" viewBox="0 0 140 120" aria-hidden="true">
+        <path class="speedo-track" d="M 18 98 A 60 60 0 1 1 122 98" />
+        <path class="speedo-fill" id="speedArc" d="M 18 98 A 60 60 0 1 1 122 98" stroke-dasharray="${SPEED_ARC_LEN}" stroke-dashoffset="${SPEED_ARC_LEN}" />
+      </svg>
+      <div class="speedo-read">
+        <div class="kmh" id="speedNum">0</div>
+        <div class="unit">km/h</div>
+      </div>
+    </div>
+    <div class="center-msg hidden" id="centerMsg"></div>
+    <div class="warn-msg hidden" id="wrongWay">${ICONS.alert}<span>逆向行駛！</span></div>
+  </div>
+
+  <div class="push-hint hidden" id="pushHint"></div>
+
+  <div id="touch">
+    <div class="tbtn footL" data-touch="leftFoot"><span>左腳</span><small>${ICONS.arrowL}左轉</small></div>
+    <div class="tbtn footR" data-touch="rightFoot"><span>右腳</span><small>右轉${ICONS.arrowR}</small></div>
+    <div class="tbtn brake" data-touch="brake">${ICONS.brake}<span>煞車</span></div>
+    <div class="tbtn drift" data-touch="drift">${ICONS.drift}<span>漂移</span></div>
+  </div>
+
+  <div id="pause" class="screen hidden">
+    <div class="pause-card">
+      <div>
+        <div class="eyebrow">賽道暫停</div>
+        <h2>比賽暫停</h2>
+      </div>
+      <div class="key-grid" id="pauseControls"></div>
+      <div class="pause-actions">
+        <button class="btn primary" id="btnResume" type="button">${ICONS.play}<span>繼續比賽</span></button>
+        <button class="btn" id="btnRestart" type="button">${ICONS.restart}<span>重新開始</span></button>
+        <button class="btn ghost" id="btnQuit" type="button">${ICONS.home}<span>回到主選單</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="results" class="screen hidden">
+    <div class="results-panel" id="resultsPanel">
+      <div class="results-head">
+        <div class="res-title-wrap">
+          <div class="res-medal">${ICONS.trophy}</div>
+          <div>
+            <h2 id="resultsTitle">比賽結果</h2>
+            <div class="results-sub" id="resultsSub"></div>
+          </div>
+        </div>
+        <div class="reward-badge">${ICONS.parts}<span id="resultsReward">+0</span></div>
+      </div>
+      <div class="reward-chips" id="resultsRewardBreakdown"></div>
       <div class="table-wrap">
         <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
       </div>
-      <div class="garage-actions">
-        <button class="btn" id="btnResultsMenu">回到主選單</button>
-        <button class="btn" id="btnResultsGarage">改裝</button>
-        <button class="btn primary" id="btnAgain">再來一場</button>
+      <div class="results-actions">
+        <button class="btn ghost" id="btnResultsMenu" type="button">主選單</button>
+        <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
+        <button class="btn primary" id="btnAgain" type="button">${ICONS.restart}<span>再來一場</span></button>
       </div>
     </div>
   </div>
+
+  <div class="toast hidden" id="toast">${ICONS.check}<span id="toastText"></span></div>
 `;
 
 const $ = (id) => document.getElementById(id);
@@ -156,6 +239,21 @@ const $ = (id) => document.getElementById(id);
   document.addEventListener('selectstart', stop);
 })();
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+
+// 暫停面板操作提示（區分觸控與鍵盤）
+$('pauseControls').innerHTML = isTouch
+  ? `
+    <div class="key-item"><span class="key-cap">左腳</span><span>往前踩並往左轉</span></div>
+    <div class="key-item"><span class="key-cap">右腳</span><span>往前踩並往右轉</span></div>
+    <div class="key-item"><span class="key-cap">交替</span><span>直線加速衝刺</span></div>
+    <div class="key-item"><span class="key-cap">煞車 / 漂移</span><span>減速與甩尾</span></div>
+  `
+  : `
+    <div class="key-item"><span class="key-cap">Q / Z</span><span>左腳（左轉）</span></div>
+    <div class="key-item"><span class="key-cap">E / X</span><span>右腳（右轉）</span></div>
+    <div class="key-item"><span class="key-cap">↓ / S</span><span>煞車減速</span></div>
+    <div class="key-item"><span class="key-cap">空白鍵</span><span>漂移甩尾</span></div>
+  `;
 
 // ---------- 渲染器 ----------
 const canvas = document.createElement('canvas');
@@ -191,16 +289,60 @@ let envTrackId = null;
 let envPrepared = false;
 let showChair = null;
 let showAngle = 0;
+let manualOrbitActive = false;
+let manualOrbitAngle = 0;
+let draggingOrbit = false;
+let dragLastX = 0;
 let previewPoseTime = 0;
 let garageTab = 'rider'; // rider | look | chair | gear | pose
+let garageCam = 'auto';  // auto | full | head | rear
 // 點選尚未解鎖的項目時只暫時預覽，不寫入存檔
 let previewLock = null; // { customKey, group, id }
 let paused = false;
 let resultsShown = false;
 let preparing = false;
 let loadingToken = 0;
+let toastTimer = null;
 
-function showLoading() { loadingToken++; $('loading').classList.remove('hidden'); }
+// 主選單與車庫可用拖曳旋轉 3D 預覽（不影響比賽觸控）
+canvas.addEventListener('pointerdown', (e) => {
+  if (state !== 'menu' && state !== 'garage') return;
+  draggingOrbit = true;
+  dragLastX = e.clientX;
+  if (!manualOrbitActive) {
+    manualOrbitActive = true;
+    manualOrbitAngle = currentOrbitAngle();
+  }
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!draggingOrbit) return;
+  const dx = e.clientX - dragLastX;
+  dragLastX = e.clientX;
+  manualOrbitAngle -= dx * 0.0085;
+});
+const endDrag = () => { draggingOrbit = false; };
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('lostpointercapture', endDrag);
+
+function showToast(text) {
+  const el = $('toast');
+  $('toastText').textContent = text;
+  el.classList.remove('hidden');
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+}
+
+function showLoading() {
+  loadingToken++;
+  const tipEl = $('loadingTip');
+  if (tipEl) tipEl.textContent = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
+  $('loading').classList.remove('hidden');
+}
 function hideLoading() { $('loading').classList.add('hidden'); }
 
 function effectiveCustom() {
@@ -208,45 +350,83 @@ function effectiveCustom() {
   return { ...save.custom, [previewLock.customKey]: previewLock.id };
 }
 
+function canAffordInGroup(groupKey) {
+  const map = UNLOCK_GROUPS[groupKey];
+  if (!map) return false;
+  return Object.values(map).some((item) => item.cost > 0 && !isUnlocked(save.progress, groupKey, item.id) && save.progress.parts >= item.cost);
+}
+function canAffordAny() {
+  return Object.keys(UNLOCK_GROUPS).some(canAffordInGroup);
+}
+function tabHasAffordable(tabId) {
+  if (tabId === 'look') return canAffordInGroup('helmets');
+  if (tabId === 'gear') return canAffordInGroup('backStyles') || canAffordInGroup('seatPads') || canAffordInGroup('accessories');
+  if (tabId === 'pose') return canAffordInGroup('victoryPoses') || canAffordInGroup('titles');
+  return false;
+}
+
 function updateMenuBadge() {
   const t = TITLES[save.custom.title] || TITLES.rookie;
   const r = RIDERS[save.custom.riderIndex] || RIDERS[0];
-  $('menuBadge').innerHTML = `<span class="title-pill">${t.name}</span><span>${r.name}</span><span class="parts-pill">零件 ${save.progress.parts}</span>`;
+  const ch = CHAIR_TYPES[save.custom.chairType] || CHAIR_TYPES.office;
+  $('menuTitle').textContent = t.name;
+  $('menuRider').textContent = r.name;
+  $('menuChair').textContent = ch.name;
+  $('menuParts').textContent = save.progress.parts;
+  const hasNew = canAffordAny();
+  $('btnGarage').classList.toggle('has-dot', hasNew);
+  $('btnResultsGarage').classList.toggle('has-dot', hasNew);
+}
+
+function resolvedCamMode() {
+  if (garageCam !== 'auto') return garageCam;
+  if (garageTab === 'look') return 'head';
+  if (garageTab === 'gear') return 'rear';
+  if (garageTab === 'pose') return 'pose';
+  return 'full';
+}
+
+function currentOrbitAngle() {
+  const isGarage = state === 'garage';
+  const orbit = isGarage ? showAngle : showAngle * 0.6;
+  const camMode = resolvedCamMode();
+  let angleCenter = Math.PI * 0.8;
+  let sweep = 0.6;
+  if (isGarage && camMode === 'head') { angleCenter = Math.PI * 0.86; sweep = 0.52; }
+  else if (isGarage && camMode === 'rear') { angleCenter = Math.PI * 0.32; sweep = 0.88; }
+  else if (isGarage && camMode === 'pose') { angleCenter = Math.PI * 0.88; sweep = 0.45; }
+  return angleCenter + Math.sin(orbit) * sweep;
 }
 
 function poseShowScene() {
   if (!showChair) return;
   const base = showChair.userData.baseHeading || 0;
-  const portrait = innerWidth / innerHeight < 1;
+  const w = innerWidth, h = innerHeight;
+  const portrait = w / h < 1;
   const isGarage = state === 'garage';
-  const orbit = isGarage ? showAngle : showAngle * 0.6;
   const cx = showChair.position.x, cz = showChair.position.z;
+  const camMode = isGarage ? resolvedCamMode() : 'menu';
 
-  // 依改裝分頁微調鏡頭角度，方便看頭盔/服裝或椅背裝備
-  let radius = isGarage ? 2.6 : 4.2;
-  let height = isGarage ? 1.25 : 1.9;
-  let targetY = isGarage && portrait ? -0.55 : 0.75;
-  let angleCenter = Math.PI * 0.8;
-  let sweep = 0.6;
+  let radius = isGarage ? 2.65 : 4.05;
+  let height = isGarage ? 1.28 : 1.78;
+  let targetY = isGarage && portrait ? 0.08 : 0.72;
 
-  if (isGarage && garageTab === 'look') {
-    radius = portrait ? 2.3 : 1.95;
-    height = 1.38;
-    targetY = portrait ? 0.55 : 1.05;
-    angleCenter = Math.PI * 0.86;
-    sweep = 0.52;
-  } else if (isGarage && garageTab === 'gear') {
-    radius = portrait ? 2.7 : 2.35;
-    height = 1.22;
-    targetY = portrait ? -0.35 : 0.82;
-    angleCenter = Math.PI * 0.32;
-    sweep = 0.95;
-  } else if (isGarage && garageTab === 'pose') {
-    radius = portrait ? 2.9 : 2.45;
-    height = 1.28;
-    targetY = portrait ? -0.45 : 0.78;
-    angleCenter = Math.PI * 0.88;
-    sweep = 0.45;
+  if (camMode === 'head') {
+    radius = portrait ? 2.65 : 1.98;
+    height = portrait ? 1.48 : 1.38;
+    targetY = portrait ? 0.34 : 1.04;
+  } else if (camMode === 'rear') {
+    radius = portrait ? 3.15 : 2.38;
+    height = portrait ? 1.32 : 1.24;
+    targetY = portrait ? -0.1 : 0.82;
+  } else if (camMode === 'pose') {
+    radius = portrait ? 3.25 : 2.48;
+    height = portrait ? 1.36 : 1.3;
+    targetY = portrait ? -0.14 : 0.78;
+  } else if (isGarage && portrait) {
+    radius = 3.2;
+    height = 1.35;
+    targetY = -0.18;
   }
 
   const baseYaw = base + Math.PI;
@@ -258,10 +438,29 @@ function poseShowScene() {
     resetVictoryPose(showChair);
   }
 
-  const a = base + angleCenter + Math.sin(orbit) * sweep;
-  const rr = portrait ? radius * 1.28 : radius;
-  camera.position.set(cx + Math.sin(a) * rr, height, cz + Math.cos(a) * rr);
-  camera.lookAt(cx, targetY, cz);
+  const a = base + (manualOrbitActive ? manualOrbitAngle : currentOrbitAngle());
+  const rr = portrait ? radius * 1.24 : radius;
+  const camX = cx + Math.sin(a) * rr;
+  const camZ = cz + Math.cos(a) * rr;
+  camera.position.set(camX, height, camZ);
+
+  // 電腦／橫向車庫：將鏡頭目標微往畫面右移，讓椅子居中在左側開放舞台，不被右側改裝欄遮住
+  let tx = cx, tz = cz;
+  if (isGarage && !portrait) {
+    const fdx = cx - camX, fdz = cz - camZ;
+    const fl = Math.hypot(fdx, fdz) || 1;
+    const rx = -fdz / fl, rz = fdx / fl;
+    const panelRatio = Math.min(0.45, Math.max(0.26, (h <= 520 ? Math.min(370, Math.max(290, w * 0.44)) : Math.min(430, Math.max(340, w * 0.34))) / w));
+    const fovRad = (camera.fov * Math.PI) / 180;
+    const halfWorldW = rr * Math.tan(fovRad / 2) * (w / h);
+    const shiftRight = halfWorldW * panelRatio * 0.92;
+    tx += rx * shiftRight;
+    tz += rz * shiftRight;
+  } else if (!isGarage && portrait) {
+    targetY = 0.48;
+  }
+
+  camera.lookAt(tx, targetY, tz);
 
   if (raceRenderer.sun) {
     const d = raceRenderer.cfg.sun.dir;
@@ -295,15 +494,46 @@ function show(id) {
   }
 }
 
+// ---------- 鏡頭角度按鈕 ----------
+$('camPills').querySelectorAll('[data-cam]').forEach((btn) => {
+  btn.onclick = () => {
+    garageCam = btn.dataset.cam;
+    manualOrbitActive = false;
+    updateCamButtons();
+    poseShowScene();
+  };
+});
+function updateCamButtons() {
+  $('camPills').querySelectorAll('[data-cam]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.cam === garageCam);
+  });
+}
+
 // ---------- 選單 UI ----------
 function renderTrackSelect() {
   const box = $('trackSelect');
   box.innerHTML = '';
   for (const t of Object.values(TRACKS)) {
-    const b = document.createElement('button');
-    b.className = 'track-card' + (t.id === save.trackId ? ' selected' : '');
+    const selected = t.id === save.trackId;
     const best = save.best[t.id];
-    b.innerHTML = `<b>${t.name}</b><small>${t.laps} 圈${best ? '・最佳 ' + fmtTime(best) : ''}</small>`;
+    const cleared = save.progress.clearedTracks.includes(t.id);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'track-card' + (selected ? ' selected' : '');
+    b.innerHTML = `
+      <div class="track-card-top">
+        <span class="${cleared ? 'track-cleared' : 'track-bonus'}">${cleared ? '已通' : '首通 +30'}</span>
+        <span class="track-laps">${t.laps} 圈</span>
+      </div>
+      ${buildTrackSvg(t.points, { active: selected })}
+      <div class="track-row">
+        <span class="track-name">${t.name}</span>
+      </div>
+      <div class="track-sub">
+        <span class="track-env">${TRACK_ENV_LABEL[t.id] || ''}</span>
+        <span class="track-best">${best ? fmtTime(best) : '尚無紀錄'}</span>
+      </div>
+    `;
     b.onclick = async () => {
       save.trackId = t.id; persist(); renderTrackSelect();
       if (envKey === t.id) return;
@@ -325,57 +555,67 @@ function renderTrackSelect() {
 
 // ---------- 改裝 UI ----------
 const GARAGE_TABS = [
-  { id: 'rider', label: '角色' },
-  { id: 'look', label: '外觀' },
-  { id: 'chair', label: '椅子' },
-  { id: 'gear', label: '裝備' },
-  { id: 'pose', label: '姿勢與稱號' },
+  { id: 'rider', label: '角色', icon: ICONS.rider },
+  { id: 'look', label: '外觀', icon: ICONS.helmet },
+  { id: 'chair', label: '椅子', icon: ICONS.chair },
+  { id: 'gear', label: '裝備', icon: ICONS.gear },
+  { id: 'pose', label: '姿勢稱號', icon: ICONS.pose },
 ];
 
-function makeRow(label) {
+const CHAIR_ARCHETYPE = {
+  office: '均衡型',
+  gaming: '高速型',
+  folding: '靈活型',
+};
+
+function wheelTag(w) {
+  const parts = [];
+  if (w.speedMul > 1) parts.push('極速+');
+  if (w.speedMul < 1) parts.push('極速-');
+  if (w.gripMul > 1) parts.push('抓地+');
+  if (w.gripMul < 1) parts.push('抓地-');
+  return parts.length ? parts.join('・') : '全能均衡';
+}
+
+function makeSection(title, tag = '') {
+  const sec = document.createElement('div');
+  sec.className = 'g-section';
+  sec.innerHTML = `<div class="g-sec-head"><div class="g-sec-title">${title}</div>${tag ? `<span class="g-sec-tag">${tag}</span>` : ''}</div>`;
+  return sec;
+}
+
+function addSwatches(container, presets, current, onPick, { allowOriginal = false, allowCustom = false } = {}) {
   const row = document.createElement('div');
-  row.className = 'row';
-  const lbl = document.createElement('div');
-  lbl.className = 'label';
-  lbl.textContent = label;
-  const wrap = document.createElement('div');
-  wrap.className = 'opts';
-  row.appendChild(lbl);
-  row.appendChild(wrap);
-  return { row, wrap };
-}
-
-function addChips(container, options, currentId, onPick, { group, labelFn } = {}) {
-  for (const o of Object.values(options)) {
-    const unlocked = group ? isUnlocked(save.progress, group, o.id) : true;
-    const b = document.createElement('button');
-    b.className = 'chip' + (o.id === currentId ? ' selected' : '') + (unlocked ? '' : ' locked');
-    const name = labelFn ? labelFn(o) : o.name;
-    if (unlocked) {
-      b.textContent = name;
-    } else {
-      b.innerHTML = `🔒 ${name}<small class="cost">${o.cost}</small>`;
-    }
-    b.onclick = () => onPick(o, unlocked);
-    container.appendChild(b);
-  }
-}
-
-function addSwatches(container, presets, current, onPick, { allowOriginal = false } = {}) {
+  row.className = 'swatch-row';
   if (allowOriginal) {
     const orig = document.createElement('button');
-    orig.className = 'chip mini' + (current === '' ? ' selected' : '');
+    orig.type = 'button';
+    orig.className = 'swatch-reset' + (current === '' ? ' selected' : '');
     orig.textContent = '原色';
     orig.onclick = () => onPick('');
-    container.appendChild(orig);
+    row.appendChild(orig);
   }
   for (const col of presets) {
     const b = document.createElement('button');
+    b.type = 'button';
     b.className = 'swatch' + (current && col.toLowerCase() === current.toLowerCase() ? ' selected' : '');
     b.style.background = col;
+    b.setAttribute('aria-label', col);
     b.onclick = () => onPick(col);
-    container.appendChild(b);
+    row.appendChild(b);
   }
+  if (allowCustom) {
+    const wrap = document.createElement('label');
+    wrap.className = 'swatch-custom';
+    wrap.title = '自訂顏色';
+    const cp = document.createElement('input');
+    cp.type = 'color';
+    cp.value = current || '#1b1b1d';
+    cp.addEventListener('input', (e) => onPick(e.target.value));
+    wrap.appendChild(cp);
+    row.appendChild(wrap);
+  }
+  container.appendChild(row);
 }
 
 function pickCosmetic(customKey, item, unlocked) {
@@ -392,37 +632,87 @@ function pickCosmetic(customKey, item, unlocked) {
   }
 }
 
+function makeItemCard({ item, selected, previewing, unlocked, icon, sub = '', onClick }) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  const have = save.progress.parts;
+  const canBuy = !unlocked && have >= item.cost;
+  b.className = 'item-card'
+    + (selected ? ' selected' : '')
+    + (previewing ? ' previewing' : '')
+    + (unlocked ? '' : ' locked')
+    + (canBuy ? ' affordable' : '');
+
+  let metaHtml = '';
+  if (previewing) metaHtml = `<span class="item-meta preview">${ICONS.lock}預覽中</span>`;
+  else if (selected) metaHtml = `<span class="item-meta equipped">${ICONS.check}已裝備</span>`;
+  else if (unlocked) metaHtml = `<span class="item-meta">已擁有</span>`;
+  else if (canBuy) metaHtml = `<span class="item-meta can-buy">${ICONS.parts}${item.cost} 可解鎖</span>`;
+  else metaHtml = `<span class="item-meta short">${ICONS.lock}${item.cost} 零件</span>`;
+
+  b.innerHTML = `
+    <div class="item-card-top">
+      <div class="item-card-ico">${icon}</div>
+      ${metaHtml}
+    </div>
+    <div class="item-name">${item.name}</div>
+    ${sub ? `<div class="item-sub">${sub}</div>` : ''}
+  `;
+  b.onclick = onClick;
+  return b;
+}
+
 function renderUnlockBar() {
   const bar = $('unlockBar');
+  const chip = $('previewChip');
   if (!previewLock) {
     bar.classList.add('hidden');
     bar.innerHTML = '';
+    chip.classList.add('hidden');
     return;
   }
   const item = UNLOCK_GROUPS[previewLock.group][previewLock.id];
   const have = save.progress.parts;
   const canBuy = have >= item.cost;
+  const pct = Math.min(100, Math.round((have / Math.max(1, item.cost)) * 100));
+
+  chip.classList.remove('hidden');
+  $('previewChipText').textContent = `預覽中：${item.name}`;
+
   bar.classList.remove('hidden');
   bar.innerHTML = `
-    <div class="unlock-info">
-      <b>🔒 ${item.name}</b>
-      <span>${item.desc ? item.desc + '・' : ''}需要 ${item.cost} 零件${canBuy ? '' : '（還差 ' + (item.cost - have) + '）'}</span>
+    <div class="unlock-top">
+      <div class="unlock-info">
+        <b>${ICONS.lock}${item.name}</b>
+        <span>${item.desc ? item.desc + '・' : ''}需要 ${item.cost} 零件（目前 ${have}${canBuy ? '' : '，還差 ' + (item.cost - have)}）</span>
+      </div>
     </div>
-    <button class="btn small ${canBuy ? 'primary' : ''}" id="btnUnlockNow" ${canBuy ? '' : 'disabled'}>
-      ${canBuy ? '解鎖並裝備' : '零件不足'}
-    </button>
+    ${canBuy ? '' : `<div class="unlock-meter"><i style="width:${pct}%"></i></div>`}
+    <div class="unlock-btns">
+      <button class="btn ghost small" id="btnCancelPreview" type="button">取消預覽</button>
+      <button class="btn small ${canBuy ? 'primary' : ''}" id="btnUnlockNow" type="button" ${canBuy ? '' : 'disabled'}>
+        ${canBuy ? ICONS.unlock + '<span>解鎖並裝備</span>' : `<span>還差 ${item.cost - have} 零件</span>`}
+      </button>
+    </div>
   `;
+  $('btnCancelPreview').onclick = () => {
+    previewLock = null;
+    renderGarage();
+    rebuildShowChair();
+  };
   const btn = $('btnUnlockNow');
   if (btn && canBuy) {
     btn.onclick = () => {
       const res = unlockItem(save.progress, previewLock.group, previewLock.id);
       if (res.ok) {
         save.custom[previewLock.customKey] = previewLock.id;
+        const unlockedName = item.name;
         previewLock = null;
         persist();
         renderGarage();
         rebuildShowChair();
         updateMenuBadge();
+        showToast(`已解鎖並裝備：${unlockedName}`);
       }
     };
   }
@@ -432,20 +722,23 @@ function renderGarage() {
   const c = effectiveCustom();
   const tInfo = TITLES[save.custom.title] || TITLES.rookie;
   $('garageTitleBadge').textContent = tInfo.name;
-  $('garageParts').textContent = `零件 ${save.progress.parts}`;
+  $('garageParts').textContent = save.progress.parts;
+  updateCamButtons();
 
   // 分頁按鈕
   const tabsEl = $('garageTabs');
   tabsEl.innerHTML = '';
   for (const t of GARAGE_TABS) {
     const b = document.createElement('button');
+    b.type = 'button';
     b.className = 'tab' + (t.id === garageTab ? ' active' : '');
-    b.textContent = t.label;
+    b.innerHTML = `${t.icon}<span>${t.label}</span>${tabHasAffordable(t.id) ? '<i class="dot-alert"></i>' : ''}`;
     b.onclick = () => {
       if (garageTab === t.id) return;
       garageTab = t.id;
       previewLock = null;
       previewPoseTime = 0;
+      manualOrbitActive = false;
       renderGarage();
       rebuildShowChair();
       poseShowScene();
@@ -457,147 +750,263 @@ function renderGarage() {
   body.innerHTML = '';
 
   if (garageTab === 'rider') {
-    const { row, wrap } = makeRow('角色');
-    addChips(wrap, RIDERS, c.riderIndex, (o) => {
-      save.custom.riderIndex = o.id;
-      previewLock = null;
-      onCustomChanged();
-    });
-    body.appendChild(row);
+    const sec = makeSection('選擇角色', '能力相同');
+    const grid = document.createElement('div');
+    grid.className = 'rider-grid';
+    for (const o of Object.values(RIDERS)) {
+      const active = o.id === c.riderIndex;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rider-card' + (active ? ' selected' : '');
+      b.innerHTML = `
+        <div class="rider-avatar">${ICONS.rider}</div>
+        <div class="rider-name">${o.name}</div>
+        <div class="rider-state">${active ? '出賽中' : '點擊選用'}</div>
+      `;
+      b.onclick = () => { save.custom.riderIndex = o.id; previewLock = null; onCustomChanged(); };
+      grid.appendChild(b);
+    }
+    sec.appendChild(grid);
     const desc = document.createElement('div');
-    desc.className = 'chair-desc';
+    desc.className = 'info-strip';
     desc.textContent = RIDERS[c.riderIndex].desc;
-    body.appendChild(desc);
+    sec.appendChild(desc);
+    body.appendChild(sec);
 
     const hint = document.createElement('div');
-    hint.className = 'help';
-    hint.style.marginTop = '8px';
-    hint.textContent = '三位角色皆可直接選用，且能力完全相同；AI 對手也會隨機輪流使用不同角色與裝備。';
+    hint.className = 'info-strip muted';
+    hint.textContent = '三位角色皆可免費切換且操控能力完全一致。切換到「外觀」分頁可進一步調整頭盔與服裝配色。';
     body.appendChild(hint);
   } else if (garageTab === 'look') {
-    const rH = makeRow('頭盔');
-    addChips(rH.wrap, HELMETS, c.helmet, (o, u) => pickCosmetic('helmet', o, u), { group: 'helmets' });
-    body.appendChild(rH.row);
-    if (HELMETS[c.helmet] && HELMETS[c.helmet].desc) {
-      const hd = document.createElement('div');
-      hd.className = 'chair-desc';
-      hd.textContent = HELMETS[c.helmet].desc;
-      body.appendChild(hd);
+    const secH = makeSection('頭盔款式', '純外觀');
+    const gridH = document.createElement('div');
+    gridH.className = 'item-grid';
+    for (const o of Object.values(HELMETS)) {
+      const unlocked = isUnlocked(save.progress, 'helmets', o.id);
+      const isPrev = previewLock && previewLock.customKey === 'helmet' && previewLock.id === o.id;
+      const isEq = save.custom.helmet === o.id && !isPrev;
+      gridH.appendChild(makeItemCard({
+        item: o,
+        selected: isEq,
+        previewing: isPrev,
+        unlocked,
+        icon: ICONS.helmet,
+        onClick: () => pickCosmetic('helmet', o, unlocked),
+      }));
     }
+    secH.appendChild(gridH);
+    if (HELMETS[c.helmet] && HELMETS[c.helmet].desc) {
+      const d = document.createElement('div');
+      d.className = 'info-strip';
+      d.textContent = HELMETS[c.helmet].desc;
+      secH.appendChild(d);
+    }
+    body.appendChild(secH);
 
-    const rHC = makeRow('頭盔顏色');
-    addSwatches(rHC.wrap, HELMET_PRESETS, c.helmetColor, (col) => { save.custom.helmetColor = col; onCustomChanged(); });
-    body.appendChild(rHC.row);
+    const sHC = makeSection('頭盔配色');
+    addSwatches(sHC, HELMET_PRESETS, c.helmetColor, (col) => { save.custom.helmetColor = col; onCustomChanged(); });
+    body.appendChild(sHC);
 
-    const rS = makeRow('上衣顏色');
-    addSwatches(rS.wrap, SHIRT_PRESETS, c.riderColor, (col) => { save.custom.riderColor = col; onCustomChanged(); });
-    body.appendChild(rS.row);
+    const sS = makeSection('上衣顏色', save.custom.riderIndex === 1 ? '袖口與衣邊' : '');
+    addSwatches(sS, SHIRT_PRESETS, c.riderColor, (col) => { save.custom.riderColor = col; onCustomChanged(); });
+    body.appendChild(sS);
 
-    const rP = makeRow('褲子顏色');
-    addSwatches(rP.wrap, PANTS_PRESETS, c.pantsColor, (col) => { save.custom.pantsColor = col; onCustomChanged(); }, { allowOriginal: true });
-    body.appendChild(rP.row);
+    const sP = makeSection('褲子顏色');
+    addSwatches(sP, PANTS_PRESETS, c.pantsColor, (col) => { save.custom.pantsColor = col; onCustomChanged(); }, { allowOriginal: true });
+    body.appendChild(sP);
 
-    const rSh = makeRow('鞋子顏色');
-    addSwatches(rSh.wrap, SHOES_PRESETS, c.shoesColor, (col) => { save.custom.shoesColor = col; onCustomChanged(); }, { allowOriginal: true });
-    body.appendChild(rSh.row);
+    const sSh = makeSection('鞋子顏色');
+    addSwatches(sSh, SHOES_PRESETS, c.shoesColor, (col) => { save.custom.shoesColor = col; onCustomChanged(); }, { allowOriginal: true });
+    body.appendChild(sSh);
   } else if (garageTab === 'chair') {
-    const rC = makeRow('椅子');
-    addChips(rC.wrap, CHAIR_TYPES, c.chairType, (o) => { save.custom.chairType = o.id; onCustomChanged(); });
-    body.appendChild(rC.row);
+    const secC = makeSection('底盤椅型', '影響操控');
+    const cGrid = document.createElement('div');
+    cGrid.className = 'rider-grid';
+    for (const o of Object.values(CHAIR_TYPES)) {
+      const active = o.id === c.chairType;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chair-card' + (active ? ' selected' : '');
+      b.innerHTML = `${CHAIR_ICON_MAP[o.id] || ICONS.chair}<b>${o.name}</b><small>${CHAIR_ARCHETYPE[o.id] || ''}</small>`;
+      b.onclick = () => { save.custom.chairType = o.id; onCustomChanged(); };
+      cGrid.appendChild(b);
+    }
+    secC.appendChild(cGrid);
 
     const desc = document.createElement('div');
-    desc.className = 'chair-desc';
+    desc.className = 'info-strip';
     desc.textContent = CHAIR_TYPES[c.chairType].desc;
-    body.appendChild(desc);
+    secC.appendChild(desc);
 
     const st = deriveStats(c);
     const stats = document.createElement('div');
-    stats.className = 'stats';
-    const rows = [
+    stats.className = 'stats-card';
+    const statRows = [
       ['極速', (st.maxSpeed - 18) / 12],
       ['踩地推力', (st.pushMul * st.accel - 9) / 8],
-      ['操控', (st.turnRate - 1.5) / 1.6],
-      ['抓地', (st.grip - 5) / 5],
+      ['操控轉向', (st.turnRate - 1.5) / 1.6],
+      ['側向抓地', (st.grip - 5) / 5],
     ];
-    stats.innerHTML = rows.map(([n, v]) => `<span>${n}</span><div class="bar"><i style="width:${Math.round(Math.max(0.08, Math.min(1, v)) * 100)}%"></i></div>`).join('');
-    body.appendChild(stats);
+    stats.innerHTML = statRows.map(([n, raw]) => {
+      const pct = Math.round(Math.max(0.08, Math.min(1, raw)) * 100);
+      return `<div class="stat-row"><span>${n}</span><div class="stat-track"><div class="stat-fill" style="width:${pct}%"></div></div><span class="stat-val">${pct}</span></div>`;
+    }).join('');
+    secC.appendChild(stats);
+    body.appendChild(secC);
 
-    const rW = makeRow('輪子');
-    addChips(rW.wrap, WHEEL_OPTIONS, c.wheel, (o) => { save.custom.wheel = o.id; onCustomChanged(); });
-    body.appendChild(rW.row);
+    const secW = makeSection('輪子改裝', '影響操控');
+    const wGrid = document.createElement('div');
+    wGrid.className = 'item-grid three';
+    for (const o of Object.values(WHEEL_OPTIONS)) {
+      wGrid.appendChild(makeItemCard({
+        item: o,
+        selected: o.id === c.wheel,
+        previewing: false,
+        unlocked: true,
+        icon: ICONS.wheel,
+        sub: wheelTag(o),
+        onClick: () => { save.custom.wheel = o.id; onCustomChanged(); },
+      }));
+    }
+    secW.appendChild(wGrid);
+    body.appendChild(secW);
 
-    const rM = makeRow('材質');
-    addChips(rM.wrap, MATERIALS, c.material, (o) => { save.custom.material = o.id; onCustomChanged(); });
-    body.appendChild(rM.row);
+    const secM = makeSection('椅面材質');
+    const mGrid = document.createElement('div');
+    mGrid.className = 'mat-grid';
+    for (const o of Object.values(MATERIALS)) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mat-chip' + (o.id === c.material ? ' selected' : '');
+      b.innerHTML = `<i class="mat-dot ${o.id}"></i><span>${o.name}</span>`;
+      b.onclick = () => { save.custom.material = o.id; onCustomChanged(); };
+      mGrid.appendChild(b);
+    }
+    secM.appendChild(mGrid);
+    body.appendChild(secM);
 
-    const rCol = makeRow('椅面顏色');
-    addSwatches(rCol.wrap, COLOR_PRESETS, c.color, (col) => { save.custom.color = col; onCustomChanged(); });
-    const cp = document.createElement('input');
-    cp.type = 'color';
-    cp.value = c.color;
-    cp.addEventListener('input', (e) => { save.custom.color = e.target.value; onCustomChanged(); });
-    rCol.wrap.appendChild(cp);
-    body.appendChild(rCol.row);
+    const sCol = makeSection('椅面烤漆');
+    addSwatches(sCol, COLOR_PRESETS, c.color, (col) => { save.custom.color = col; onCustomChanged(); }, { allowCustom: true });
+    body.appendChild(sCol);
 
-    const rAcc = makeRow('飾條顏色');
-    addSwatches(rAcc.wrap, ACCENT_PRESETS, c.accent, (col) => { save.custom.accent = col; onCustomChanged(); });
-    body.appendChild(rAcc.row);
+    const sAcc = makeSection('飾條配色');
+    addSwatches(sAcc, ACCENT_PRESETS, c.accent, (col) => { save.custom.accent = col; onCustomChanged(); });
+    body.appendChild(sAcc);
   } else if (garageTab === 'gear') {
-    const rB = makeRow('椅背改裝');
-    addChips(rB.wrap, BACK_STYLES, c.backStyle, (o, u) => pickCosmetic('backStyle', o, u), { group: 'backStyles' });
-    body.appendChild(rB.row);
+    const secB = makeSection('椅背改裝', '純外觀');
+    const gridB = document.createElement('div');
+    gridB.className = 'item-grid';
+    for (const o of Object.values(BACK_STYLES)) {
+      const unlocked = isUnlocked(save.progress, 'backStyles', o.id);
+      const isPrev = previewLock && previewLock.customKey === 'backStyle' && previewLock.id === o.id;
+      gridB.appendChild(makeItemCard({
+        item: o, selected: save.custom.backStyle === o.id && !isPrev, previewing: isPrev, unlocked,
+        icon: ICONS.chair, onClick: () => pickCosmetic('backStyle', o, unlocked),
+      }));
+    }
+    secB.appendChild(gridB);
     if (BACK_STYLES[c.backStyle] && BACK_STYLES[c.backStyle].desc) {
-      const d = document.createElement('div');
-      d.className = 'chair-desc';
-      d.textContent = BACK_STYLES[c.backStyle].desc;
-      body.appendChild(d);
+      const d = document.createElement('div'); d.className = 'info-strip'; d.textContent = BACK_STYLES[c.backStyle].desc; secB.appendChild(d);
     }
+    body.appendChild(secB);
 
-    const rP = makeRow('座墊改裝');
-    addChips(rP.wrap, SEAT_PADS, c.seatPad, (o, u) => pickCosmetic('seatPad', o, u), { group: 'seatPads' });
-    body.appendChild(rP.row);
+    const secP = makeSection('座墊改裝', '純外觀');
+    const gridP = document.createElement('div');
+    gridP.className = 'item-grid';
+    for (const o of Object.values(SEAT_PADS)) {
+      const unlocked = isUnlocked(save.progress, 'seatPads', o.id);
+      const isPrev = previewLock && previewLock.customKey === 'seatPad' && previewLock.id === o.id;
+      gridP.appendChild(makeItemCard({
+        item: o, selected: save.custom.seatPad === o.id && !isPrev, previewing: isPrev, unlocked,
+        icon: ICONS.chair, onClick: () => pickCosmetic('seatPad', o, unlocked),
+      }));
+    }
+    secP.appendChild(gridP);
     if (SEAT_PADS[c.seatPad] && SEAT_PADS[c.seatPad].desc) {
-      const d = document.createElement('div');
-      d.className = 'chair-desc';
-      d.textContent = SEAT_PADS[c.seatPad].desc;
-      body.appendChild(d);
+      const d = document.createElement('div'); d.className = 'info-strip'; d.textContent = SEAT_PADS[c.seatPad].desc; secP.appendChild(d);
     }
+    body.appendChild(secP);
 
-    const rA = makeRow('配件');
-    addChips(rA.wrap, ACCESSORIES, c.accessory, (o, u) => pickCosmetic('accessory', o, u), { group: 'accessories' });
-    body.appendChild(rA.row);
-    if (ACCESSORIES[c.accessory] && ACCESSORIES[c.accessory].desc) {
-      const d = document.createElement('div');
-      d.className = 'chair-desc';
-      d.textContent = ACCESSORIES[c.accessory].desc;
-      body.appendChild(d);
+    const secA = makeSection('個性配件', '純外觀');
+    const gridA = document.createElement('div');
+    gridA.className = 'item-grid';
+    for (const o of Object.values(ACCESSORIES)) {
+      const unlocked = isUnlocked(save.progress, 'accessories', o.id);
+      const isPrev = previewLock && previewLock.customKey === 'accessory' && previewLock.id === o.id;
+      gridA.appendChild(makeItemCard({
+        item: o, selected: save.custom.accessory === o.id && !isPrev, previewing: isPrev, unlocked,
+        icon: ICONS.gear, onClick: () => pickCosmetic('accessory', o, unlocked),
+      }));
     }
+    secA.appendChild(gridA);
+    if (ACCESSORIES[c.accessory] && ACCESSORIES[c.accessory].desc) {
+      const d = document.createElement('div'); d.className = 'info-strip'; d.textContent = ACCESSORIES[c.accessory].desc; secA.appendChild(d);
+    }
+    body.appendChild(secA);
 
     const note = document.createElement('div');
-    note.className = 'help';
-    note.style.marginTop = '8px';
-    note.textContent = '裝備與配件皆為純外觀改裝，不會改變速度或踩地推力。完賽可獲得零件來解鎖。';
+    note.className = 'info-strip muted';
+    note.textContent = '椅背、座墊與所有配件皆為純外觀改裝，不會影響極速或踩地推力。';
     body.appendChild(note);
   } else if (garageTab === 'pose') {
-    const rV = makeRow('勝利姿勢');
-    addChips(rV.wrap, VICTORY_POSES, c.victoryPose, (o, u) => pickCosmetic('victoryPose', o, u), { group: 'victoryPoses' });
-    body.appendChild(rV.row);
+    const secV = makeSection('勝利姿勢', '即時預覽');
+    const gridV = document.createElement('div');
+    gridV.className = 'item-grid';
+    for (const o of Object.values(VICTORY_POSES)) {
+      const unlocked = isUnlocked(save.progress, 'victoryPoses', o.id);
+      const isPrev = previewLock && previewLock.customKey === 'victoryPose' && previewLock.id === o.id;
+      gridV.appendChild(makeItemCard({
+        item: o, selected: save.custom.victoryPose === o.id && !isPrev, previewing: isPrev, unlocked,
+        icon: ICONS.pose, onClick: () => pickCosmetic('victoryPose', o, unlocked),
+      }));
+    }
+    secV.appendChild(gridV);
     if (VICTORY_POSES[c.victoryPose] && VICTORY_POSES[c.victoryPose].desc) {
       const d = document.createElement('div');
-      d.className = 'chair-desc';
-      d.textContent = VICTORY_POSES[c.victoryPose].desc + '（目前正即時預覽）';
-      body.appendChild(d);
+      d.className = 'info-strip';
+      d.textContent = VICTORY_POSES[c.victoryPose].desc + '（左側舞台正循環播放中）';
+      secV.appendChild(d);
     }
+    body.appendChild(secV);
 
-    const rT = makeRow('稱號');
-    addChips(rT.wrap, TITLES, c.title, (o, u) => pickCosmetic('title', o, u), { group: 'titles' });
-    body.appendChild(rT.row);
+    const secT = makeSection('選手稱號');
+    const listT = document.createElement('div');
+    listT.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
+    for (const o of Object.values(TITLES)) {
+      const unlocked = isUnlocked(save.progress, 'titles', o.id);
+      const isPrev = previewLock && previewLock.customKey === 'title' && previewLock.id === o.id;
+      const isEq = save.custom.title === o.id && !isPrev;
+      const canBuy = !unlocked && save.progress.parts >= o.cost;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'title-card' + (isEq ? ' selected' : '') + (isPrev ? ' previewing' : '') + (unlocked ? '' : ' locked');
+      let meta = '';
+      if (isPrev) meta = `<span class="item-meta preview">預覽中</span>`;
+      else if (isEq) meta = `<span class="item-meta equipped">${ICONS.check}配戴中</span>`;
+      else if (unlocked) meta = `<span class="item-meta">已擁有</span>`;
+      else if (canBuy) meta = `<span class="item-meta can-buy">${ICONS.parts}${o.cost} 可解鎖</span>`;
+      else meta = `<span class="item-meta short">${ICONS.lock}${o.cost}</span>`;
+      b.innerHTML = `<span class="title-card-name">${o.name}</span>${meta}`;
+      b.onclick = () => pickCosmetic('title', o, unlocked);
+      listT.appendChild(b);
+    }
+    secT.appendChild(listT);
+    body.appendChild(secT);
 
-    const info = document.createElement('div');
-    info.className = 'help';
-    info.style.marginTop = '8px';
-    info.textContent = `已完賽 ${save.progress.racesFinished} 場・奪冠 ${save.progress.wins} 次。每場完賽依名次獲得 15～60 零件，刷新最佳單圈額外 +15，每條賽道首次完賽額外 +30。`;
-    body.appendChild(info);
+    const secR = makeSection('出賽紀錄');
+    const rec = document.createElement('div');
+    rec.className = 'record-grid';
+    rec.innerHTML = `
+      <div class="record-tile"><b>${save.progress.racesFinished}</b><small>完賽場次</small></div>
+      <div class="record-tile"><b>${save.progress.wins}</b><small>奪冠次數</small></div>
+      <div class="record-tile"><b>${save.progress.clearedTracks.length}/${Object.keys(TRACKS).length}</b><small>征服賽道</small></div>
+    `;
+    secR.appendChild(rec);
+    const tip = document.createElement('div');
+    tip.className = 'info-strip muted';
+    tip.textContent = '完賽依名次獲得 15～60 零件，刷新最佳單圈額外 +15，每條賽道首次完賽額外 +30。';
+    secR.appendChild(tip);
+    body.appendChild(secR);
   }
 
   renderUnlockBar();
@@ -764,6 +1173,7 @@ async function ensureEnvironment(trackId) {
 // ---------- 流程 ----------
 async function goMenu() {
   previewLock = null;
+  manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
@@ -787,6 +1197,8 @@ async function goMenuLocked() {
 async function goGarage() {
   previewLock = null;
   previewPoseTime = 0;
+  garageCam = 'auto';
+  manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
@@ -814,6 +1226,7 @@ function endRace() {
 
 async function startRace() {
   previewLock = null;
+  manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
@@ -852,7 +1265,9 @@ async function startRaceLocked() {
 
 $('btnStart').onclick = startRace;
 $('btnGarage').onclick = goGarage;
+$('menuDriverCard').onclick = goGarage;
 $('btnGarageBack').onclick = goMenu;
+$('btnGarageTopBack').onclick = goMenu;
 $('btnGarageStart').onclick = startRace;
 $('btnPause').onclick = () => togglePause();
 $('btnResume').onclick = () => togglePause(false);
@@ -884,13 +1299,14 @@ function fmtTime(t) {
 
 let lastMsg = '';
 let hintHtml = '';
+let lastStandingHtml = '';
 function updatePushHint(world, p) {
   const el = $('pushHint');
   const racing = state === 'race' && !p.finished && (world.phase === 'countdown' || world.time < 7);
   el.classList.toggle('hidden', !racing);
   if (!racing) return;
-  const txt = isTouch ? '「左腳」往左、「右腳」往右；左右交替點就直走前進' : 'Q 左腳往左、E 右腳往右；左右交替按就直走前進';
-  const html = txt + '<span class="feet"><i class="' + (p.pushL >= 0 ? 'on' : '') + '"></i><i class="' + (p.pushR >= 0 ? 'on' : '') + '"></i></span>';
+  const txt = isTouch ? '左右交替踩地直走' : 'Q 左腳・E 右腳 交替踩地';
+  const html = `<span>${txt}</span><span class="feet"><i class="${p.pushL >= 0 ? 'on' : ''}">左</i><i class="${p.pushR >= 0 ? 'on' : ''}">右</i></span>`;
   if (html !== hintHtml) { hintHtml = html; el.innerHTML = html; }
 }
 function setCenter(msg) {
@@ -898,19 +1314,37 @@ function setCenter(msg) {
   lastMsg = msg;
   const el = $('centerMsg');
   if (!msg) el.classList.add('hidden');
-  else { el.textContent = msg; el.classList.remove('hidden'); }
+  else {
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+  }
 }
 
 function updateHUD(world) {
   const p = world.racers[0];
   $('posNum').textContent = p.position;
   $('posTotal').textContent = '/' + world.racers.length;
+  const pc = $('posCard');
+  pc.classList.toggle('rank-1', p.position === 1);
+  pc.classList.toggle('rank-2', p.position === 2);
+  pc.classList.toggle('rank-3', p.position === 3);
+
   const lapShown = Math.max(1, Math.min(world.laps, p.lap + 1));
-  $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps}`;
+  $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps} 圈`;
   $('timeNum').textContent = fmtTime(p.finished ? p.finishTime : world.time);
   $('curLap').textContent = fmtTime(world.phase === 'countdown' ? 0 : (p.finished ? p.lastLap : world.time - p.lapStartTime));
   $('bestLap').textContent = p.bestLap ? fmtTime(p.bestLap) : '--';
-  $('speedNum').textContent = Math.round(Math.hypot(p.vx, p.vz) * 3.6);
+
+  const kmh = Math.round(Math.hypot(p.vx, p.vz) * 3.6);
+  $('speedNum').textContent = kmh;
+  const ratio = Math.max(0, Math.min(1, kmh / 105));
+  const arc = $('speedArc');
+  arc.style.strokeDashoffset = (SPEED_ARC_LEN * (1 - ratio)).toFixed(1);
+  arc.style.stroke = ratio > 0.82 ? '#e84545' : ratio > 0.55 ? '#f0b840' : '#2ed573';
+
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
   updatePushHint(world, p);
 
@@ -921,8 +1355,13 @@ function updateHUD(world) {
   else if (p.finished) setCenter('完賽！');
   else setCenter('');
 
-  const st = $('standings');
-  st.innerHTML = world.getStandings().map((r) => `<div class="${r.isAI ? '' : 'me'}">${r.position}. <span class="dot" style="background:${r.custom.color}"></span>${r.name}</div>`).join('');
+  const stHtml = world.getStandings().map((r) =>
+    `<div class="st-row${r.isAI ? '' : ' me'}"><span class="st-pos">${r.position}</span><span class="st-bar" style="background:${r.custom.color}"></span><span class="st-name">${r.name}</span></div>`
+  ).join('');
+  if (stHtml !== lastStandingHtml) {
+    lastStandingHtml = stHtml;
+    $('standings').innerHTML = stHtml;
+  }
   drawMinimap(world);
 }
 
@@ -934,24 +1373,33 @@ function drawMinimap(world) {
   const t = world.track;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < t.n; i++) { minX = Math.min(minX, t.x[i]); maxX = Math.max(maxX, t.x[i]); minZ = Math.min(minZ, t.z[i]); maxZ = Math.max(maxZ, t.z[i]); }
-  const pad = 24;
+  const pad = 26;
   const sc = Math.min((W - pad * 2) / (maxX - minX), (W - pad * 2) / (maxZ - minZ));
   const ox = (W - (maxX - minX) * sc) / 2, oz = (W - (maxZ - minZ) * sc) / 2;
   const X = (x) => ox + (x - minX) * sc, Z = (z) => oz + (z - minZ) * sc;
-  g.fillStyle = 'rgba(10,12,16,0.45)';
-  g.beginPath(); g.roundRect(0, 0, W, W, 20); g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.75)';
-  g.lineWidth = 7;
+
+  // 外圈賽道陰影
+  g.strokeStyle = 'rgba(255,255,255,0.18)';
+  g.lineWidth = 14;
+  g.lineJoin = 'round';
   g.beginPath();
   for (let i = 0; i <= t.n; i += 3) { const k = i % t.n; if (i === 0) g.moveTo(X(t.x[k]), Z(t.z[k])); else g.lineTo(X(t.x[k]), Z(t.z[k])); }
   g.closePath(); g.stroke();
+
+  g.strokeStyle = 'rgba(244,246,248,0.82)';
+  g.lineWidth = 6;
+  g.stroke();
+
+  // 起終點線
   const p0 = t.pointAtS(0);
-  g.strokeStyle = '#e0b050'; g.lineWidth = 4;
-  g.beginPath(); g.moveTo(X(p0.x + p0.nx * t.halfWidth), Z(p0.z + p0.nz * t.halfWidth)); g.lineTo(X(p0.x - p0.nx * t.halfWidth), Z(p0.z - p0.nz * t.halfWidth)); g.stroke();
+  g.strokeStyle = '#f0b840'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(X(p0.x + p0.nx * t.halfWidth * 1.4), Z(p0.z + p0.nz * t.halfWidth * 1.4)); g.lineTo(X(p0.x - p0.nx * t.halfWidth * 1.4), Z(p0.z - p0.nz * t.halfWidth * 1.4)); g.stroke();
+
+  // 車手標記
   for (const r of [...world.racers].reverse()) {
-    g.fillStyle = r.isAI ? r.custom.color : '#ffd36b';
-    g.beginPath(); g.arc(X(r.x), Z(r.z), r.isAI ? 6 : 9, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = r.isAI ? '#fff' : '#000'; g.lineWidth = 2; g.stroke();
+    g.fillStyle = r.isAI ? r.custom.color : '#f0b840';
+    g.beginPath(); g.arc(X(r.x), Z(r.z), r.isAI ? 6 : 9.5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = r.isAI ? 'rgba(255,255,255,0.85)' : '#0b0d10'; g.lineWidth = r.isAI ? 1.8 : 2.5; g.stroke();
   }
 }
 
@@ -960,7 +1408,11 @@ function showResults(world) {
   state = 'results';
   const p = world.racers[0];
   const names = ['冠軍！', '第 2 名', '第 3 名', '第 4 名', '第 5 名', '第 6 名'];
-  $('resultsTitle').textContent = p.position === 1 ? '🏆 冠軍！' : `比賽結束・${names[p.position - 1]}`;
+  $('resultsTitle').textContent = p.position === 1 ? '奪得冠軍！' : `完賽・${names[p.position - 1]}`;
+
+  const panel = $('resultsPanel');
+  panel.classList.remove('rank-1', 'rank-2', 'rank-3');
+  if (p.position <= 3) panel.classList.add(`rank-${p.position}`);
 
   const best = save.best[save.trackId];
   const isNewBest = !!(p.bestLap && (!best || p.bestLap < best));
@@ -976,16 +1428,19 @@ function showResults(world) {
   persist();
   updateMenuBadge();
 
-  const note = isNewBest ? '・刷新最佳單圈！' : '';
+  const note = isNewBest ? '・刷新紀錄' : '';
   const poseName = (VICTORY_POSES[save.custom.victoryPose] || VICTORY_POSES.nod).name;
-  $('resultsSub').textContent = `${TRACKS[save.trackId].name}・${world.laps} 圈・姿勢：${poseName}${note}`;
-  $('resultsReward').textContent = `+${reward.total} 零件`;
-  $('resultsRewardBreakdown').textContent = reward.lines.map((l) => `${l.label} +${l.amount}`).join(' ・ ') + ` ｜ 目前零件：${save.progress.parts}`;
+  $('resultsSub').textContent = `${TRACKS[save.trackId].name}・${world.laps} 圈・${poseName}${note}`;
+  $('resultsReward').textContent = `+${reward.total}`;
+  $('resultsRewardBreakdown').innerHTML = reward.lines
+    .map((l) => `<span class="r-chip">${l.label} +${l.amount}</span>`)
+    .join('') + `<span class="r-chip total">累計 ${save.progress.parts} 零件</span>`;
 
   const myTitle = (TITLES[save.custom.title] || TITLES.rookie).name;
   $('resultsBody').innerHTML = world.getStandings().map((r) => {
-    const label = r.isAI ? r.name : `${r.name} <span class="title-mini">${myTitle}</span>`;
-    return `<tr class="${r.isAI ? '' : 'me'}"><td>${r.position}</td><td>${label}</td><td><span class="dot" style="background:${r.custom.color}"></span>${CHAIR_TYPES[r.custom.chairType].name}</td><td>${r.finished ? fmtTime(r.finishTime) : '比賽中'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
+    const label = r.isAI ? r.name : `${r.name}<span class="title-mini">${myTitle}</span>`;
+    const rCls = r.position <= 3 ? ` r${r.position}` : '';
+    return `<tr class="${r.isAI ? '' : 'me'}"><td><span class="rank-num${rCls}">${r.position}</span></td><td>${label}</td><td><span class="dot" style="background:${r.custom.color}"></span>${CHAIR_TYPES[r.custom.chairType].name}</td><td>${r.finished ? fmtTime(r.finishTime) : '比賽中'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
   }).join('');
 
   show('results');
@@ -1003,7 +1458,7 @@ function frame(now) {
   if (preparing) return;
 
   if ((state === 'menu' || state === 'garage') && showChair) {
-    showAngle += dt * 0.45;
+    if (!manualOrbitActive) showAngle += dt * 0.45;
     if (state === 'garage' && garageTab === 'pose') previewPoseTime += dt;
     poseShowScene();
     const acc = showChair.userData.accessory;
