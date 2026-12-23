@@ -218,9 +218,25 @@ export const MP_OVERLAY_HTML = `
       </div>
     </form>
   </div>
+
+  <div id="mpReconnectOverlay" class="mp-reconnect-overlay hidden" role="status" aria-live="polite">
+    <div class="mp-reconnect-card" id="mpReconnectCard">
+      <div class="mp-reconnect-head">
+        <i class="mp-reconnect-dot" aria-hidden="true"></i>
+        <div class="mp-reconnect-copy">
+          <b id="mpReconnectTitle">連線中斷，正在自動重新連線…</b>
+          <small id="mpReconnectSub">正在嘗試連回房間</small>
+        </div>
+      </div>
+      <div class="mp-reconnect-actions">
+        <button class="btn small primary" id="btnReconnectNow" type="button">立即重試</button>
+        <button class="btn small ghost" id="btnReconnectBack" type="button">放棄並返回</button>
+      </div>
+    </div>
+  </div>
 `;
 
-export function createMultiplayerUI({ $, client, save, persist, showToast, onOpenGarageFromLobby, onRoomChanged, onRaceStart, onReturnedToLobby, onRaceEnd, onLeftToHub, onUpdateMenuId }) {
+export function createMultiplayerUI({ $, client, save, persist, showToast, getAppState, onOpenGarageFromLobby, onRoomChanged, onRaceStart, onReturnedToLobby, onRaceEnd, onLeftToHub, onCloseReconnectToMenu, onUpdateMenuId }) {
   let rooms = [];
   let filterStatus = 'all';
   let filterTrack = 'all';
@@ -319,10 +335,77 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, onOpe
     }
   }
 
+  let reconnectOverlayState = 'idle';
+
+  function renderReconnectOverlay(info) {
+    const wrap = $('mpReconnectOverlay');
+    const card = $('mpReconnectCard');
+    const title = $('mpReconnectTitle');
+    const sub = $('mpReconnectSub');
+    const btnNow = $('btnReconnectNow');
+    const btnBack = $('btnReconnectBack');
+    const st = info?.state || 'idle';
+    reconnectOverlayState = st;
+
+    if (st === 'idle') {
+      wrap.classList.add('hidden');
+      wrap.classList.remove('is-failed');
+      card.classList.remove('failed');
+      return;
+    }
+
+    const code = info.session?.code || currentRoom?.code || '';
+    const codeText = code ? `房間 #${code}` : '多人房間';
+    wrap.classList.remove('hidden');
+
+    if (st === 'reconnecting') {
+      wrap.classList.remove('is-failed');
+      card.classList.remove('failed');
+      title.textContent = info.startup
+        ? `正在自動連回${codeText}…`
+        : '連線中斷，正在自動重新連線…';
+      const attemptText = info.attempt > 0 ? `第 ${info.attempt}/${info.maxAttempts} 次嘗試` : '準備重試…';
+      sub.textContent = info.attempt === 0 && info.delayMs > 0
+        ? `${codeText}・即將重新連線…`
+        : `${codeText}・${attemptText}`;
+      btnNow.classList.remove('hidden');
+      btnNow.textContent = '立即重試';
+      btnBack.textContent = currentRoom ? '離開並返回' : '放棄重連';
+    } else if (st === 'failed') {
+      wrap.classList.add('is-failed');
+      card.classList.add('failed');
+      title.textContent = info.replaced ? '連線已由其他視窗接手' : '重新連線失敗';
+      sub.textContent = info.message || `無法重新連回${codeText}，房間可能已結束或席次已逾時。`;
+      // 被其他分頁取代時不鼓勵互踢重試
+      btnNow.classList.toggle('hidden', !!info.replaced);
+      btnNow.textContent = '手動重試';
+      btnBack.textContent = getAppState?.() === 'menu' ? '回到主選單' : '前往多人大廳';
+    }
+  }
+
+  $('btnReconnectNow').onclick = () => {
+    client.startAutoReconnect(null, { immediate: true, resetAttempts: true });
+  };
+
+  $('btnReconnectBack').onclick = () => {
+    const appState = getAppState?.() || '';
+    const wasInRoom = !!currentRoom;
+    if (wasInRoom && client.status === 'connected') client.leaveRoom();
+    else client.abandonReconnect();
+    currentRoom = null;
+    renderReconnectOverlay({ state: 'idle' });
+    checkReconnectBanner();
+    if (appState === 'menu' && !wasInRoom) {
+      onCloseReconnectToMenu?.();
+      return;
+    }
+    onLeftToHub?.();
+  };
+
   function checkReconnectBanner() {
     const saved = client.getSavedSession();
     const el = $('mpReconnectBanner');
-    if (saved && !currentRoom && client.status === 'connected') {
+    if (saved && !currentRoom && client.status === 'connected' && reconnectOverlayState === 'idle') {
       $('mpReconnectText').textContent = `偵測到先前的房間 ${saved.code}，是否嘗試重新連線？`;
       el.classList.remove('hidden');
     } else {
@@ -330,19 +413,21 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, onOpe
     }
   }
 
-  $('btnMpReconnect').onclick = async () => {
+  function tryResumeSavedSession() {
+    const saved = client.getSavedSession();
+    if (!saved) return false;
+    client.startAutoReconnect(saved, { immediate: true, resetAttempts: true, startup: true });
+    return true;
+  }
+
+  $('btnMpReconnect').onclick = () => {
     const saved = client.getSavedSession();
     if (!saved) return;
     $('mpReconnectBanner').classList.add('hidden');
-    try {
-      await ensureConnected();
-      client.reconnect(saved.code, saved.playerId, saved.token);
-    } catch (e) {
-      showToast(e.message || '重新連線失敗');
-    }
+    client.startAutoReconnect(saved, { immediate: true, resetAttempts: true });
   };
   $('btnMpDismissReconnect').onclick = () => {
-    client.clearSession();
+    client.abandonReconnect();
     $('mpReconnectBanner').classList.add('hidden');
   };
 
@@ -729,8 +814,22 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, onOpe
     currentRoom = msg.room;
     exitHub();
     renderLobby();
-    if (msg.reconnected && msg.room?.phase === 'racing') {
-      showToast('已重新連回比賽！');
+    if (msg.reconnected) {
+      if (msg.room?.phase === 'racing') {
+        showToast('已重新連回比賽！');
+        return;
+      }
+      if (msg.room?.phase === 'results') {
+        if (getAppState?.() === 'results') {
+          showToast('已重新連回結算畫面');
+          return;
+        }
+        onRoomChanged?.(currentRoom, { entered: true, reconnected: true });
+        showToast('本場比賽已進入結算，等待房主開下一場或回大廳');
+        return;
+      }
+      onRoomChanged?.(currentRoom, { entered: true, reconnected: true });
+      showToast('已重新連回房間！');
       return;
     }
     onRoomChanged?.(currentRoom, { entered: true, quickJoined: !!msg.quickJoined });
@@ -768,6 +867,10 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, onOpe
   });
 
   client.on('error', (msg) => {
+    if (msg.code === 'RECONNECT_FAILED') {
+      // 由全域重連失敗卡片清楚顯示原因與操作按鈕，避免重複跳 toast
+      return;
+    }
     showToast(msg.message || '操作失敗');
     if (msg.code === 'DUPLICATE_NAME') {
       openIdModal({
@@ -778,10 +881,27 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, onOpe
     }
   });
 
+  client.on('reconnect_state', (info) => {
+    renderReconnectOverlay(info);
+    checkReconnectBanner();
+    if (info.state === 'reconnecting' && info.attempt === 0) {
+      setSrvStatus('checking', '自動重連中…');
+    } else if (info.state === 'idle' && info.recovered) {
+      setSrvStatus('online', '伺服器線上');
+    } else if (info.state === 'failed') {
+      setSrvStatus('offline', info.replaced ? '連線已被取代' : '重新連線失敗', info.message || '');
+    }
+  });
+
   client.on('close', (ev) => {
-    if (!ev.intentional && (currentRoom || hubActive)) {
-      setSrvStatus('offline', '連線已中斷', '伺服器連線意外中斷，請重新連線或改玩本地遊玩。');
-      showToast('與多人伺服器連線中斷');
+    if (!ev.intentional && ev.code !== 4001) {
+      if (client.autoReconnectEnabled && client.reconnectSession) {
+        setSrvStatus('checking', '連線中斷，自動重連中…');
+        showToast('連線中斷，正在自動重新連線…');
+      } else if (currentRoom || hubActive) {
+        setSrvStatus('offline', '連線已中斷', '伺服器連線意外中斷，請重新連線或改玩本地遊玩。');
+        showToast('與多人伺服器連線中斷');
+      }
     }
   });
 
@@ -798,6 +918,7 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, onOpe
     enterHub,
     exitHub,
     renderLobby,
+    tryResumeSavedSession,
     clearRoom() { currentRoom = null; },
     syncLocalCustomToRoom() {
       if (currentRoom && client.status === 'connected') {

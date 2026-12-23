@@ -28,13 +28,13 @@ export function isOriginAllowed(origin) {
 }
 
 export const PROTOCOL_VERSION = 1;
-export const SERVER_VERSION = '0.1.1-beta';
+export const SERVER_VERSION = '0.1.2-beta';
 
 export const TICK_RATE = 60;
 export const SNAPSHOT_EVERY_TICKS = 3; // 20 Hz
 export const HEARTBEAT_MS = 10000;
 export const HEARTBEAT_TIMEOUT_MS = 32000;
-export const RECONNECT_GRACE_MS = 25000;
+export const RECONNECT_GRACE_MS = 60000;
 export const ROOM_IDLE_TTL_MS = 10 * 60 * 1000;
 export const MAX_ROOMS = 200;
 export const DEFAULT_MAX_PLAYERS = 6;

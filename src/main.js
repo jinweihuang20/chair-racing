@@ -364,6 +364,10 @@ const mpUI = createMultiplayerUI({
   save,
   persist,
   showToast,
+  getAppState: () => state,
+  onCloseReconnectToMenu() {
+    if (state !== 'menu') goMenu();
+  },
   onUpdateMenuId(id) {
     const el = $('menuIdLabel');
     const btn = $('btnMenuEditId');
@@ -1542,6 +1546,8 @@ async function startRace() {
   try { await withEnvLock(startRaceLocked); } finally { foregroundWaiting--; }
 }
 async function startRaceLocked() {
+  mpClient.abandonReconnect();
+  mpUI.clearRoom();
   mpUI.exitHub();
   clearLobbyLineup();
   isMultiplayerRace = false;
@@ -1745,10 +1751,16 @@ function updateHUD(world) {
   } else setCenter('');
 
   if (isMultiplayerRace) {
-    const rtt = mpClient.rttMs || 0;
-    const pCls = rtt === 0 ? '' : rtt < 80 ? 'ping-good' : rtt < 160 ? 'ping-mid' : 'ping-bad';
-    const code = mpUI.currentRoom?.code || '';
-    $('hudNetBadge').innerHTML = `<span>#${esc(code)}</span><span class="${pCls}">${rtt > 0 ? rtt + 'ms' : '連線中'}</span>`;
+    const code = mpUI.currentRoom?.code || mpClient.roomCode || '';
+    if (mpClient.reconnectState === 'reconnecting') {
+      $('hudNetBadge').innerHTML = `<span>#${esc(code)}</span><span class="ping-bad">重連中…</span>`;
+    } else if (mpClient.reconnectState === 'failed') {
+      $('hudNetBadge').innerHTML = `<span>#${esc(code)}</span><span class="ping-bad">已斷線</span>`;
+    } else {
+      const rtt = mpClient.rttMs || 0;
+      const pCls = rtt === 0 ? '' : rtt < 80 ? 'ping-good' : rtt < 160 ? 'ping-mid' : 'ping-bad';
+      $('hudNetBadge').innerHTML = `<span>#${esc(code)}</span><span class="${pCls}">${rtt > 0 ? rtt + 'ms' : '連線中'}</span>`;
+    }
   }
 
   const stHtml = world.getStandings().map((r) => {
@@ -1942,7 +1954,8 @@ function frame(now) {
   await Promise.all([ridersReadyP, fontsP]);
   await goMenu();
   requestAnimationFrame(frame);
-  if (mpUI.hasPendingUrlRoom) {
+  // 若頁面重新整理或手機背景被回收前仍在有效房間內，優先自動連回原房間
+  if (!mpUI.tryResumeSavedSession() && mpUI.hasPendingUrlRoom) {
     mpUI.requirePlayerId(() => goMpHub());
   }
   window.__chairRacing = {
