@@ -1,10 +1,8 @@
 import * as THREE from 'three';
-import { texture, uv, uniform, mix, vec3 } from 'three/tsl';
 
 // 依離線產生的區域遮罩，分別替換騎士的上衣、褲子與鞋子顏色，保留布料皺褶、條紋與鞋帶細節：
 //   rider_{i}_mask.png      : R = 上衣區域, G = 上衣亮度細節
 //   rider_{i}_gear_mask.png : R = 褲子/短褲區域, G = 鞋子區域, B = 正規化亮度細節
-// 使用 Three.js WebGPU / TSL NodeMaterial，確保在 WebGPU 與 WebGL2 後端都能正確著色。
 
 const base = import.meta.env.BASE_URL;
 const maskCache = new Map();
@@ -63,32 +61,53 @@ export function applyOutfitTint(material, shirtMask, gearMask, { shirtColor, pan
   const tShirt = shirtMask || emptyMask();
   const tGear = gearMask || emptyMask();
 
-  const nm = new THREE.MeshStandardNodeMaterial();
-  // 注意：不可直接呼叫 nm.copy(material)！
-  // Three.js r170 的 NodeMaterial.copy() 會把 source 上不存在的 *Node 屬性（包含 fragmentNode）
-  // 覆寫成 undefined 而非 null，導致渲染時出現 "reading 'isOutputStructNode'" 全黑畫面。
-  THREE.MeshStandardMaterial.prototype.copy.call(nm, material);
-
-  const mapUv = uv();
-  let colNode = material.map
-    ? texture(material.map, mapUv).rgb.mul(uniform(material.color.clone()))
-    : vec3(uniform(material.color.clone()));
-
-  if (hasShirt) {
-    const mk = texture(tShirt, mapUv);
-    const tinted = uniform(sCol).mul(mk.g.mul(1.3).add(0.35));
-    colNode = mix(colNode, tinted, mk.r);
-  }
-  if (hasPants || hasShoes) {
-    const gm = texture(tGear, mapUv);
-    const detail = gm.b.mul(1.18).add(0.28);
-    if (hasPants) colNode = mix(colNode, uniform(pCol).mul(detail), gm.r);
-    if (hasShoes) colNode = mix(colNode, uniform(shCol).mul(detail), gm.g);
-  }
-
-  nm.colorNode = colNode;
-  nm.needsUpdate = true;
-  return nm;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTintMask = { value: tShirt };
+    shader.uniforms.uShirtColor = { value: sCol };
+    shader.uniforms.uShirtOn = { value: hasShirt ? 1.0 : 0.0 };
+    shader.uniforms.uGearMask = { value: tGear };
+    shader.uniforms.uPantsColor = { value: pCol };
+    shader.uniforms.uPantsOn = { value: hasPants ? 1.0 : 0.0 };
+    shader.uniforms.uShoesColor = { value: shCol };
+    shader.uniforms.uShoesOn = { value: hasShoes ? 1.0 : 0.0 };
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uTintMask;
+uniform vec3 uShirtColor;
+uniform float uShirtOn;
+uniform sampler2D uGearMask;
+uniform vec3 uPantsColor;
+uniform float uPantsOn;
+uniform vec3 uShoesColor;
+uniform float uShoesOn;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+      {
+        if (uShirtOn > 0.5) {
+          vec4 mk = texture2D(uTintMask, vMapUv);
+          vec3 tinted = uShirtColor * (0.35 + mk.g * 1.3);
+          diffuseColor.rgb = mix(diffuseColor.rgb, tinted, mk.r);
+        }
+        if (uPantsOn > 0.5 || uShoesOn > 0.5) {
+          vec4 gm = texture2D(uGearMask, vMapUv);
+          float detail = 0.28 + gm.b * 1.18;
+          if (uPantsOn > 0.5) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, uPantsColor * detail, gm.r);
+          }
+          if (uShoesOn > 0.5) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, uShoesColor * detail, gm.g);
+          }
+        }
+      }`
+      );
+  };
+  material.customProgramCacheKey = () => 'outfitTint';
+  material.needsUpdate = true;
+  return material;
 }
 
 // 相容舊呼叫介面

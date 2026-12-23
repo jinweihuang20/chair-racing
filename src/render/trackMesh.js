@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, loadTex as loadTex2, checkerTexture, textTexture, loadHDR, clothTexture } from './assets.js';
-import { uv as tslUv, fract as tslFract, abs as tslAbs, min as tslMin, smoothstep as tslSmoothstep, mix as tslMix, float as tslFloat, texture as tslTexture } from 'three/tsl';
 import { buildRemadeMountain, getMountainEnvRT } from './mountainEnv.js';
 
 const pmremCache = new Map();
@@ -29,26 +28,22 @@ function surfaceMaterial(name, { repeatMeters = 2, color = 0xffffff, roughMul = 
   return m;
 }
 
-// 地下停車場地面：去色、提亮後的混凝土貼圖，加上伸縮縫格線（TSL NodeMaterial，相容 WebGPU／WebGL2）
+// 地下停車場地面：去色、提亮後的混凝土貼圖，加上伸縮縫格線
 function garageConcreteMaterial(opts = {}) {
-  const t = pbrSet('concrete_floor_02');
-  const garageMap = loadTex2('tex/concrete_garage_diff_1k.webp', { srgb: true });
-  const m = new THREE.MeshStandardNodeMaterial({
-    normalMap: t.normalMap,
-    roughnessMap: t.arm,
-    aoMap: t.arm,
-    color: opts.color ?? 0xffffff,
-    roughness: opts.roughMul ?? 1,
-    metalness: 0.0,
-    envMapIntensity: opts.envIntensity ?? 1,
-  });
-  m.normalScale.set(opts.normalScale ?? 1, opts.normalScale ?? 1);
-  m.map = garageMap;
-  const gUv = tslUv();
-  const gj = tslAbs(tslFract(gUv.mul(0.5).add(0.5)).sub(0.5)).mul(2.0);
-  const line = tslFloat(1.0).sub(tslSmoothstep(0.0, 0.012, tslMin(gj.x, gj.y)));
-  m.colorNode = tslTexture(garageMap, gUv).rgb.mul(tslMix(tslFloat(1.0), tslFloat(0.62), line));
-  m.userData.repeatMeters = opts.repeatMeters ?? 2;
+  const m = surfaceMaterial('concrete_floor_02', opts);
+  m.map = loadTex2('tex/concrete_garage_diff_1k.webp', { srgb: true });
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      {
+        // uv 已換算成重複次數；每 2 個重複（約 6.4m）一條伸縮縫
+        vec2 gj = abs(fract(vMapUv / 2.0 + 0.5) - 0.5) * 2.0;
+        float line = 1.0 - smoothstep(0.0, 0.012, min(gj.x, gj.y));
+        diffuseColor.rgb *= mix(1.0, 0.62, line);
+      }
+    `);
+  };
+  m.customProgramCacheKey = () => 'garageConcrete';
   return m;
 }
 
@@ -237,9 +232,14 @@ function makeDesk(rnd = Math.random) {
   if (rnd() < 0.45) {
     const div = new THREE.Mesh(new RoundedBoxGeometry(1.6, 0.42, 0.03, 1, 0.012), new THREE.MeshStandardMaterial({ map: clothTexture(), color: 0x6f7d8c, roughness: 0.95 }));
     div.position.set(0, 0.96, -0.4);
+    div.castShadow = true; div.receiveShadow = true;
     g.add(div);
   }
-  return shadow(g);
+  // 僅由桌面與螢幕等主體投射陰影，避免鍵盤／滑鼠／馬克杯／紙張產生上千次無謂陰影繪製
+  top.castShadow = true; top.receiveShadow = true;
+  modesty.castShadow = true; modesty.receiveShadow = true;
+  mon.castShadow = true;
+  return g;
 }
 
 function keyboardTexture() {
@@ -322,7 +322,9 @@ function makePlant() {
     leaf.scale.set(s, s * (0.9 + (i % 2) * 0.25), s);
     g.add(leaf);
   }
-  return shadow(g);
+  // 僅由花盆投射陰影，避免每片葉子（46×14 片）重複畫進陰影貼圖
+  pot.castShadow = true; pot.receiveShadow = true;
+  return g;
 }
 
 // 汽車側面輪廓（擠出），長軸為 Z
@@ -398,7 +400,9 @@ function makeParkedCar(color) {
     mirror.position.set(s * 0.95, 1.02, 0.85);
     g.add(mirror);
   }
-  return shadow(g);
+  // 僅由車體投射陰影，避免輪胎／輪框／車燈／後照鏡產生上千次無謂陰影繪製
+  body.castShadow = true; body.receiveShadow = true;
+  return g;
 }
 
 function makePillar(h = 3.2, w = 0.7) {
@@ -479,7 +483,8 @@ function makeWaterTower() {
     rail.position.set(x, 1.85, 1.36);
     g.add(rail);
   }
-  return shadow(g);
+  tank.castShadow = true; tank.receiveShadow = true;
+  return g;
 }
 
 function makeACUnit() {

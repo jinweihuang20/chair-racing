@@ -1593,3 +1593,21 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
 .direction-btn small { font-size: 10px; opacity: 0.7; }
 .direction-btn.active { border-color: #f0b840; background: rgba(240,184,64,0.18); }
 .opt-chip:disabled, .direction-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* 輕量速度感邊緣線條層：純 GPU 合成層，避免後製 RenderTarget 造成卡頓與亮度跳動 */
+.speed-fx {
+  position: fixed;
+  inset: -18%;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  will-change: opacity, transform;
+  background: repeating-conic-gradient(
+    from 0deg at 50% 48%,
+    rgba(255, 255, 255, 0) 0deg 4.2deg,
+    rgba(255, 255, 255, 0.22) 4.5deg 4.9deg,
+    rgba(255, 255, 255, 0) 5.2deg 9.5deg
+  );
+  -webkit-mask-image: radial-gradient(ellipse 42% 40% at 50% 48%, transparent 45%, rgba(0, 0, 0, 0.35) 72%, #000 100%);
+  mask-image: radial-gradient(ellipse 42% 40% at 50% 48%, transparent 45%, rgba(0, 0, 0, 0.35) 72%, #000 100%);
+}

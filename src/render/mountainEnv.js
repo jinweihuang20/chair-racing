@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { positionWorld, normalWorld, texture, vertexColor, smoothstep as tslSmoothstep, mix as tslMix, abs as tslAbs, float as tslFloat } from 'three/tsl';
 import { pbrSet } from './assets.js';
 
 // 山道場景（秋名山、赤城山）：參考《Low Sun》的渲染架構重製
@@ -287,8 +286,8 @@ function getOrBakeMountainData(track, cfg, shoulder) {
 
   const { evalExact, mountainSide, lakeRoadY, noise2 } = makeHeightEvaluator(track, cfg, bounds, roadEdge);
 
-  // 烘培 8m 解析度快取高度場（用於 O(1) AO 與地形陰影射線步進）
-  const cell = 8;
+  // 烘培 10m 解析度快取高度場（用於 O(1) AO 與地形陰影射線步進，兼顧切換速度與平滑度）
+  const cell = 10;
   const gw = Math.ceil((x1 - x0) / cell) + 1;
   const gh = Math.ceil((z1 - z0) / cell) + 1;
   const gridH = new Float32Array(gw * gh);
@@ -479,7 +478,7 @@ function getOrBakeMountainData(track, cfg, shoulder) {
   return data;
 }
 
-// ---------- 材質與貼圖（TSL NodeMaterial，WebGPU/WebGL2 通用） ----------
+// ---------- 材質與貼圖 ----------
 function barkTexture() {
   return cached('bark', () => canvasTex(128, 256, (g, w, h) => {
     g.fillStyle = '#4a382b'; g.fillRect(0, 0, w, h);
@@ -652,7 +651,7 @@ export function getMountainEnvRT(renderer, env) {
   return envRT;
 }
 
-// TSL 地形材質：世界座標平鋪 + 陡坡自動混入長苔岩石 + 讀取預先烘培的頂點環境光
+// 地形材質（WebGLRenderer onBeforeCompile）：世界座標平鋪 + 陡坡混入長苔岩石 + 預先烘培頂點環境光
 function createTerrainMaterial(cfg) {
   const gset = pbrSet(cfg.ground);
   const rset = pbrSet('mossy_rock');
@@ -661,27 +660,71 @@ function createTerrainMaterial(cfg) {
   }
   const gScale = 1.0 / cfg.groundMeters;
   const rScale = 1.0 / 3.8;
-  const gUv = positionWorld.xz.mul(gScale);
-  const rUv = positionWorld.xz.mul(rScale);
-  const slope = tslFloat(1.0).sub(tslAbs(normalWorld.y));
-  const rockK = tslSmoothstep(0.20, 0.46, slope);
 
-  const groundCol = texture(gset.map, gUv).rgb;
-  const rockCol = texture(rset.map, rUv).rgb.mul(1.08);
-  const baseCol = tslMix(groundCol, rockCol, rockK);
-
-  const gRough = texture(gset.arm, gUv).g;
-  const rRough = texture(rset.arm, rUv).g;
-
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new THREE.MeshStandardMaterial({
+    map: gset.map,
     vertexColors: true,
     roughness: 1.0,
     metalness: 0.0,
-    envMapIntensity: cfg.dusk ? 0.42 : 0.55,
+    envMapIntensity: cfg.dusk ? 0.52 : 0.65,
   });
-  mat.colorNode = baseCol.mul(vertexColor().rgb).mul(1.22);
-  mat.roughnessNode = tslMix(gRough, rRough, rockK).mul(0.95).clamp(0.55, 1.0);
-  mat.map = gset.map;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRockMap = { value: rset.map };
+    shader.uniforms.uGroundArm = { value: gset.arm };
+    shader.uniforms.uRockArm = { value: rset.arm };
+    shader.uniforms.uGroundScale = { value: gScale };
+    shader.uniforms.uRockScale = { value: rScale };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTerrainWorldPos;
+varying vec3 vTerrainWorldNormal;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+  vec4 _tWorldPos = modelMatrix * vec4( transformed, 1.0 );
+  vTerrainWorldPos = _tWorldPos.xyz;
+  vTerrainWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uRockMap;
+uniform sampler2D uGroundArm;
+uniform sampler2D uRockArm;
+uniform float uGroundScale;
+uniform float uRockScale;
+varying vec3 vTerrainWorldPos;
+varying vec3 vTerrainWorldNormal;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `vec2 _gUv = vTerrainWorldPos.xz * uGroundScale;
+  vec2 _rUv = vTerrainWorldPos.xz * uRockScale;
+  float _slope = 1.0 - abs(vTerrainWorldNormal.y);
+  float _rockK = smoothstep(0.20, 0.46, _slope);
+  vec3 _groundCol = texture2D(map, _gUv).rgb;
+  vec3 _rockCol = texture2D(uRockMap, _rUv).rgb * 1.08;
+  diffuseColor.rgb *= mix(_groundCol, _rockCol, _rockK) * 1.25;`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = roughness;
+  {
+    vec2 _gUvR = vTerrainWorldPos.xz * uGroundScale;
+    vec2 _rUvR = vTerrainWorldPos.xz * uRockScale;
+    float _slopeR = 1.0 - abs(vTerrainWorldNormal.y);
+    float _rockKR = smoothstep(0.20, 0.46, _slopeR);
+    float _gRough = texture2D(uGroundArm, _gUvR).g;
+    float _rRough = texture2D(uRockArm, _rUvR).g;
+    roughnessFactor *= clamp(mix(_gRough, _rRough, _rockKR) * 0.95, 0.55, 1.0);
+  }`
+      );
+  };
+  mat.customProgramCacheKey = () => `mountainTerrain:${cfg.ground}`;
   mat.userData.rockMap = rset.map;
   return mat;
 }
@@ -908,15 +951,17 @@ function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
   for (const t of [aset.map, aset.normalMap, aset.arm]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
   }
+  // asphalt_track 貼圖本身偏暗，線性空間乘上頂點色與黃昏斜光容易變成全黑，適度提亮維持柏油質感與對比
+  const roadColor = new THREE.Color(cfg.roadTint).multiplyScalar(cfg.dusk ? 3.2 : 2.1);
   const roadMat = new THREE.MeshStandardMaterial({
     map: aset.map,
     normalMap: aset.normalMap,
     roughnessMap: aset.arm,
-    color: cfg.roadTint,
+    color: roadColor,
     vertexColors: true,
-    roughness: 0.92,
+    roughness: 0.86,
     metalness: 0.0,
-    envMapIntensity: cfg.dusk ? 0.52 : 0.65,
+    envMapIntensity: cfg.dusk ? 1.0 : 0.95,
   });
   roadMat.normalScale.set(0.85, 0.85);
 
@@ -950,8 +995,9 @@ function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
         const absL = Math.abs(lat);
         const tireWear = (absL > hw * 0.28 && absL < hw * 0.68) ? 0.88 : 1.0;
         const shoulderDark = absL >= hw ? 0.82 : 1.0;
-        const mult = canopy * tireWear * shoulderDark * 1.18;
-        col.push(clamp(br * mult, 0.18, 1.25), clamp(bg * mult, 0.18, 1.25), clamp(bb * mult, 0.18, 1.25));
+        const mult = canopy * tireWear * shoulderDark * (cfg.dusk ? 1.55 : 1.32);
+        const minL = cfg.dusk ? 0.56 : 0.50;
+        col.push(clamp(br * mult, minL, 1.35), clamp(bg * mult, minL, 1.35), clamp(bb * mult, minL, 1.35));
       }
     }
     for (let i = 0; i < m - 1; i++) {

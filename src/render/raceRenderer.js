@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { pass, screenUV, uniform, vec2, float, int, Loop, length, smoothstep, clamp } from 'three/tsl';
 import { buildChair, disposeObject } from './chairModel.js';
 import { buildEnvironment } from './trackMesh.js';
 import { radialShadowTexture } from './assets.js';
@@ -81,47 +80,35 @@ export class RaceRenderer {
     this.envStats = null;
     this.envFog = null;
     this.envCameraFar = 800;
-    this.postProcessing = null;
-    this.blurStrength = uniform(0);
     this.blurActive = 0;
-    this.postFailed = false;
+    this.speedFxEl = null;
   }
 
   setRenderer(renderer) {
     this.renderer = renderer;
-    this.postProcessing = null;
-    this.postFailed = false;
   }
 
-  ensurePostProcessing() {
-    if (this.postProcessing || this.postFailed) return this.postProcessing;
-    if (!this.renderer || !THREE.PostProcessing) return null;
-    try {
-      const pp = new THREE.PostProcessing(this.renderer);
-      const scenePass = pass(this.scene, this.camera);
-      const sceneTex = scenePass.getTextureNode('output');
-      const uBlur = this.blurStrength;
-      const center = vec2(0.5, 0.48);
-      const dir = screenUV.sub(center);
-      const dist = length(dir);
-      const mask = smoothstep(0.16, 0.72, dist);
-      const stepVec = dir.mul(mask).mul(uBlur);
-      const samples = int(6);
-      const fSamples = float(6);
-      const acc = sceneTex.uv(screenUV).toVar();
-      Loop({ start: int(1), end: int(5), type: 'int', condition: '<=' }, ({ i }) => {
-        const t = float(i).div(fSamples.sub(1));
-        const uvOff = clamp(screenUV.add(stepVec.mul(t)), vec2(0.001), vec2(0.999));
-        acc.addAssign(sceneTex.uv(uvOff));
-      });
-      pp.outputNode = acc.div(fSamples);
-      pp.outputColorTransform = true;
-      this.postProcessing = pp;
-      return pp;
-    } catch (e) {
-      console.warn('動態模糊後處理啟用失敗，改用直接繪製', e);
-      this.postFailed = true;
-      return null;
+  ensureSpeedFx() {
+    if (this.speedFxEl) return this.speedFxEl;
+    if (typeof document === 'undefined') return null;
+    const host = this.renderer?.domElement?.parentElement || document.body;
+    const el = document.createElement('div');
+    el.className = 'speed-fx';
+    el.setAttribute('aria-hidden', 'true');
+    host.appendChild(el);
+    this.speedFxEl = el;
+    return el;
+  }
+
+  updateAtmosphereAndCull() {
+    if (this.updateAtmosphere) this.updateAtmosphere(this.camera.position);
+    if (this.cullGroups) {
+      const cx = this.camera.position.x, cy = this.camera.position.y, cz = this.camera.position.z;
+      for (let i = 0; i < this.cullGroups.length; i++) {
+        const cg = this.cullGroups[i];
+        const dx = cg.cx - cx, dy = cg.cy - cy, dz = cg.cz - cz;
+        cg.obj.visible = (dx * dx + dy * dy + dz * dz) <= (cg.maxDist * cg.maxDist);
+      }
     }
   }
 
@@ -469,28 +456,28 @@ export class RaceRenderer {
       this.sun.target.position.set(ps.x, sunY, ps.z);
     }
 
-    // 速度感動態模糊：低速與非比賽畫面完全停用，避免增加無謂繪製
+    // 速度感邊緣線條／動態暈影：由 GPU 合成層繪製，完全不切換 3D 繪製管線，避免亮度跳動與掉幀
     if (mode === 'race' && speed > 9) {
       const norm = Math.min(1, (speed - 9) / 24);
-      const driftBoost = (r.driftAmount || 0) * 0.005;
-      const targetBlur = Math.min(0.028, norm * norm * 0.023 + driftBoost);
+      const driftBoost = (r.driftAmount || 0) * 0.16;
+      const targetBlur = Math.min(1, norm * norm * 0.85 + driftBoost);
       this.blurActive = lerp(this.blurActive, targetBlur, 1 - Math.exp(-dt * 8));
     } else {
       this.blurActive = lerp(this.blurActive, 0, 1 - Math.exp(-dt * 12));
-      if (this.blurActive < 0.0008) this.blurActive = 0;
+      if (this.blurActive < 0.01) this.blurActive = 0;
     }
-    this.blurStrength.value = this.blurActive;
-
-    // 遠景天空與三層遠山跟隨鏡頭，並對超出霧距的山道區塊進行距離剔除
-    if (this.updateAtmosphere) this.updateAtmosphere(this.camera.position);
-    if (this.cullGroups) {
-      const cx = this.camera.position.x, cy = this.camera.position.y, cz = this.camera.position.z;
-      for (let i = 0; i < this.cullGroups.length; i++) {
-        const cg = this.cullGroups[i];
-        const dx = cg.cx - cx, dy = cg.cy - cy, dz = cg.cz - cz;
-        cg.obj.visible = (dx * dx + dy * dy + dz * dz) <= (cg.maxDist * cg.maxDist);
+    const fxEl = this.blurActive > 0 ? this.ensureSpeedFx() : this.speedFxEl;
+    if (fxEl) {
+      fxEl.style.opacity = this.blurActive > 0 ? this.blurActive.toFixed(3) : '0';
+      if (this.blurActive > 0) {
+        const s = 1 + this.blurActive * 0.04;
+        const rot = ((this.time * 18) % 360).toFixed(1);
+        fxEl.style.transform = `scale(${s.toFixed(3)}) rotate(${rot}deg)`;
       }
     }
+
+    // 遠景天空與三層遠山跟隨鏡頭，並對超出霧距的山道區塊進行距離剔除
+    this.updateAtmosphereAndCull();
   }
 
   smoothLegPose(v, r, dt) {
@@ -534,18 +521,6 @@ export class RaceRenderer {
   }
 
   render() {
-    if (this.blurActive > 0.001) {
-      const pp = this.ensurePostProcessing();
-      if (pp) {
-        try {
-          pp.render();
-          return;
-        } catch (e) {
-          console.warn('動態模糊繪製失敗，退回直接繪製', e);
-          this.postFailed = true;
-        }
-      }
-    }
     this.renderer.render(this.scene, this.camera);
   }
 }

@@ -273,12 +273,11 @@ $('pauseControls').innerHTML = isTouch
 // ---------- 渲染器 ----------
 const canvas = document.createElement('canvas');
 app.prepend(canvas);
-function makeRenderer(forceWebGL = false) {
-  const r = new THREE.WebGPURenderer({
+function makeRenderer() {
+  const r = new THREE.WebGLRenderer({
     canvas,
     antialias: !isTouch,
     powerPreference: 'high-performance',
-    forceWebGL,
   });
   r.outputColorSpace = THREE.SRGBColorSpace;
   r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -288,26 +287,10 @@ function makeRenderer(forceWebGL = false) {
   return r;
 }
 
-let renderer = makeRenderer(false);
-let rendererBackend = 'initializing';
-let rendererInitPromise = null;
+const renderer = makeRenderer();
+const rendererBackend = renderer.capabilities?.isWebGL2 ? 'webgl2' : 'webgl';
 async function ensureRendererReady() {
-  if (rendererInitPromise) return rendererInitPromise;
-  rendererInitPromise = (async () => {
-    try {
-      await renderer.init();
-      rendererBackend = renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgl2';
-    } catch (e) {
-      console.warn('WebGPU 渲染器初始化失敗，改用 WebGL2 後端', e);
-      renderer = makeRenderer(true);
-      await renderer.init();
-      raceRenderer.setRenderer(renderer);
-      rendererBackend = 'webgl2';
-      resize();
-    }
-    console.info('[椅子賽車] 渲染後端:', rendererBackend);
-  })();
-  return rendererInitPromise;
+  console.info('[椅子賽車] 渲染後端:', rendererBackend);
 }
 
 const scene = new THREE.Scene();
@@ -586,6 +569,7 @@ function poseShowScene() {
   }
   const showRider = showChair.userData.rider;
   if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor();
+  raceRenderer.updateAtmosphereAndCull();
 }
 
 async function finishShowScreen() {
@@ -609,6 +593,7 @@ function show(id) {
   for (const s of ['menu', 'garage', 'mpHub', 'mpLobby', 'hud', 'pause', 'results']) {
     $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
   }
+  if (id !== 'race' && raceRenderer.speedFxEl) raceRenderer.speedFxEl.style.opacity = '0';
 }
 
 // ---------- 鏡頭角度按鈕 ----------
@@ -1214,11 +1199,11 @@ async function bgPrepareTrack(trackId, track) {
   if (fgBusy()) return false;
   await later();
   if (fgBusy()) return false;
-  if (!renderer.isWebGPURenderer && typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
+  if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
   if (fgBusy()) return false;
   await later();
   if (fgBusy()) return false;
-  if (!bgTarget) bgTarget = new THREE.RenderTarget(Math.max(1, canvas.width), Math.max(1, canvas.height), { depthBuffer: true });
+  if (!bgTarget) bgTarget = new THREE.WebGLRenderTarget(Math.max(1, canvas.width), Math.max(1, canvas.height), { depthBuffer: true });
   const prevTarget = renderer.getRenderTarget();
   const prevShadowAuto = renderer.shadowMap.autoUpdate;
   renderer.shadowMap.autoUpdate = true;
@@ -1289,21 +1274,8 @@ async function prewarmTrack(trackId) {
 async function prewarmOtherTracks() {
   if (prewarmStarted) return;
   prewarmStarted = true;
+  // 僅在背景非同步預載貼圖與 HDR，不再於主畫面搶鎖同步烘培其他賽道（避免切換秋名／赤城時嚴重卡頓與畫面錯亂）
   prefetchOtherTracks(save.trackId).catch(() => {});
-  await nextFrame(); await nextFrame();
-  const todo = ALL_TRACK_IDS.slice();
-  while (todo.length) {
-    if (foregroundWaiting > 0 || (state !== 'menu' && state !== 'garage')) { await nextFrame(); continue; }
-    const id = todo.shift();
-    if (preparedEnvs.has(id)) continue;
-    await withEnvLock(() => prewarmTrack(id));
-    if (!preparedEnvs.has(id)) {
-      const n = (prewarmTries.get(id) || 0) + 1;
-      prewarmTries.set(id, n);
-      if (n < 20) todo.push(id);
-    }
-    await nextFrame();
-  }
 }
 const prewarmTries = new Map();
 
