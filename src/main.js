@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import './ui/style.css';
-import { TRACKS, Track } from './sim/track.js';
+import { TRACKS, Track, isOpenTrack, normalizeDirection } from './sim/track.js';
 import { RaceWorld } from './sim/world.js';
 import {
   CHAIR_TYPES, WHEEL_OPTIONS, MATERIALS, RIDERS,
@@ -40,13 +40,14 @@ function loadSave() {
         playerName: idCheck.ok ? idCheck.value : '',
         custom,
         trackId: TRACKS[d.trackId] ? d.trackId : 'office',
+        direction: d.direction === 'reverse' ? 'reverse' : 'forward',
         best: d.best && typeof d.best === 'object' ? d.best : {},
         progress,
       };
     }
   } catch (e) { /* 忽略損毀的存檔 */ }
   const progress = defaultProgress();
-  return { version: 2, playerName: '', custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', best: {}, progress };
+  return { version: 2, playerName: '', custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', direction: 'forward', best: {}, progress };
 }
 function persist() {
   try {
@@ -595,6 +596,41 @@ function updateCamButtons() {
 }
 
 // ---------- 選單 UI ----------
+// 環境快取鍵：單程賽道的反向會交換起點與終點，所以正向、反向各自建立一份場景
+function envIdFor(trackId, direction) {
+  return isOpenTrack(trackId) && direction === 'reverse' ? `${trackId}:reverse` : trackId;
+}
+function localDirection() { return normalizeDirection(save.trackId, save.direction); }
+function localEnvId() { return envIdFor(save.trackId, localDirection()); }
+
+// 單程賽道（秋名、赤城）的方向選擇：正向 / 反向
+function renderDirectionChoice() {
+  let box = $('directionChoice');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'directionChoice';
+    box.className = 'direction-choice';
+    const grid = $('trackSelect');
+    grid.parentNode.insertBefore(box, grid);
+  }
+  if (!isOpenTrack(save.trackId)) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  const dir = localDirection();
+  box.innerHTML = `<span class="direction-label">方向</span>` +
+    [['forward', '正向', '地圖 START → FINISH'], ['reverse', '反向', '地圖 FINISH → START']].map(([v, name, note]) =>
+      `<button type="button" class="direction-btn${dir === v ? ' active' : ''}" data-dir="${v}" aria-pressed="${dir === v}">${name}<small>${note}</small></button>`).join('');
+  box.querySelectorAll('[data-dir]').forEach((b) => {
+    b.onclick = async () => {
+      const v = b.dataset.dir === 'reverse' ? 'reverse' : 'forward';
+      if (v === localDirection()) return;
+      save.direction = v; persist(); renderTrackSelect();
+      foregroundWaiting++;
+      try { await withEnvLock(async () => { await ensureEnvironment(save.trackId); }); } catch (e) { console.warn(e); }
+      finally { foregroundWaiting--; }
+    };
+  });
+}
+
 function renderTrackSelect() {
   const box = $('trackSelect');
   box.innerHTML = '';
@@ -608,9 +644,9 @@ function renderTrackSelect() {
     b.innerHTML = `
       <div class="track-card-top">
         <span class="${cleared ? 'track-cleared' : 'track-bonus'}">${cleared ? '已通' : '首通 +30'}</span>
-        <span class="track-laps">${t.laps} 圈</span>
+        <span class="track-laps">${t.open ? '單程' : `${t.laps} 圈`}</span>
       </div>
-      ${buildTrackSvg(t.points, { active: selected })}
+      ${buildTrackSvg(t.points, { active: selected, open: !!t.open, reverse: !!t.open && save.direction === 'reverse' })}
       <div class="track-row">
         <span class="track-name">${t.name}</span>
       </div>
@@ -621,7 +657,7 @@ function renderTrackSelect() {
     `;
     b.onclick = async () => {
       save.trackId = t.id; persist(); renderTrackSelect();
-      if (envKey === t.id) return;
+      if (envKey === envIdFor(t.id, normalizeDirection(t.id, save.direction))) return;
       foregroundWaiting++;
       foregroundTrack = t.id;
       showLoading();
@@ -635,6 +671,7 @@ function renderTrackSelect() {
     box.appendChild(b);
   }
   $('trackDesc').textContent = TRACKS[save.trackId].desc;
+  renderDirectionChoice();
   updateMenuBadge();
 }
 
@@ -1239,20 +1276,22 @@ async function prewarmOtherTracks() {
 }
 const prewarmTries = new Map();
 
-async function ensureEnvironment(trackId) {
-  if (envKey === trackId) return;
+async function ensureEnvironment(trackId, direction = undefined) {
+  const dir = normalizeDirection(trackId, direction ?? (trackId === save.trackId ? save.direction : 'forward'));
+  const eid = envIdFor(trackId, dir);
+  if (envKey === eid) return;
   showLoading();
-  const reuse = envTrackId === trackId && !!raceRenderer.envGroup;
+  const reuse = envTrackId === eid && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   if (showChair) { scene.remove(showChair); }
-  showTrack = new Track(TRACKS[trackId]);
+  showTrack = new Track(TRACKS[trackId], 40, { direction: dir });
   const fakeWorld = { track: showTrack, racers: [] };
   await raceRenderer.load(fakeWorld, { reuseEnv: reuse });
-  envTrackId = trackId;
-  envKey = trackId;
+  envTrackId = eid;
+  envKey = eid;
   if (showChair) scene.add(showChair);
   placeShowChair();
-  envPrepared = preparedEnvs.has(trackId);
+  envPrepared = preparedEnvs.has(eid);
 }
 
 // ---------- 流程 ----------
@@ -1434,12 +1473,12 @@ function poseLobbyScene() {
 
 async function syncLobbyEnvironmentAndLineup(room) {
   if (!room || state !== 'mpLobby') return;
-  if (envTrackId !== room.trackId) {
+  if (envTrackId !== envIdFor(room.trackId, room.direction)) {
     foregroundWaiting++;
     foregroundTrack = room.trackId;
     try {
       await withEnvLock(async () => {
-        await ensureEnvironment(room.trackId);
+        await ensureEnvironment(room.trackId, room.direction);
         if (showChair) showChair.visible = false;
         buildLobbyLineup(room);
         poseLobbyScene();
@@ -1483,7 +1522,7 @@ async function goMpLobby(room) {
       state = 'mpLobby';
       isMultiplayerRace = false;
       endRace();
-      await ensureEnvironment(room.trackId);
+      await ensureEnvironment(room.trackId, room.direction);
       if (showChair) showChair.visible = false;
       buildLobbyLineup(room);
       mpUI.renderLobby();
@@ -1524,7 +1563,7 @@ async function startMultiplayerRace(msg) {
       endRace();
       show('race');
       if (showChair) showChair.visible = false;
-      const reuse = envTrackId === config.trackId && !!raceRenderer.envGroup;
+      const reuse = envTrackId === envIdFor(config.trackId, config.direction) && !!raceRenderer.envGroup;
       if (!reuse) raceRenderer.clear();
       envKey = null;
       session = createSession(config, {
@@ -1539,7 +1578,7 @@ async function startMultiplayerRace(msg) {
           localPlayerId: yourId,
           getRenderOffset: (id) => session.getRenderOffset?.(id),
         });
-        envTrackId = config.trackId;
+        envTrackId = envIdFor(config.trackId, config.direction);
         raceRenderer.update(0, 1, 'race');
         raceRenderer.hideNearCamera('race');
         await prepareSceneForRender(renderer, scene, camera);
@@ -1647,14 +1686,15 @@ async function startRaceLocked() {
   show('race');
   $('hudNetBadge').classList.add('hidden');
   if (showChair) showChair.visible = false;
-  const reuse = envTrackId === save.trackId && !!raceRenderer.envGroup;
+  const reuse = envTrackId === localEnvId() && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   envKey = null;
   const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: 5, seed: (Math.random() * 1e9) | 0 });
+  config.direction = localDirection();
   session = createSession(config);
   try {
     await raceRenderer.load(session.world, { reuseEnv: reuse, localPlayerId: 'player' });
-    envTrackId = save.trackId;
+    envTrackId = localEnvId();
     raceRenderer.update(0, 1, 'race');
     raceRenderer.hideNearCamera('race');
     await prepareSceneForRender(renderer, scene, camera);
@@ -1810,7 +1850,10 @@ function updateHUD(world) {
   pc.classList.toggle('rank-3', p.position === 3);
 
   const lapShown = Math.max(1, Math.min(world.laps, p.lap + 1));
-  $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps} 圈`;
+  if (world.open) {
+    const pct = Math.max(0, Math.min(100, Math.floor((p.progress / world.track.length) * 100)));
+    $('lapNum').textContent = p.finished ? '單程・完賽' : `單程・${pct}%`;
+  } else $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps} 圈`;
   $('timeNum').textContent = fmtTime(p.finished ? p.finishTime : world.time);
   $('curLap').textContent = fmtTime(world.phase === 'countdown' ? 0 : (p.finished ? p.lastLap : world.time - p.lapStartTime));
   $('bestLap').textContent = p.bestLap ? fmtTime(p.bestLap) : '--';
@@ -1879,8 +1922,9 @@ function drawMinimap(world) {
   g.lineWidth = 14;
   g.lineJoin = 'round';
   g.beginPath();
-  for (let i = 0; i <= t.n; i += 3) { const k = i % t.n; if (i === 0) g.moveTo(X(t.x[k]), Z(t.z[k])); else g.lineTo(X(t.x[k]), Z(t.z[k])); }
-  g.closePath(); g.stroke();
+  for (let i = 0; i <= (t.open ? t.n - 1 : t.n); i += 3) { const k = i % t.n; if (i === 0) g.moveTo(X(t.x[k]), Z(t.z[k])); else g.lineTo(X(t.x[k]), Z(t.z[k])); }
+  if (t.open) g.lineTo(X(t.x[t.n - 1]), Z(t.z[t.n - 1])); else g.closePath();
+  g.stroke();
 
   g.strokeStyle = 'rgba(244,246,248,0.82)';
   g.lineWidth = 6;
@@ -1890,6 +1934,12 @@ function drawMinimap(world) {
   const p0 = t.pointAtS(0);
   g.strokeStyle = '#f0b840'; g.lineWidth = 5;
   g.beginPath(); g.moveTo(X(p0.x + p0.nx * t.halfWidth * 1.4), Z(p0.z + p0.nz * t.halfWidth * 1.4)); g.lineTo(X(p0.x - p0.nx * t.halfWidth * 1.4), Z(p0.z - p0.nz * t.halfWidth * 1.4)); g.stroke();
+  if (t.open) {
+    // 單程賽道：終點線
+    const pe = t.pointAtS(t.length);
+    g.strokeStyle = '#ffffff'; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(X(pe.x + pe.nx * t.halfWidth * 1.4), Z(pe.z + pe.nz * t.halfWidth * 1.4)); g.lineTo(X(pe.x - pe.nx * t.halfWidth * 1.4), Z(pe.z - pe.nz * t.halfWidth * 1.4)); g.stroke();
+  }
 
   // 車手標記
   for (const r of [...world.racers].reverse()) {
@@ -1946,7 +1996,8 @@ function showResults(world) {
   const note = isNewBest ? '・刷新紀錄' : '';
   const modeNote = isMultiplayerRace ? '・多人連線' : '';
   const poseName = (VICTORY_POSES[save.custom.victoryPose] || VICTORY_POSES.nod).name;
-  $('resultsSub').textContent = `${(TRACKS[trackKey] || TRACKS.office).name}・${world.laps} 圈${modeNote}・${poseName}${note}`;
+  const lapText = world.open ? `單程${world.direction === 'reverse' ? '・反向' : '・正向'}` : `${world.laps} 圈`;
+  $('resultsSub').textContent = `${(TRACKS[trackKey] || TRACKS.office).name}・${lapText}${modeNote}・${poseName}${note}`;
   $('resultsReward').textContent = `+${reward.total}`;
   $('resultsRewardBreakdown').innerHTML = reward.lines
     .map((l) => `<span class="r-chip">${l.label} +${l.amount}</span>`)

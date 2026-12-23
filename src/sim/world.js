@@ -1,7 +1,7 @@
 // 比賽模擬：固定時間步進、與渲染/輸入完全分離。
 // 狀態可序列化（getState / loadState），方便之後做多人同步、回放或除錯。
 
-import { Track, TRACKS } from './track.js';
+import { Track, TRACKS, normalizeDirection } from './track.js';
 import { deriveStats, sanitizeCustom, DEFAULT_CUSTOM } from './chairs.js';
 import { sanitizeInput, emptyInput } from './inputs.js';
 import { aiInput } from './ai.js';
@@ -71,8 +71,11 @@ export class RaceWorld {
   constructor(config) {
     this.config = JSON.parse(JSON.stringify(config));
     const def = TRACKS[config.trackId] || TRACKS.office;
-    this.track = new Track(def);
-    this.laps = config.laps || def.laps;
+    // 單程賽道（秋名、赤城）：正向 = 地圖 START→FINISH，反向 = FINISH→START；固定只跑一趟
+    this.direction = normalizeDirection(def.id, config.direction);
+    this.track = new Track(def, 40, { direction: this.direction });
+    this.open = this.track.open;
+    this.laps = this.open ? 1 : (config.laps || def.laps);
     this.multiplayer = !!config.multiplayer;
     this.finishGrace = config.finishGrace ?? (this.multiplayer ? 15 : 4);
     this.seed = config.seed ?? 12345;
@@ -123,14 +126,15 @@ export class RaceWorld {
     const t = this.track;
     this.racers.forEach((r, i) => {
       const row = Math.floor(i / 2), col = i % 2;
-      const s = t.length - 6 - row * 3.6;
+      // 單程賽道的起跑格排在起點線之後，全部位於賽道內
+      const s = this.open ? 4 + row * 3.6 : t.length - 6 - row * 3.6;
       const lat = (col === 0 ? -1 : 1) * t.halfWidth * 0.42;
       const p = t.pointAtS(s, lat);
       r.x = p.x; r.z = p.z; r.heading = p.heading;
       const n = t.nearest(r.x, r.z);
       r.s = n.s; r.trackIndex = n.index; r.trackLateral = n.lateral;
       r.cpNext = 1; r.lap = 0;
-      r.progress = n.s - t.length; // 起跑線前為負
+      r.progress = this.open ? n.s : n.s - t.length; // 環狀賽道起跑線前為負
     });
     this.updatePositions();
   }
@@ -282,13 +286,39 @@ export class RaceWorld {
     }
     vf = Math.max(vf, -3);
 
+    // 坡度：重力沿坡面的分量。沿速度方向的坡度上坡減速、下坡加速；
+    // 靜止時也會被重力往下坡拉（倒數期間除外，起跑格上的椅子不會滑走）。
+    if (this.track.hasElevation) {
+      const nr = this.track.nearest(r.x, r.z, r.trackIndex);
+      const grade = this.track.gradeAtS(nr.s);
+      if (grade !== 0) {
+        const p = this.track.pointAtS(nr.s);
+        const gDown = 9.81 * grade / Math.sqrt(1 + grade * grade); // 沿切線往上坡為正的阻力大小
+        let ax = -p.tx * gDown, az = -p.tz * gDown;
+        const sp = Math.hypot(r.vx, r.vz);
+        if (this.phase === 'countdown') { ax = 0; az = 0; }
+        else if (sp < 0.05 && gDown <= 0.8) {
+          // 接近靜止且坡度不大時，輪子與地面的靜摩擦讓椅子停住，不會自己慢慢滑
+          ax = 0; az = 0;
+        }
+        // 這一步的踩地推進已經加在 vf 上，但還沒寫回 r.vx/r.vz，
+        // 所以先用 vf/vl 組出目前速度，加上重力後再拆回 vf/vl，避免把踩地的加速蓋掉。
+        let wx = fx * vf + rx * vl + ax * dt;
+        let wz = fz * vf + rz * vl + az * dt;
+        vf = wx * fx + wz * fz;
+        vl = wx * rx + wz * rz;
+      }
+    }
+    // 下坡時允許稍微超過原本的最高速度，上坡則自然達不到
+    const downhillBoost = this.track.hasElevation ? 1.18 : 1;
+
     // 滾動阻力 + 空氣阻力：不踩的時候椅子會滑行並逐漸變慢
     const coasting = r.pushL < 0 && r.pushR < 0;
     const roll = st.rollResist * (r.offTrack ? 2.4 : 1) * (inp.brake > 0 ? 1.6 : 1);
     const drag = 0.16 + (r.offTrack ? 1.4 : 0);
     vf -= vf * drag * dt;
     if (coasting || inp.brake > 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), roll * dt);
-    const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1);
+    const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1) * downhillBoost;
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
 
     // 轉向：只由雙腳踩地決定（見 updateFeet 的轉向衝量），沒有另外的方向鍵。
@@ -403,9 +433,28 @@ export class RaceWorld {
       }
       r.trackLateral = limit * sign;
     }
+    // 單程賽道：起點後方與終點前方用無形的牆擋住，不會開出賽道兩端
+    if (t.open && n.beyond) {
+      const atEnd = n.beyond > 0;
+      const p = t.pointAtS(atEnd ? t.length : 0);
+      const along = (r.x - p.x) * p.tx + (r.z - p.z) * p.tz;
+      const bound = r.stats.radius + 0.3;
+      if (atEnd && along > -bound) {
+        const push = along + bound;
+        r.x -= p.tx * push; r.z -= p.tz * push;
+        const vt = r.vx * p.tx + r.vz * p.tz;
+        if (vt > 0) { r.vx -= 1.2 * vt * p.tx; r.vz -= 1.2 * vt * p.tz; }
+      } else if (!atEnd && along < bound) {
+        const push = bound - along;
+        r.x += p.tx * push; r.z += p.tz * push;
+        const vt = r.vx * p.tx + r.vz * p.tz;
+        if (vt < 0) { r.vx -= 1.2 * vt * p.tx; r.vz -= 1.2 * vt * p.tz; }
+      }
+    }
   }
 
   updateProgress(r, dt) {
+    if (this.open) return this.updateProgressOpen(r, dt);
     const t = this.track;
     const cpLen = t.length / t.checkpointCount;
     // 下一個檢查點的弧長
@@ -440,6 +489,34 @@ export class RaceWorld {
     if (r.lap === 0 && r.s > t.length * 0.5) prog -= t.length;
     r.progress = prog;
 
+    const speed = Math.hypot(r.vx, r.vz);
+    if (this.phase === 'racing' && !r.finished && speed < 1.2) r.stuckTime += dt; else r.stuckTime = Math.max(0, r.stuckTime - dt * 2);
+    const moveHeading = Math.atan2(r.vx, r.vz);
+    const p = t.pointAtS(r.s);
+    r.wrongWay = speed > 2 && Math.cos(angDiff(moveHeading, p.heading)) < -0.3;
+  }
+
+  // 單程賽道：檢查點依序通過，抵達終點線即完賽，進度不繞回起點
+  updateProgressOpen(r, dt) {
+    const t = this.track;
+    const C = t.checkpointCount;
+    const cpLen = t.length / C;
+    if (!r.finished && r.cpNext < C) {
+      const cpS = r.cpNext * cpLen;
+      if (r.s >= cpS && r.s < cpS + cpLen * 0.5 + 2) {
+        this.events.push({ type: 'checkpoint', id: r.id, cp: r.cpNext });
+        r.cpNext += 1;
+      }
+    }
+    if (!r.finished && r.cpNext >= C && r.s >= t.length - 1.0) {
+      r.lap = 1;
+      r.finished = true;
+      r.finishTime = this.time;
+      r.lastLap = this.time;
+      r.bestLap = this.time;
+      this.events.push({ type: 'finish', id: r.id, time: this.time });
+    }
+    r.progress = r.finished ? t.length : r.s;
     const speed = Math.hypot(r.vx, r.vz);
     if (this.phase === 'racing' && !r.finished && speed < 1.2) r.stuckTime += dt; else r.stuckTime = Math.max(0, r.stuckTime - dt * 2);
     const moveHeading = Math.atan2(r.vx, r.vz);

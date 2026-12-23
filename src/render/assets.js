@@ -171,6 +171,8 @@ export function prefetchSceneAssets(trackId = 'office') {
     office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
     parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'] },
     rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
+    akina: { hdr: 'venice_sunset', tex: ['asphalt_track'] },
+    akagi: { hdr: 'kloppenheim_06', tex: ['asphalt_track'] },
   };
   const t = perTrack[trackId] || perTrack.office;
   try {
@@ -181,7 +183,7 @@ export function prefetchSceneAssets(trackId = 'office') {
   } catch (e) { /* 預先下載失敗不影響正常載入 */ }
 }
 
-export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop'];
+export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop', 'akina', 'akagi'];
 
 // 選單出現後，在背景下載其他賽道的 HDR 與貼圖，第一次切換到該賽道時就不用再等下載。
 // 一次只抓一個檔案，而且用低優先權，避免和使用者當下操作需要的下載搶頻寬。
@@ -191,6 +193,8 @@ export async function prefetchOtherTracks(currentTrackId) {
     office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
     parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'] },
     rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
+    akina: { hdr: 'venice_sunset', tex: ['asphalt_track'] },
+    akagi: { hdr: 'kloppenheim_06', tex: ['asphalt_track'] },
   };
   for (const id of ALL_TRACK_IDS) {
     if (id === currentTrackId) continue;

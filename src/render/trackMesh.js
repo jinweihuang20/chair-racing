@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, loadTex as loadTex2, checkerTexture, textTexture, loadHDR, clothTexture } from './assets.js';
+import { buildMountain, addForest, addDistantRidges, addMountainRoadside, addSkyDome } from './mountainEnv.js';
 
 const pmremCache = new Map();
 
@@ -56,11 +57,12 @@ function setUVRepeat(geo, meters) {
 function ribbon(track, l0, l1, y, { vScale = 1 } = {}) {
   const n = track.n;
   const pos = [], uv = [], idx = [], nor = [];
-  for (let i = 0; i <= n; i++) {
+  for (let i = 0; i <= (track.open ? n - 1 : n); i++) {
     const k = i % n;
     const nx = -track.tz[k], nz = track.tx[k];
-    pos.push(track.x[k] + nx * l0, y, track.z[k] + nz * l0);
-    pos.push(track.x[k] + nx * l1, y, track.z[k] + nz * l1);
+    const ey = track.hasElevation ? track.elev[k] : 0;
+    pos.push(track.x[k] + nx * l0, y + ey, track.z[k] + nz * l0);
+    pos.push(track.x[k] + nx * l1, y + ey, track.z[k] + nz * l1);
     nor.push(0, 1, 0, 0, 1, 0);
     uv.push(l0, track.s[i] * vScale, l1, track.s[i] * vScale);
   }
@@ -73,6 +75,7 @@ function ribbon(track, l0, l1, y, { vScale = 1 } = {}) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
+  if (track.hasElevation) g.computeVertexNormals();
   return g;
 }
 
@@ -81,11 +84,12 @@ function wallStrip(track, lateral, y0, y1) {
   const n = track.n;
   const pos = [], uv = [], idx = [], nor = [];
   const sign = Math.sign(lateral);
-  for (let i = 0; i <= n; i++) {
+  for (let i = 0; i <= (track.open ? n - 1 : n); i++) {
     const k = i % n;
     const nx = -track.tz[k], nz = track.tx[k];
     const x = track.x[k] + nx * lateral, z = track.z[k] + nz * lateral;
-    pos.push(x, y0, z, x, y1, z);
+    const ey = track.hasElevation ? track.elev[k] : 0;
+    pos.push(x, y0 + ey, z, x, y1 + ey, z);
     nor.push(-nx * sign, 0, -nz * sign, -nx * sign, 0, -nz * sign);
     uv.push(track.s[i], y0, track.s[i], y1);
   }
@@ -502,10 +506,10 @@ function makeACUnit() {
 }
 
 // 起跑布條貼圖：依布條比例產生，文字保持正常比例
-function bannerTexture(aspect) {
-  return cachedCanvasTexture('banner' + aspect.toFixed(4), () => make_bannerTexture(aspect));
+function bannerTexture(aspect, label = 'START') {
+  return cachedCanvasTexture('banner' + aspect.toFixed(4) + label, () => make_bannerTexture(aspect, label));
 }
-function make_bannerTexture(aspect) {
+function make_bannerTexture(aspect, label = 'START') {
   const h = 256, w = Math.round(h * aspect);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -524,7 +528,7 @@ function make_bannerTexture(aspect) {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const font = (px) => `bold ${px}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
   g.font = font(150);
-  const t1 = '椅子賽車', t2 = 'START';
+  const t1 = '椅子賽車', t2 = label;
   const w1 = g.measureText(t1).width, w2 = g.measureText(t2).width;
   const gap = 70;
   const total = w1 + gap + w2;
@@ -614,9 +618,9 @@ function makeBuilding(w, h, d, rnd) {
 }
 
 // 起跑拱門
-function makeStartGate(track) {
+function makeStartGate(track, atS = 0, label = 'START') {
   const g = new THREE.Group();
-  const p = track.pointAtS(0);
+  const p = track.pointAtS(atS);
   const hw = track.halfWidth + 1.2;
   const metal = new THREE.MeshStandardMaterial({ color: 0x2a2c30, metalness: 0.8, roughness: 0.4 });
   for (const s of [-1, 1]) {
@@ -627,7 +631,7 @@ function makeStartGate(track) {
   }
   // 布條尺寸：貼圖長寬比與布條一致，文字才不會被拉伸變形
   const bw = hw * 2 + 0.2, bh = 1.0;
-  const bannerTex = bannerTexture(bw / bh);
+  const bannerTex = bannerTexture(bw / bh, label);
   const banner = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.1), new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.7 }));
   banner.position.set(p.x, 3.95, p.z);
   banner.rotation.y = p.heading;
@@ -648,6 +652,26 @@ function makeStartGate(track) {
     brace.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(p.nx * s2, -1, p.nz * s2).normalize());
     g.add(brace);
   }
+  // 有海拔的山道：整座拱門跟著路面高度抬高
+  if (track.hasElevation) g.position.y = track.heightAtS(atS);
+  return g;
+}
+
+// 讓平貼路面的標線跟著坡度傾斜
+// 起點／終點的方格標線：直接用路面高度建立四個角，貼著坡面
+function slopeLineGeometry(track, atS, hw, len = 0.8) {
+  const p = track.pointAtS(atS);
+  const corners = [];
+  for (const [lat, along] of [[hw, -len / 2], [-hw, -len / 2], [hw, len / 2], [-hw, len / 2]]) {
+    const ss = Math.max(0, Math.min(track.length, atS + along));
+    const y = 0.02 + track.heightAtS(ss);
+    corners.push(p.x + p.nx * lat + p.tx * along, y, p.z + p.nz * lat + p.tz * along);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
+  g.setIndex([0, 2, 1, 1, 2, 3]);
+  g.computeVertexNormals();
   return g;
 }
 
@@ -671,6 +695,9 @@ export const ENV = {
   office: { hdr: 'empty_warehouse_01', background: true, sun: { color: 0xfff1dc, intensity: 2.6, dir: [0.5, 1, 0.35] }, exposure: 0.95, hemi: 0.35 },
   parking: { hdr: 'parking_garage', background: false, sun: { color: 0xeef2ff, intensity: 2.0, dir: [0.3, 1, 0.2] }, exposure: 1.45, hemi: 2.2 },
   rooftop: { hdr: 'venice_sunset', background: true, sun: { color: 0xffb070, intensity: 3.2, dir: [-0.8, 0.45, 0.5] }, exposure: 0.9, hemi: 0.4 },
+  // 山道：秋名為黃昏、赤城為白天
+  akina: { hdr: 'venice_sunset', background: true, sun: { color: 0xffa860, intensity: 2.8, dir: [-0.85, 0.38, 0.4] }, exposure: 0.92, hemi: 0.45, mountain: true },
+  akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff4e0, intensity: 3.0, dir: [0.45, 1, 0.3] }, exposure: 0.95, hemi: 0.55, mountain: true },
 };
 
 export async function buildEnvironment(scene, track, renderer) {
@@ -833,6 +860,20 @@ export async function buildEnvironment(scene, track, renderer) {
         group.add(line);
       }
     }
+  } else if (cfg.mountain) {
+    // 山道（秋名山、赤城山）
+    const info = buildMountain(group, track, { shoulder });
+    addDistantRidges(group, track, info);
+    addForest(group, track, info);
+    const rg = ribbon(track, -hw - shoulder, hw + shoulder, 0.012);
+    setUVRepeat(rg, 2.5);
+    const road = surfaceMaterial('asphalt_track', { repeatMeters: 2.5, color: env === 'akina' ? 0xd8d0c8 : 0xffffff, roughMul: 0.9 });
+    const rm = new THREE.Mesh(rg, road);
+    rm.receiveShadow = true;
+    group.add(rm);
+    addMountainRoadside(group, track, shoulder);
+    addSkyDome(group, env);
+    scene.background = new THREE.Color(env === 'akina' ? 0xf6c58a : 0xdde8f0);
   } else {
     // 頂樓
     const floor = surfaceMaterial('concrete_floor_02', { repeatMeters: 2.5, color: 0xc2beb6 });
@@ -888,9 +929,9 @@ export async function buildEnvironment(scene, track, renderer) {
     }
   }
 
-  // 路緣（紅白）
+  // 路緣（紅白）；山道改用自己的路肩、邊線與護欄
   const curb = curbMaterial();
-  for (const s of [-1, 1]) {
+  for (const s of (cfg.mountain ? [] : [-1, 1])) {
     const cg = ribbon(track, s * (hw + shoulder), s * (hw + shoulder + 0.35), 0.02);
     const uv = cg.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) / 1.2);
@@ -928,13 +969,32 @@ export async function buildEnvironment(scene, track, renderer) {
   // 只保留起跑線附近的一小段：改用平面
   sg.dispose();
   const p0 = track.pointAtS(0);
-  const startLine = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2, 0.8), new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.7 }));
-  startLine.rotation.x = -Math.PI / 2;
-  startLine.rotation.z = -p0.heading;
-  startLine.position.set(p0.x, 0.02, p0.z);
+  const startLine = track.hasElevation
+    ? new THREE.Mesh(slopeLineGeometry(track, 0, hw), new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.7, side: THREE.DoubleSide }))
+    : new THREE.Mesh(new THREE.PlaneGeometry(hw * 2, 0.8), new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.7 }));
+  if (!track.hasElevation) {
+    startLine.rotation.x = -Math.PI / 2;
+    startLine.rotation.z = -p0.heading;
+    startLine.position.set(p0.x, 0.02, p0.z);
+  }
   startLine.receiveShadow = true;
   group.add(startLine);
   group.add(makeStartGate(track));
+  // 單程賽道：終點線與終點拱門放在賽道末端
+  if (track.open) {
+    const pe = track.pointAtS(track.length);
+    const finishLine = track.hasElevation
+      ? new THREE.Mesh(slopeLineGeometry(track, track.length, hw), new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.7, side: THREE.DoubleSide }))
+      : new THREE.Mesh(new THREE.PlaneGeometry(hw * 2, 0.8), new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.7 }));
+    if (!track.hasElevation) {
+      finishLine.rotation.x = -Math.PI / 2;
+      finishLine.rotation.z = -pe.heading;
+      finishLine.position.set(pe.x, 0.02, pe.z);
+    }
+    finishLine.receiveShadow = true;
+    group.add(finishLine);
+    group.add(makeStartGate(track, track.length, 'FINISH'));
+  }
 
   // 輪胎痕：賽道上一些深色痕跡（裝飾）
   return { group, cfg };

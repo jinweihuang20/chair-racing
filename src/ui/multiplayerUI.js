@@ -1,5 +1,5 @@
 // 多人連線介面模組：遊戲 ID 系統、跑跑卡丁車風房間列表、快速進房、建立房間、等候大廳
-import { TRACKS } from '../sim/track.js';
+import { TRACKS, isOpenTrack } from '../sim/track.js';
 import { CHAIR_TYPES, RIDERS, TITLES } from '../sim/chairs.js';
 import { validatePlayerId, suggestPlayerId, PLAYER_ID_MIN, PLAYER_ID_MAX } from '../sim/playerId.js';
 import { DEFAULT_SERVER_URL, getServerUrl, setServerUrlOverride } from '../net/serverConfig.js';
@@ -121,6 +121,11 @@ export const MP_OVERLAY_HTML = `
           <div class="chip-row" id="lobbyLapsBtns">
             ${[2, 3, 5].map((l) => `<button class="opt-chip" data-laps="${l}" type="button">${l} 圈</button>`).join('')}
           </div>
+          <div class="field-label direction-field hidden" style="margin-top:4px;"><span>方向（單程）</span></div>
+          <div class="chip-row direction-field hidden" id="lobbyDirBtns">
+            <button class="opt-chip" data-dir="forward" type="button">正向</button>
+            <button class="opt-chip" data-dir="reverse" type="button">反向</button>
+          </div>
           <div class="field-label" style="margin-top:4px;"><span>人數上限</span></div>
           <div class="chip-row" id="lobbyMaxBtns">
             ${[4, 6, 8].map((n) => `<button class="opt-chip" data-max="${n}" type="button">${n} 人</button>`).join('')}
@@ -197,6 +202,13 @@ export const MP_OVERLAY_HTML = `
           ${[2, 3, 5].map((l) => `<button class="opt-chip" data-laps="${l}" type="button">${l} 圈</button>`).join('')}
         </div>
       </div>
+      <div class="field-group direction-field hidden" id="createDirGroup">
+        <div class="field-label"><span>方向（單程，正向為地圖 START → FINISH）</span></div>
+        <div class="chip-row" id="createDirChips">
+          <button class="opt-chip" data-dir="forward" type="button">正向</button>
+          <button class="opt-chip" data-dir="reverse" type="button">反向</button>
+        </div>
+      </div>
       <div class="field-group">
         <div class="field-label"><span>人數上限</span></div>
         <div class="chip-row" id="createMaxChips">
@@ -237,11 +249,13 @@ export const MP_OVERLAY_HTML = `
 
 export function createMultiplayerUI({ $, client, save, persist, showToast, getAppState, onOpenGarageFromLobby, onRoomChanged, onRaceStart, onReturnedToLobby, onRaceEnd, onLeftToHub, onCloseReconnectToMenu, onUpdateMenuId }) {
   let rooms = [];
+  // 單程賽道（秋名、赤城）顯示「單程」與方向，不顯示圈數
+  const lapLabel = (r) => (isOpenTrack(r.trackId) ? `單程・${r.direction === 'reverse' ? '反向' : '正向'}` : `${r.laps} 圈`);
   let filterStatus = 'all';
   let filterTrack = 'all';
   let currentRoom = null;
   let idModalCallback = null;
-  let createCfg = { trackId: save.trackId || 'office', laps: 3, maxPlayers: 6, aiFill: true, isPublic: true };
+  let createCfg = { trackId: save.trackId || 'office', direction: 'forward', laps: 3, maxPlayers: 6, aiFill: true, isPublic: true };
   let noticeTimer = null;
   let pollTimer = null;
   let pendingRoomCodeFromUrl = null;
@@ -562,7 +576,7 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
           </div>
           <div class="room-title">${esc(r.name)}</div>
           <div class="room-meta">
-            <span>${esc(tr.name)}・${TRACK_ENV_LABEL[tr.env] || ''}・${r.laps} 圈</span>
+            <span>${esc(tr.name)}・${TRACK_ENV_LABEL[tr.env] || ''}・${lapLabel(r)}</span>
             <span class="room-count">${r.playerCount}/${r.maxPlayers} 人</span>
           </div>
           <div class="room-foot">
@@ -605,7 +619,14 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
   // 建立房間彈窗
   function syncCreateModal() {
     $('createTrackChips').querySelectorAll('[data-track]').forEach((b) => b.classList.toggle('active', b.dataset.track === createCfg.trackId));
-    $('createLapsChips').querySelectorAll('[data-laps]').forEach((b) => b.classList.toggle('active', Number(b.dataset.laps) === createCfg.laps));
+    const createOpen = isOpenTrack(createCfg.trackId);
+    $('createLapsChips').querySelectorAll('[data-laps]').forEach((b) => {
+      b.classList.toggle('active', !createOpen && Number(b.dataset.laps) === createCfg.laps);
+      b.disabled = createOpen;
+    });
+    $('createLapsChips').parentNode.querySelector('.field-label span').textContent = createOpen ? '圈數（單程賽道固定跑一趟）' : '圈數';
+    $('createDirGroup').classList.toggle('hidden', !createOpen);
+    $('createDirChips').querySelectorAll('[data-dir]').forEach((b) => b.classList.toggle('active', b.dataset.dir === (createCfg.direction || 'forward')));
     $('createMaxChips').querySelectorAll('[data-max]').forEach((b) => b.classList.toggle('active', Number(b.dataset.max) === createCfg.maxPlayers));
     $('createAiToggle').classList.toggle('on', createCfg.aiFill);
     $('createPublicToggle').classList.toggle('on', createCfg.isPublic);
@@ -631,6 +652,9 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
   $('createLapsChips').querySelectorAll('[data-laps]').forEach((b) => {
     b.onclick = () => { createCfg.laps = Number(b.dataset.laps); syncCreateModal(); };
   });
+  $('createDirChips').querySelectorAll('[data-dir]').forEach((b) => {
+    b.onclick = () => { createCfg.direction = b.dataset.dir === 'reverse' ? 'reverse' : 'forward'; syncCreateModal(); };
+  });
   $('createMaxChips').querySelectorAll('[data-max]').forEach((b) => {
     b.onclick = () => { createCfg.maxPlayers = Number(b.dataset.max); syncCreateModal(); };
   });
@@ -644,6 +668,7 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
       custom: save.custom,
       roomName: $('createRoomName').value.trim(),
       trackId: createCfg.trackId,
+      direction: isOpenTrack(createCfg.trackId) ? createCfg.direction : 'forward',
       laps: createCfg.laps,
       maxPlayers: createCfg.maxPlayers,
       aiFill: createCfg.aiFill,
@@ -675,7 +700,7 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
     $('lobbyCountText').textContent = `${r.playerCount}/${r.maxPlayers}`;
 
     const tr = TRACKS[r.trackId] || TRACKS.office;
-    $('lobbyTrackMeta').textContent = `${tr.name}・${r.laps} 圈`;
+    $('lobbyTrackMeta').textContent = `${tr.name}・${lapLabel(r)}`;
 
     const rows = [];
     for (const p of r.players) {
@@ -712,8 +737,14 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
       b.classList.toggle('active', b.dataset.track === r.trackId);
       b.disabled = !isHost;
     });
+    const lobbyOpen = isOpenTrack(r.trackId);
     $('lobbyLapsBtns').querySelectorAll('[data-laps]').forEach((b) => {
-      b.classList.toggle('active', Number(b.dataset.laps) === r.laps);
+      b.classList.toggle('active', !lobbyOpen && Number(b.dataset.laps) === r.laps);
+      b.disabled = !isHost || lobbyOpen;
+    });
+    document.querySelectorAll('.direction-field').forEach((el) => { if (el.id !== 'createDirGroup') el.classList.toggle('hidden', !lobbyOpen); });
+    $('lobbyDirBtns').querySelectorAll('[data-dir]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dir === (r.direction === 'reverse' ? 'reverse' : 'forward'));
       b.disabled = !isHost;
     });
     $('lobbyMaxBtns').querySelectorAll('[data-max]').forEach((b) => {
@@ -759,6 +790,9 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
   });
   $('lobbyLapsBtns').querySelectorAll('[data-laps]').forEach((b) => {
     b.onclick = () => { if (currentRoom && isMeHost()) client.updateSettings({ laps: Number(b.dataset.laps) }); };
+  });
+  $('lobbyDirBtns').querySelectorAll('[data-dir]').forEach((b) => {
+    b.onclick = () => { if (currentRoom && isMeHost()) client.updateSettings({ direction: b.dataset.dir === 'reverse' ? 'reverse' : 'forward' }); };
   });
   $('lobbyMaxBtns').querySelectorAll('[data-max]').forEach((b) => {
     b.onclick = () => { if (currentRoom && isMeHost()) client.updateSettings({ maxPlayers: Number(b.dataset.max) }); };

@@ -85,7 +85,7 @@ function removeRoom(code) {
   }
 }
 
-function createNewRoom({ ws, name, custom, trackId, laps, maxPlayers, aiFill, roomName, isPublic }) {
+function createNewRoom({ ws, name, custom, trackId, direction, laps, maxPlayers, aiFill, roomName, isPublic }) {
   if (rooms.size >= MAX_ROOMS) {
     return { ok: false, code: 'SERVER_FULL', message: '伺服器房間已滿，請稍後再試' };
   }
@@ -99,6 +99,7 @@ function createNewRoom({ ws, name, custom, trackId, laps, maxPlayers, aiFill, ro
     name: roomName,
     hostPlayer: { id: hostId, token: hostToken, name, custom: sanitizeCustom(custom), ws },
     trackId: TRACKS[trackId] ? trackId : 'office',
+    direction,
     laps,
     maxPlayers,
     aiFill,
@@ -276,6 +277,7 @@ wss.on('connection', (ws) => {
           name: v.value,
           custom: msg.custom,
           trackId: msg.trackId,
+          direction: msg.direction,
           laps: msg.laps,
           maxPlayers: msg.maxPlayers,
           aiFill: msg.aiFill,
@@ -346,6 +348,7 @@ wss.on('connection', (ws) => {
           name: v.value,
           custom: msg.custom,
           trackId: msg.trackId,
+          direction: msg.direction,
           laps: msg.laps,
           maxPlayers: msg.maxPlayers,
           aiFill: msg.aiFill !== false,

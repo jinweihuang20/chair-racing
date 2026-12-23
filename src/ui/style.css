@@ -1585,3 +1585,11 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
   .lobby-actions-row .btn { min-height: 34px; font-size: 12px; }
   .mp-room-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 }
+
+/* 單程賽道（秋名、赤城）的方向選擇 */
+.direction-choice { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; flex-wrap: wrap; }
+.direction-choice .direction-label { font-size: 13px; opacity: 0.8; }
+.direction-btn { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: inherit; cursor: pointer; font-size: 14px; }
+.direction-btn small { font-size: 10px; opacity: 0.7; }
+.direction-btn.active { border-color: #f0b840; background: rgba(240,184,64,0.18); }
+.opt-chip:disabled, .direction-btn:disabled { opacity: 0.45; cursor: default; }

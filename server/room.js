@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { RaceWorld, AI_NAMES, AI_PRESETS } from '../src/sim/world.js';
-import { TRACKS } from '../src/sim/track.js';
+import { TRACKS, isOpenTrack, normalizeDirection } from '../src/sim/track.js';
 import { sanitizeCustom } from '../src/sim/chairs.js';
 import { sanitizeInput, emptyInput } from '../src/sim/inputs.js';
 import { playerIdKey } from '../src/sim/playerId.js';
@@ -49,11 +49,13 @@ export function sanitizeRoomName(raw, fallback) {
 }
 
 export class GameRoom {
-  constructor({ code, number, name, hostPlayer, trackId = 'office', laps, maxPlayers = DEFAULT_MAX_PLAYERS, aiFill = true, isPublic = true, onChange, onEmpty }) {
+  constructor({ code, number, name, hostPlayer, trackId = 'office', direction = 'forward', laps, maxPlayers = DEFAULT_MAX_PLAYERS, aiFill = true, isPublic = true, onChange, onEmpty }) {
     this.code = code;
     this.number = number;
     this.trackId = TRACKS[trackId] ? trackId : 'office';
     this.laps = ALLOWED_LAPS.includes(Number(laps)) ? Number(laps) : TRACKS[this.trackId].laps;
+    this.direction = normalizeDirection(this.trackId, direction);
+    if (isOpenTrack(this.trackId)) this.laps = 1; // 單程賽道固定跑一趟
     this.maxPlayers = Math.max(MIN_MAX_PLAYERS, Math.min(MAX_MAX_PLAYERS, Number(maxPlayers) || DEFAULT_MAX_PLAYERS));
     this.aiFill = aiFill !== false;
     this.isPublic = isPublic !== false;
@@ -330,7 +332,10 @@ export class GameRoom {
     if (this.phase === 'racing') return { ok: false, code: 'RACE_IN_PROGRESS', message: '比賽進行中無法變更設定' };
 
     if (settings.trackId && TRACKS[settings.trackId]) this.trackId = settings.trackId;
+    if (settings.direction !== undefined) this.direction = settings.direction === 'reverse' ? 'reverse' : 'forward';
+    this.direction = normalizeDirection(this.trackId, this.direction);
     if (settings.laps !== undefined && ALLOWED_LAPS.includes(Number(settings.laps))) this.laps = Number(settings.laps);
+    if (isOpenTrack(this.trackId)) this.laps = 1;
     if (typeof settings.aiFill === 'boolean') this.aiFill = settings.aiFill;
     if (typeof settings.isPublic === 'boolean') this.isPublic = settings.isPublic;
     if (typeof settings.name === 'string') this.name = sanitizeRoomName(settings.name, this.name);
@@ -388,6 +393,7 @@ export class GameRoom {
     const seed = crypto.randomInt(1, 0x7fffffff);
     this.raceConfig = {
       trackId: this.trackId,
+      direction: this.direction,
       laps: this.laps,
       seed,
       multiplayer: true,
@@ -575,6 +581,7 @@ export class GameRoom {
       hostId: h ? h.id : null,
       hostName: h ? h.name : '',
       trackId: this.trackId,
+      direction: this.direction,
       laps: this.laps,
       playerCount: this.players.length,
       maxPlayers: this.maxPlayers,

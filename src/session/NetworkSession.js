@@ -209,7 +209,8 @@ export class NetworkSession {
     // 同步更新進度與逆向提示（不提前觸發跨圈／完賽）
     const t = w.track;
     let prog = savedProg.lap * t.length + r.s;
-    if (savedProg.lap === 0 && r.s > t.length * 0.5) prog -= t.length;
+    if (t.open) prog = r.s;
+    else if (savedProg.lap === 0 && r.s > t.length * 0.5) prog -= t.length;
     r.progress = prog;
     const speed = Math.hypot(r.vx, r.vz);
     const p = t.pointAtS(r.s);

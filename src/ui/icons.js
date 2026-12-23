@@ -57,6 +57,8 @@ export const TRACK_ENV_LABEL = {
   office: '室內木地板',
   parking: '水泥柱廊',
   rooftop: '黃昏柏油',
+  akina: '黃昏杉木山道',
+  akagi: '白天湖畔山道',
 };
 
 export const LOADING_TIPS = [
@@ -69,7 +71,7 @@ export const LOADING_TIPS = [
 ];
 
 // 依真實賽道點位繪製 SVG 迷你路線圖
-export function buildTrackSvg(points, { active = false } = {}) {
+export function buildTrackSvg(points, { active = false, open = false, reverse = false } = {}) {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const [x, z] of points) {
     if (x < minX) minX = x;
@@ -93,11 +95,11 @@ export function buildTrackSvg(points, { active = false } = {}) {
     return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
   };
   let d = '';
-  for (let i = 0; i < n; i++) {
-    const p0 = points[(i - 1 + n) % n];
+  for (let i = 0; i < (open ? n - 1 : n); i++) {
+    const p0 = open ? points[Math.max(i - 1, 0)] : points[(i - 1 + n) % n];
     const p1 = points[i];
     const p2 = points[(i + 1) % n];
-    const p3 = points[(i + 2) % n];
+    const p3 = open ? points[Math.min(i + 2, n - 1)] : points[(i + 2) % n];
     for (let k = 0; k < 6; k++) {
       const t = k / 6;
       const x = sx(cr(p0[0], p1[0], p2[0], p3[0], t)).toFixed(1);
@@ -105,14 +107,21 @@ export function buildTrackSvg(points, { active = false } = {}) {
       d += (i === 0 && k === 0 ? 'M' : 'L') + x + ',' + y;
     }
   }
-  d += 'Z';
-  const startX = sx(points[0][0]).toFixed(1);
-  const startY = sz(points[0][1]).toFixed(1);
+  if (open) {
+    d += 'L' + sx(points[n - 1][0]).toFixed(1) + ',' + sz(points[n - 1][1]).toFixed(1);
+  } else d += 'Z';
+  // 單程賽道：起點依方向決定，並標出終點
+  const startPt = open && reverse ? points[n - 1] : points[0];
+  const endPt = open && reverse ? points[0] : points[n - 1];
+  const startX = sx(startPt[0]).toFixed(1);
+  const startY = sz(startPt[1]).toFixed(1);
+  const endMark = open ? `<rect x="${(sx(endPt[0]) - 3).toFixed(1)}" y="${(sz(endPt[1]) - 3).toFixed(1)}" width="6" height="6" fill="#f4f6f8" stroke="#0b0d10" stroke-width="1.2"/>` : '';
   const stroke = active ? '#f0b840' : 'rgba(244,246,248,0.68)';
   const glow = active ? 'rgba(240,184,64,0.28)' : 'rgba(255,255,255,0.12)';
   return `<svg viewBox="0 0 ${W} ${H}" class="track-svg" aria-hidden="true">
     <path d="${d}" fill="none" stroke="${glow}" stroke-width="8.5" stroke-linejoin="round" stroke-linecap="round"/>
     <path d="${d}" fill="none" stroke="${stroke}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${startX}" cy="${startY}" r="3.4" fill="${active ? '#e63946' : '#f0b840'}" stroke="#0b0d10" stroke-width="1.4"/>
+    ${endMark}
   </svg>`;
 }

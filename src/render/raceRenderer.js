@@ -117,7 +117,7 @@ export class RaceRenderer {
     this.localPlayerId = localPlayerId;
     this.getRenderOffset = getRenderOffset;
     this.victoryTime = 0;
-    const trackId = world.track.def.id;
+    const trackId = world.track.open && world.track.direction === 'reverse' ? `${world.track.def.id}:reverse` : world.track.def.id;
     if (reuseEnv && this.envGroup) {
       this.clear({ keepEnv: true });
     } else if (this.envTrackId === trackId && this.envGroup) {
@@ -242,20 +242,32 @@ export class RaceRenderer {
       }
       states.push({ x, z, h });
       const m = v.model;
-      m.position.set(x, 0, z);
+      // 山道海拔：椅子與騎士放在路面高度上，並依行進方向的坡度前後傾斜
+      const trk = world.track;
+      let gy = 0, slopePitch = 0;
+      if (trk.hasElevation) {
+        if (v.elevHint === undefined) v.elevHint = -1;
+        const nr = trk.nearest(x, z, v.elevHint);
+        v.elevHint = nr.index;
+        gy = trk.heightAtS(nr.s);
+        const tp = trk.pointAtS(nr.s);
+        const along = Math.sin(h) * tp.tx + Math.cos(h) * tp.tz; // 椅背朝前，但行進方向仍是 h
+        slopePitch = Math.atan(trk.gradeAtS(nr.s) * along);
+      }
+      m.position.set(x, gy, z);
       const baseYaw = h + Math.PI;
       const ud = m.userData;
       const speed = Math.hypot(r.vx, r.vz);
 
       if (v.nameplate) {
-        v.nameplate.position.set(x, 1.88, z);
+        v.nameplate.position.set(x, 1.88 + gy, z);
         const wantKey = r.isBotFill ? `[AI] ${r.name}` : (r.isAI ? `${r.name} (AI)` : r.name);
         if (v.nameplate.userData.labelKey !== wantKey) {
           this.scene.remove(v.nameplate);
           if (v.nameplate.userData.tex) v.nameplate.userData.tex.dispose();
           if (v.nameplate.material) v.nameplate.material.dispose();
           v.nameplate = makeNameplateSprite(r.name, { color: r.custom.color, isAI: r.isAI, isBotFill: r.isBotFill });
-          v.nameplate.position.set(x, 1.88, z);
+          v.nameplate.position.set(x, 1.88 + gy, z);
           this.scene.add(v.nameplate);
         }
         v.nameplate.visible = mode === 'race' && v.hiddenNear !== true;
@@ -263,11 +275,15 @@ export class RaceRenderer {
 
       if (mode === 'results' && idx === localIdx) {
         // 結算畫面：玩家騎士演出所選的勝利姿勢
+        m.rotation.x = 0;
         ud.lean.rotation.set(0, 0, 0);
         applyVictoryPose(m, r.custom.victoryPose || 'nod', this.victoryTime, r.custom.chairType, baseYaw);
       } else {
         // 椅背朝前：整個椅子（含騎士）相對行進方向轉 180 度，騎士面向後方
+        m.rotation.order = 'YXZ';
         m.rotation.y = baseYaw;
+        // 模型繞 Y 轉了 180 度，前後傾斜的正負號跟著反過來；上坡時椅背（前方）抬高
+        m.rotation.x = -slopePitch;
         ud.lean.rotation.z = 0;
         ud.lean.rotation.x = 0;
         const swayK = ud.swayFactor ?? 1;
@@ -316,7 +332,10 @@ export class RaceRenderer {
           a.userData.jetGlow.emissiveIntensity = 0.9 * pulse + Math.min(0.8, speed * 0.04);
         }
       }
-      v.blob.position.set(x, 0.016, z);
+      v.blob.position.set(x, 0.016 + gy, z);
+      v.blob.rotation.order = 'YXZ';
+      v.blob.rotation.z = -h;
+      v.blob.rotation.x = -Math.PI / 2 + slopePitch;
       v.blob.visible = v.hiddenNear !== true;
     });
 
@@ -332,10 +351,11 @@ export class RaceRenderer {
       const orbit = ps.h + Math.PI + 0.48 + Math.sin(this.victoryTime * 0.45) * 0.42;
       const dist = portrait ? 3.2 : 2.65;
       const height = portrait ? 1.55 : 1.38;
-      const desired = new THREE.Vector3(ps.x + Math.sin(orbit) * dist, height, ps.z + Math.cos(orbit) * dist);
+      const rgy = trkY(world.track, ps.x, ps.z);
+      const desired = new THREE.Vector3(ps.x + Math.sin(orbit) * dist, height + rgy, ps.z + Math.cos(orbit) * dist);
       // 視線略微往下，把椅子抬到畫面上半部，避開底部的結算卡片
       const lookY = portrait ? 0.18 : 0.42;
-      const look = new THREE.Vector3(ps.x, lookY, ps.z);
+      const look = new THREE.Vector3(ps.x, lookY + rgy, ps.z);
       this.camPos.lerp(desired, 1 - Math.exp(-dt * 4.5));
       this.camLook.lerp(look, 1 - Math.exp(-dt * 5.0));
       this.camera.position.copy(this.camPos);
@@ -350,8 +370,11 @@ export class RaceRenderer {
       if (this.camHeading === undefined || !this.camInit) this.camHeading = targetH;
       this.camHeading = lerpAngle(this.camHeading, targetH, 1 - Math.exp(-dt * 5));
       const fx = Math.sin(this.camHeading), fz = Math.cos(this.camHeading);
-      const desired = new THREE.Vector3(ps.x - fx * back, height, ps.z - fz * back);
-      const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 7, 0.3, ps.z + Math.cos(ps.h) * 7);
+      // 追尾鏡頭跟著路面高度：鏡頭在選手後方的路面上方，視線看向前方路面，上下坡都能看到路
+      const camY = trkY(world.track, ps.x - fx * back, ps.z - fz * back);
+      const lookY2 = trkY(world.track, ps.x + Math.sin(ps.h) * 7, ps.z + Math.cos(ps.h) * 7);
+      const desired = new THREE.Vector3(ps.x - fx * back, height + camY, ps.z - fz * back);
+      const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 7, 0.3 + lookY2, ps.z + Math.cos(ps.h) * 7);
       if (!this.camInit) {
         this.camPos.copy(desired); this.camLook.copy(look); this.camInit = true;
       } else {
@@ -373,7 +396,9 @@ export class RaceRenderer {
     if (this.sun) {
       const d = this.cfg.sun.dir;
       this.sun.position.set(ps.x + d[0] * 30, d[1] * 30, ps.z + d[2] * 30);
-      this.sun.target.position.set(ps.x, 0, ps.z);
+      const sunY = trkY(world.track, ps.x, ps.z);
+      this.sun.position.y += sunY;
+      this.sun.target.position.set(ps.x, sunY, ps.z);
     }
   }
 
@@ -420,4 +445,11 @@ export class RaceRenderer {
   render() {
     this.renderer.render(this.scene, this.camera);
   }
+}
+
+// 位置 (x,z) 下方的路面高度；沒有海拔資料的賽道為 0
+function trkY(track, x, z) {
+  if (!track || !track.hasElevation) return 0;
+  const n = track.nearest(x, z);
+  return track.heightAtS(n.s);
 }
