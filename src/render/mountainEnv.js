@@ -765,9 +765,133 @@ function addStripQuadIndices(idx, a, b, c, d) {
   idx.push(a, b, c, b, d, c);
 }
 
+
+// 精確檢查三角形在 XZ 平面是否覆蓋路面，以及覆蓋處的高度是否高於路面
+function makeRoadOverlapChecker(stations, roadEdge) {
+  const cellSize = 16;
+  const grid = new Map();
+  const segs = [];
+  for (let i = 0; i < stations.length - 1; i++) {
+    const a = stations[i], b = stations[i + 1];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const seg = {
+      ax: a.x, ay: a.y, az: a.z,
+      bx: b.x, by: b.y, bz: b.z,
+      nx: -dz / len, nz: dx / len,
+      minX: Math.min(a.x, b.x) - roadEdge - 0.8,
+      maxX: Math.max(a.x, b.x) + roadEdge + 0.8,
+      minZ: Math.min(a.z, b.z) - roadEdge - 0.8,
+      maxZ: Math.max(a.z, b.z) + roadEdge + 0.8,
+    };
+    const id = segs.length;
+    segs.push(seg);
+    const gx0 = Math.floor(seg.minX / cellSize), gx1 = Math.floor(seg.maxX / cellSize);
+    const gz0 = Math.floor(seg.minZ / cellSize), gz1 = Math.floor(seg.maxZ / cellSize);
+    for (let gz = gz0; gz <= gz1; gz++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const key = (gx + 512) * 1024 + (gz + 512);
+        let list = grid.get(key);
+        if (!list) { list = []; grid.set(key, list); }
+        list.push(id);
+      }
+    }
+  }
+
+  // 回傳 2D 三角形上距離點 (px, pz) 最近的點的重心座標 [u, v, w] 與距離平方
+  const closestBaryXZ = (px, pz, ax, az, bx, bz, cx, cz) => {
+    const abx = bx - ax, abz = bz - az;
+    const acx = cx - ax, acz = cz - az;
+    const apx = px - ax, apz = pz - az;
+    const d1 = abx * apx + abz * apz;
+    const d2 = acx * apx + acz * apz;
+    if (d1 <= 0 && d2 <= 0) return [1, 0, 0, apx * apx + apz * apz];
+    const bpx = px - bx, bpz = pz - bz;
+    const d3 = abx * bpx + abz * bpz;
+    const d4 = acx * bpx + acz * bpz;
+    if (d3 >= 0 && d4 <= d3) return [0, 1, 0, bpx * bpx + bpz * bpz];
+    const vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+      const v = d1 / (d1 - d3);
+      const qx = ax + v * abx, qz = az + v * abz;
+      return [1 - v, v, 0, (px - qx) ** 2 + (pz - qz) ** 2];
+    }
+    const cpx = px - cx, cpz = pz - cz;
+    const d5 = abx * cpx + abz * cpz;
+    const d6 = acx * cpx + acz * cpz;
+    if (d6 >= 0 && d5 <= d6) return [0, 0, 1, cpx * cpx + cpz * cpz];
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+      const w = d2 / (d2 - d6);
+      const qx = ax + w * acx, qz = az + w * acz;
+      return [1 - w, 0, w, (px - qx) ** 2 + (pz - qz) ** 2];
+    }
+    const va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+      const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+      const qx = bx + w * (cx - bx), qz = bz + w * (cz - bz);
+      return [0, 1 - w, w, (px - qx) ** 2 + (pz - qz) ** 2];
+    }
+    const denom = 1 / (va + vb + vc);
+    const v = vb * denom;
+    const w = vc * denom;
+    return [1 - v - w, v, w, 0];
+  };
+
+  let stamp = 0;
+  const seen = new Int32Array(segs.length);
+
+  return (ax, ay, az, bx, by, bz, cx, cy, cz, margin, yClear) => {
+    const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+    const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
+    const gx0 = Math.floor(minX / cellSize), gx1 = Math.floor(maxX / cellSize);
+    const gz0 = Math.floor(minZ / cellSize), gz1 = Math.floor(maxZ / cellSize);
+    const m2 = margin * margin;
+    const cur = ++stamp;
+    for (let gz = gz0; gz <= gz1; gz++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const list = grid.get((gx + 512) * 1024 + (gz + 512));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const id = list[k];
+          if (seen[id] === cur) continue;
+          seen[id] = cur;
+          const s = segs[id];
+          if (s.maxX < minX || s.minX > maxX || s.maxZ < minZ || s.minZ > maxZ) continue;
+          for (let ti = 0; ti <= 4; ti++) {
+            const t = ti * 0.25;
+            const px = s.ax + (s.bx - s.ax) * t;
+            const py = s.ay + (s.by - s.ay) * t;
+            const pz = s.az + (s.bz - s.az) * t;
+            const yLim = py - yClear;
+            // 若任一頂點直接落在路面寬度內且高於路面，直接剔除
+            if (ay > yLim && (ax - px) ** 2 + (az - pz) ** 2 <= m2) return true;
+            if (by > yLim && (bx - px) ** 2 + (bz - pz) ** 2 <= m2) return true;
+            if (cy > yLim && (cx - px) ** 2 + (cz - pz) ** 2 <= m2) return true;
+            // 檢查中心線最近點
+            const [u, v, w, d2] = closestBaryXZ(px, pz, ax, az, bx, bz, cx, cz);
+            if (d2 <= m2) {
+              if (u * ay + v * by + w * cy > yLim) return true;
+              // 沿路面橫向多取樣幾點，避免斜向山壁三角形只有靠近中線的角落低於路面、外側卻竄出柏油路
+              for (let li = -2; li <= 2; li++) {
+                if (li === 0) continue;
+                const lat = (li * 0.5) * margin;
+                const qx = px + s.nx * lat, qz = pz + s.nz * lat;
+                const [lu, lv, lw, ld2] = closestBaryXZ(qx, qz, ax, az, bx, bz, cx, cz);
+                if (ld2 <= 0.01 && lu * ay + lv * by + lw * cy > yLim) return true;
+              }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  };
+}
+
 // ---------- 1. 分塊外圍地形（LOD 0: 16m, LOD 1: 32m） ----------
-function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track) {
-  const { x0, x1, z0, z1, sampleH, sampleDist, sampleRoadY, roadEdge } = data;
+function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track, triOverlapsRoad) {
+  const { x0, x1, z0, z1, sampleH, sampleDist, roadEdge } = data;
   const chunkSize = 160;
   const tmpCol = new THREE.Color();
   let totalTris = 0;
@@ -806,22 +930,11 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track) {
     }
     const pushTri = (a, b, c) => {
       if (vDist[a] < roadEdge - 0.6 && vDist[b] < roadEdge - 0.6 && vDist[c] < roadEdge - 0.6) return;
-      if (Math.min(vDist[a], vDist[b], vDist[c]) < roadEdge + 28) {
-        const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
-        const bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2];
-        const cx = pos[c * 3], cy = pos[c * 3 + 1], cz = pos[c * 3 + 2];
-        const pts = [
-          [(ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3],
-          [(ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5],
-          [(bx + cx) * 0.5, (by + cy) * 0.5, (bz + cz) * 0.5],
-          [(cx + ax) * 0.5, (cy + ay) * 0.5, (cz + az) * 0.5],
-        ];
-        for (let p = 0; p < pts.length; p++) {
-          const [px, py, pz] = pts[p];
-          const n = track.nearest(px, pz);
-          if (n.dist < roadEdge + 0.15 && py > roadYAt(n) - 0.12) return;
-        }
-      }
+      const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
+      const bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2];
+      const cx = pos[c * 3], cy = pos[c * 3 + 1], cz = pos[c * 3 + 2];
+      // 以路面線段空間網格精確判斷三角形是否蓋到路面，確保 LOD0 與 LOD1 粗網格都不會遮蔽柏油路
+      if (triOverlapsRoad(ax, ay, az, bx, by, bz, cx, cy, cz, roadEdge + 0.55, 0.14)) return;
       idx.push(a, b, c);
     };
     for (let j = 0; j < nz; j++) {
@@ -861,9 +974,23 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track) {
 
       const geoHi = makeGridGeo(cx, cz, cx1, cz1, 16);
       const geoLo = makeGridGeo(cx, cz, cx1, cz1, 32);
+      if (geoHi.index.count === 0 && geoLo.index.count === 0) {
+        geoHi.dispose(); geoLo.dispose();
+        continue;
+      }
       totalTris += geoHi.index.count / 3;
 
+      // 將每個地形分塊的 LOD 原點移到該塊中心，避免 Three.js 錯量鏡頭到世界原點的距離而整山一起切換成粗網格
+      const bs = (geoHi.index.count > 0 ? geoHi : geoLo).boundingSphere;
+      const lx = bs.center.x, ly = bs.center.y, lz = bs.center.z;
+      const radius = Math.max(bs.radius, geoLo.boundingSphere ? geoLo.boundingSphere.radius : 0);
+      geoHi.translate(-lx, -ly, -lz);
+      geoLo.translate(-lx, -ly, -lz);
+      geoHi.computeBoundingSphere();
+      geoLo.computeBoundingSphere();
+
       const lod = new THREE.LOD();
+      lod.position.set(lx, ly, lz);
       const mHi = new THREE.Mesh(geoHi, tmat);
       const mLo = new THREE.Mesh(geoLo, tmat);
       mHi.receiveShadow = false;
@@ -874,13 +1001,12 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track) {
       lod.addLevel(mLo, 230);
       group.add(lod);
 
-      const bs = geoHi.boundingSphere;
       cullGroups.push({
         obj: lod,
-        cx: bs.center.x,
-        cy: bs.center.y,
-        cz: bs.center.z,
-        maxDist: 660 + bs.radius,
+        cx: lx,
+        cy: ly,
+        cz: lz,
+        maxDist: 660 + radius,
       });
     }
   }
@@ -888,7 +1014,7 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track) {
 }
 
 // ---------- 2. 貼路高精細山壁與谷坡（分塊視錐剔除） ----------
-function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track) {
+function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track, triOverlapsRoad) {
   const { stations, sampleH, mountainSide, noise2 } = data;
   const roadEdge = hw + shoulder;
   const chunkLen = 220;
@@ -985,18 +1111,8 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, t
         const bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2];
         const cx = pos[c * 3], cy = pos[c * 3 + 1], cz = pos[c * 3 + 2];
         const isEdgeOnly = (a % cols === 0) || (b % cols === 0) || (c % cols === 0);
-        const pts = [
-          [(ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3],
-          [(ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5],
-          [(bx + cx) * 0.5, (by + cy) * 0.5, (bz + cz) * 0.5],
-          [(cx + ax) * 0.5, (cy + ay) * 0.5, (cz + az) * 0.5],
-        ];
-        const margin = isEdgeOnly ? roadEdge - 0.08 : roadEdge + 0.12;
-        for (let p = 0; p < pts.length; p++) {
-          const [px, py, pz] = pts[p];
-          const n = track.nearest(px, pz);
-          if (n.dist < margin && py > roadYAt(n) - 0.06) return;
-        }
+        const margin = isEdgeOnly ? roadEdge - 0.08 : roadEdge + 0.25;
+        if (triOverlapsRoad(ax, ay, az, bx, by, bz, cx, cy, cz, margin, 0.06)) return;
         idx.push(a, b, c);
       };
       for (let i = 0; i < m - 1; i++) {
@@ -1058,6 +1174,7 @@ function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
     vertexColors: true,
     roughness: 0.86,
     metalness: 0.0,
+    side: THREE.DoubleSide,
     envMapIntensity: cfg.dusk ? 1.0 : 0.95,
   });
   roadMat.normalScale.set(0.85, 0.85);
@@ -1549,8 +1666,9 @@ export function buildRemadeMountain(group, track, { shoulder }) {
   const data = getOrBakeMountainData(track, cfg, shoulder);
   const tmat = createTerrainMaterial(cfg);
 
-  const terrainTris = buildTerrainChunks(group, data, cfg, tmat, cullGroups, track);
-  const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track);
+  const triOverlapsRoad = makeRoadOverlapChecker(data.stations, data.roadEdge);
+  const terrainTris = buildTerrainChunks(group, data, cfg, tmat, cullGroups, track, triOverlapsRoad);
+  const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track, triOverlapsRoad);
   const roadTris = buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups);
   buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups);
   const treeCount = buildForestLODs(group, data, cullGroups);

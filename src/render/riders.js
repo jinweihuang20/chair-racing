@@ -134,7 +134,7 @@ export function createRealisticRider(seatTop, variant, outfit) {
       }
     }
   };
-  rider.userData.keepFeetAboveFloor = () => keepFeetAboveFloor(rider);
+  rider.userData.keepFeetAboveFloor = (floorY = 0, floorPlane = null) => keepFeetAboveFloor(rider, floorY, floorPlane);
   return rider;
 }
 
@@ -188,7 +188,7 @@ function prepareFloorFix(mesh) {
 const _v = new THREE.Vector3();
 const _up = new THREE.Vector3();
 
-function keepFeetAboveFloor(rider) {
+function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
   const fixes = rider.userData.floorFix;
   if (!fixes || !fixes.length) return;
   rider.updateWorldMatrix(true, true);
@@ -208,17 +208,23 @@ function keepFeetAboveFloor(rider) {
     // 模型局部 +Y 在世界座標的方向，用來把「世界高度差」換算成局部上移量
     const mw = mesh.matrixWorld;
     _up.set(0, 1, 0).transformDirection(mw);
-    const upY = Math.max(0.5, _up.y);
+    // 以騎士所在位置的路面高度／法線為準（山道有高低起伏，不能假設地板永遠在 y=0）
+    const upDot = floorPlane
+      ? Math.max(0.5, _up.x * floorPlane.nx + _up.y * floorPlane.ny + _up.z * floorPlane.nz)
+      : Math.max(0.5, _up.y);
     const lift = { L: 0, R: 0 };
     for (const side of ['L', 'R']) {
       const w = weights[side];
-      // 每個腳部頂點需要的上移量 = 不足的世界高度 /（權重 × 局部 +Y 的世界垂直分量）
+      // 每個腳部頂點需要的上移量 = 不足的離地高度 /（權重 × 局部 +Y 沿路面法線的分量）
       for (let k = 0; k < n; k++) {
         const wk = w[k];
         if (wk < 0.05) continue;
         _v.set(cur[k * 3], cur[k * 3 + 1], cur[k * 3 + 2]).applyMatrix4(mw);
-        if (_v.y < FLOOR_CLEARANCE) {
-          lift[side] = Math.max(lift[side], (FLOOR_CLEARANCE - _v.y) / (Math.max(wk, 0.5) * upY));
+        const clearance = floorPlane
+          ? (_v.x - floorPlane.x) * floorPlane.nx + (_v.y - floorPlane.y) * floorPlane.ny + (_v.z - floorPlane.z) * floorPlane.nz
+          : (_v.y - floorY);
+        if (clearance < FLOOR_CLEARANCE) {
+          lift[side] = Math.max(lift[side], (FLOOR_CLEARANCE - clearance) / (Math.max(wk, 0.5) * upDot));
         }
       }
     }

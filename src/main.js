@@ -568,12 +568,11 @@ function poseShowScene() {
     raceRenderer.sun.target.position.set(cx, 0, cz);
   }
   const showRider = showChair.userData.rider;
-  if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor();
+  if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor(showChair.position.y);
   raceRenderer.updateAtmosphereAndCull();
 }
 
-async function finishShowScreen() {
-  const token = loadingToken;
+async function finishShowScreen(expectedToken = loadingToken) {
   preparing = true;
   try {
     poseShowScene();
@@ -584,7 +583,7 @@ async function finishShowScreen() {
     console.warn('場景準備失敗', e);
   } finally {
     preparing = false;
-    if (token === loadingToken) hideLoading();
+    if (expectedToken === loadingToken) hideLoading();
   }
 }
 const controls = new Controls($('touch'));
@@ -639,16 +638,17 @@ function renderDirectionChoice() {
     b.onclick = async () => {
       const v = b.dataset.dir === 'reverse' ? 'reverse' : 'forward';
       if (v === localDirection()) return;
+      const targetTrackId = save.trackId;
       save.direction = v; persist(); renderTrackSelect();
-      if (envKey === envIdFor(save.trackId, v)) return;
+      if (foregroundWaiting === 0 && envKey === envIdFor(targetTrackId, v)) return;
       foregroundWaiting++;
-      foregroundTrack = save.trackId;
+      foregroundTrack = targetTrackId;
       showLoading();
       const token = loadingToken;
       try {
         await withEnvLock(async () => {
-          await ensureEnvironment(save.trackId, v);
-          await finishShowScreen();
+          await ensureEnvironment(targetTrackId, v, { showLoader: false });
+          await finishShowScreen(token);
         });
       } catch (e) {
         console.warn(e);
@@ -685,16 +685,17 @@ function renderTrackSelect() {
       </div>
     `;
     b.onclick = async () => {
+      const targetDir = normalizeDirection(t.id, save.direction);
       save.trackId = t.id; persist(); renderTrackSelect();
-      if (envKey === envIdFor(t.id, normalizeDirection(t.id, save.direction))) return;
+      if (foregroundWaiting === 0 && envKey === envIdFor(t.id, targetDir)) return;
       foregroundWaiting++;
       foregroundTrack = t.id;
       showLoading();
       const token = loadingToken;
       try {
         await withEnvLock(async () => {
-          await ensureEnvironment(t.id);
-          await finishShowScreen();
+          await ensureEnvironment(t.id, targetDir, { showLoader: false });
+          await finishShowScreen(token);
         });
       } catch (e) {
         console.warn(e);
@@ -1296,11 +1297,11 @@ async function prewarmOtherTracks() {
 }
 const prewarmTries = new Map();
 
-async function ensureEnvironment(trackId, direction = undefined) {
+async function ensureEnvironment(trackId, direction = undefined, { showLoader = true } = {}) {
   const dir = normalizeDirection(trackId, direction ?? (trackId === save.trackId ? save.direction : 'forward'));
   const eid = envIdFor(trackId, dir);
   if (envKey === eid) return;
-  showLoading();
+  if (showLoader) showLoading();
   const reuse = envTrackId === eid && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   if (showChair) { scene.remove(showChair); }
@@ -1626,10 +1627,13 @@ async function goMenu() {
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
-  try { await withEnvLock(goMenuLocked); } finally { foregroundWaiting--; }
+  const token = loadingToken;
+  try { await withEnvLock(() => goMenuLocked(token)); }
+  catch (e) { console.warn(e); if (token === loadingToken) hideLoading(); }
+  finally { foregroundWaiting--; }
   prewarmOtherTracks();
 }
-async function goMenuLocked() {
+async function goMenuLocked(token = loadingToken) {
   mpUI.exitHub();
   clearLobbyLineup();
   isMultiplayerRace = false;
@@ -1639,12 +1643,12 @@ async function goMenuLocked() {
   state = 'menu';
   endRace();
   $('hudNetBadge').classList.add('hidden');
-  await ensureEnvironment(save.trackId);
+  await ensureEnvironment(save.trackId, localDirection(), { showLoader: false });
   rebuildShowChair();
   showChair.visible = true;
   renderTrackSelect();
   show('menu');
-  await finishShowScreen();
+  await finishShowScreen(token);
   $('touch').classList.remove('show');
   $('pushHint').classList.add('hidden');
   document.body.classList.remove('playing');
@@ -1657,22 +1661,25 @@ async function goGarage() {
   foregroundWaiting++;
   foregroundTrack = save.trackId;
   showLoading();
-  try { await withEnvLock(goGarageLocked); } finally { foregroundWaiting--; }
+  const token = loadingToken;
+  try { await withEnvLock(() => goGarageLocked(token)); }
+  catch (e) { console.warn(e); if (token === loadingToken) hideLoading(); }
+  finally { foregroundWaiting--; }
 }
-async function goGarageLocked() {
+async function goGarageLocked(token = loadingToken) {
   mpUI.exitHub();
   clearLobbyLineup();
   preparing = true;
   state = 'garage';
   endRace();
-  await ensureEnvironment(save.trackId);
+  await ensureEnvironment(save.trackId, localDirection(), { showLoader: false });
   rebuildShowChair();
   showChair.visible = true;
   renderGarage();
   $('btnGarageStart').innerHTML = garageReturnTo === 'lobby' ? `${ICONS.check}<span>套用並回大廳</span>` : `${ICONS.play}<span>開始比賽</span>`;
   $('btnGarageBack').textContent = garageReturnTo === 'lobby' ? '回大廳' : '返回';
   show('garage');
-  await finishShowScreen();
+  await finishShowScreen(token);
 }
 
 function endRace() {

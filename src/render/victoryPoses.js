@@ -116,6 +116,6 @@ export function applyVictoryPose(chairObj, poseId, t, chairType = 'office', base
     rider.userData.setLegPose(weights);
   }
   if (rider && rider.userData.keepFeetAboveFloor) {
-    rider.userData.keepFeetAboveFloor();
+    rider.userData.keepFeetAboveFloor(chairObj.position.y);
   }
 }

@@ -7,6 +7,8 @@ import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
+const _floorN = new THREE.Vector3();
+const _floorPlane = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0 };
 function lerpAngle(a, b, t) {
   let d = b - a;
   while (d > Math.PI) d -= Math.PI * 2;
@@ -356,7 +358,16 @@ export class RaceRenderer {
           upper.rotation.z = -(lean + wobble) * 0.8 * swayK;
           upper.rotation.x = -pitch * 1.3 + this.pushLean(r);
           if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
-          if (ud.rider.userData.keepFeetAboveFloor) ud.rider.userData.keepFeetAboveFloor();
+          if (ud.rider.userData.keepFeetAboveFloor) {
+            if (slopePitch !== 0) {
+              _floorN.set(0, 1, 0).applyQuaternion(m.quaternion).normalize();
+              _floorPlane.x = x; _floorPlane.y = gy; _floorPlane.z = z;
+              _floorPlane.nx = _floorN.x; _floorPlane.ny = _floorN.y; _floorPlane.nz = _floorN.z;
+              ud.rider.userData.keepFeetAboveFloor(gy, _floorPlane);
+            } else {
+              ud.rider.userData.keepFeetAboveFloor(gy);
+            }
+          }
         }
       }
 
