@@ -32,8 +32,13 @@ export async function prepareSceneForRender(renderer, scene, camera, { offscreen
   scene.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
   try {
     scene.updateMatrixWorld(true);
-    if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
-    else if (typeof renderer.compile === 'function') renderer.compile(scene, camera);
+    // Three.js r170 的 WebGPURenderer.compileAsync 內部誤少傳 doublePassList 參數給 _renderTransparents，
+    // 只要場景有透明物件就會拋出 "reading 'isShadowNodeMaterial'" 並中斷整個準備流程。
+    // WebGPURenderer 由下方實際 render() 一次建立並快取所需管線；只有舊版 WebGLRenderer 才呼叫 compile。
+    if (!renderer.isWebGPURenderer) {
+      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
+      else if (typeof renderer.compile === 'function') renderer.compile(scene, camera);
+    }
 
     if (typeof renderer.initTexture === 'function') {
       const textures = new Set();

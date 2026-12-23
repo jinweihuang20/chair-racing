@@ -1214,7 +1214,7 @@ async function bgPrepareTrack(trackId, track) {
   if (fgBusy()) return false;
   await later();
   if (fgBusy()) return false;
-  await renderer.compileAsync(scene, camera);
+  if (!renderer.isWebGPURenderer && typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
   if (fgBusy()) return false;
   await later();
   if (fgBusy()) return false;

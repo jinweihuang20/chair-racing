@@ -64,7 +64,10 @@ export function applyOutfitTint(material, shirtMask, gearMask, { shirtColor, pan
   const tGear = gearMask || emptyMask();
 
   const nm = new THREE.MeshStandardNodeMaterial();
-  nm.copy(material);
+  // 注意：不可直接呼叫 nm.copy(material)！
+  // Three.js r170 的 NodeMaterial.copy() 會把 source 上不存在的 *Node 屬性（包含 fragmentNode）
+  // 覆寫成 undefined 而非 null，導致渲染時出現 "reading 'isOutputStructNode'" 全黑畫面。
+  THREE.MeshStandardMaterial.prototype.copy.call(nm, material);
 
   const mapUv = uv();
   let colNode = material.map
