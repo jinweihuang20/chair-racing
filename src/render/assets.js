@@ -8,10 +8,30 @@ const texLoader = new THREE.TextureLoader();
 const rgbeLoader = new RGBELoader();
 const cache = new Map();
 
+// 尚未下載完成的貼圖。TextureLoader.load 會立刻回傳空貼圖、之後才填入影像，
+// 所以載入畫面要等這些都完成，才不會進入畫面後才陸續出現貼圖。
+const pendingTex = new Set();
+function trackTex(t, alreadySettled) {
+  const img = t.image;
+  if (alreadySettled || !img || !img.addEventListener || img.complete) return;
+  const p = new Promise((resolve) => {
+    const done = () => { pendingTex.delete(p); resolve(); };
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', done, { once: true });
+  });
+  pendingTex.add(p);
+}
+export async function waitForTextures() {
+  // 迴圈：等待期間若又有新貼圖開始載入，也一起等
+  while (pendingTex.size) await Promise.all([...pendingTex]);
+}
+
 export function loadTex(path, { srgb = false, repeat = 1 } = {}) {
   const key = path + srgb + repeat;
   if (cache.has(key)) return cache.get(key);
-  const t = texLoader.load(assetUrl(path));
+  let settled = false;
+  const t = texLoader.load(assetUrl(path), () => { settled = true; }, undefined, () => { settled = true; });
+  trackTex(t, settled);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;

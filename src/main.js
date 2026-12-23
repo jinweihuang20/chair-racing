@@ -9,6 +9,7 @@ import { RaceRenderer } from './render/raceRenderer.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { buildEnvironment } from './render/trackMesh.js';
 import { preloadRiders } from './render/riders.js';
+import { prepareSceneForRender } from './render/prepare.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -161,6 +162,50 @@ let showChair = null;
 let showAngle = 0;
 let paused = false;
 let resultsShown = false;
+// 準備場景期間為 true：主迴圈不推進比賽、也不另外畫畫面，載入畫面一直蓋著
+let preparing = false;
+let loadingToken = 0;
+function showLoading() { loadingToken++; $('loading').classList.remove('hidden'); }
+function hideLoading() { $('loading').classList.add('hidden'); }
+
+// 把展示用椅子擺成選單/改裝畫面第一幀的樣子（與主迴圈相同的擺法）
+function poseShowScene() {
+  if (!showChair) return;
+  const base = showChair.userData.baseHeading || 0;
+  const orbit = state === 'garage' ? showAngle : showAngle * 0.6;
+  // 椅背朝前：展示的椅子也轉 180 度，讓騎士面向鏡頭、椅背朝賽道前方
+  showChair.rotation.y = base + Math.PI;
+  const cx = showChair.position.x, cz = showChair.position.z;
+  const radius = state === 'garage' ? 2.6 : 4.2;
+  // 從椅子前方繞到側邊展示
+  const a = base + Math.PI * 0.8 + Math.sin(orbit) * 0.6;
+  const portrait = innerWidth / innerHeight < 1;
+  const rr = portrait ? radius * 1.35 : radius;
+  camera.position.set(cx + Math.sin(a) * rr, state === 'garage' ? 1.25 : 1.9, cz + Math.cos(a) * rr);
+  camera.lookAt(cx, state === 'garage' && portrait ? -0.6 : 0.75, cz);
+  if (raceRenderer.sun) {
+    const d = raceRenderer.cfg.sun.dir;
+    raceRenderer.sun.position.set(cx + d[0] * 30, d[1] * 30, cz + d[2] * 30);
+    raceRenderer.sun.target.position.set(cx, 0, cz);
+  }
+  const showRider = showChair.userData.rider;
+  if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor();
+}
+
+// 選單/改裝畫面：椅子與場景都放好後，準備完成才收起載入畫面
+async function finishShowScreen() {
+  const token = loadingToken;
+  preparing = true;
+  try {
+    poseShowScene();
+    await prepareSceneForRender(renderer, scene, camera);
+  } catch (e) {
+    console.warn('場景準備失敗', e);
+  } finally {
+    preparing = false;
+    if (token === loadingToken) hideLoading();
+  }
+}
 const controls = new Controls($('touch'));
 
 function show(id) {
@@ -176,7 +221,13 @@ function renderTrackSelect() {
     b.className = 'track-card' + (t.id === save.trackId ? ' selected' : '');
     const best = save.best[t.id];
     b.innerHTML = `<b>${t.name}</b><small>${t.laps} 圈${best ? '・最佳 ' + fmtTime(best) : ''}</small>`;
-    b.onclick = async () => { save.trackId = t.id; persist(); renderTrackSelect(); await ensureEnvironment(t.id); };
+    b.onclick = async () => {
+      save.trackId = t.id; persist(); renderTrackSelect();
+      if (envKey === t.id) return;
+      showLoading();
+      await ensureEnvironment(t.id);
+      await finishShowScreen();
+    };
     box.appendChild(b);
   }
   $('trackDesc').textContent = TRACKS[save.trackId].desc;
@@ -246,7 +297,7 @@ function placeShowChair() {
 
 async function ensureEnvironment(trackId) {
   if (envKey === trackId) return;
-  $('loading').classList.remove('hidden');
+  showLoading();
   if (session) { /* 環境會由 renderer 清掉 */ }
   raceRenderer.clear();
   if (showChair) { scene.remove(showChair); }
@@ -256,28 +307,34 @@ async function ensureEnvironment(trackId) {
   envKey = trackId;
   if (showChair) scene.add(showChair);
   placeShowChair();
-  $('loading').classList.add('hidden');
+  // 載入畫面由呼叫端在整個畫面（含展示椅子）準備完成後才收起
 }
 
 // ---------- 流程 ----------
 async function goMenu() {
+  showLoading();
+  preparing = true;
   state = 'menu';
   endRace();
   await ensureEnvironment(save.trackId);
   if (!showChair) rebuildShowChair(); else { showChair.visible = true; placeShowChair(); }
   renderTrackSelect();
   show('menu');
+  await finishShowScreen();
   $('touch').classList.remove('show');
   $('pushHint').classList.add('hidden');
   document.body.classList.remove('playing');
 }
 async function goGarage() {
+  showLoading();
+  preparing = true;
   state = 'garage';
   endRace();
   await ensureEnvironment(save.trackId);
   if (!showChair) rebuildShowChair(); else showChair.visible = true;
   renderGarage();
   show('garage');
+  await finishShowScreen();
 }
 
 function endRace() {
@@ -289,20 +346,31 @@ function endRace() {
 }
 
 async function startRace() {
+  showLoading();
+  preparing = true;
   state = 'race';
   resultsShown = false;
   paused = false;
   endRace();
   show('race');
-  $('loading').classList.remove('hidden');
   if (showChair) showChair.visible = false;
   raceRenderer.clear();
   envKey = null;
   const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: 5, seed: (Math.random() * 1e9) | 0 });
   session = createSession(config);
-  await raceRenderer.load(session.world);
+  try {
+    await raceRenderer.load(session.world);
+    // 先把椅子、騎士擺到起跑位置並設定追尾鏡頭，再準備渲染
+    raceRenderer.update(0, 1, 'race');
+    raceRenderer.hideNearCamera('race');
+    await prepareSceneForRender(renderer, scene, camera);
+  } catch (e) {
+    console.warn('場景準備失敗', e);
+  }
+  // 場景全部準備好之後才開始倒數、收起載入畫面
   session.start();
-  $('loading').classList.add('hidden');
+  preparing = false;
+  hideLoading();
   $('touch').classList.toggle('show', isTouch);
   document.body.classList.add('playing');
   $('centerMsg').classList.add('hidden');
@@ -437,6 +505,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (preparing) return;
 
   if ((state === 'menu' || state === 'garage') && showChair) {
     showAngle += dt * 0.45;
@@ -489,6 +558,8 @@ function frame(now) {
 // ---------- 啟動 ----------
 (async () => {
   await preloadRiders();
+  // 招牌等文字貼圖用 canvas 產生，等網頁字型載入完再建立，避免之後字型才換上
+  try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 忽略 */ }
   await goMenu();
   requestAnimationFrame(frame);
   // 供自動化測試/截圖使用
