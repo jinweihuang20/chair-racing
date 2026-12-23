@@ -21,6 +21,9 @@ import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
 import {
   ICONS, CHAIR_ICON_MAP, TRACK_ENV_LABEL, LOADING_TIPS, buildTrackSvg,
 } from './ui/icons.js';
+import { validatePlayerId } from './sim/playerId.js';
+import { MultiplayerClient } from './net/MultiplayerClient.js';
+import { MP_OVERLAY_HTML, createMultiplayerUI, esc } from './ui/multiplayerUI.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -31,8 +34,10 @@ function loadSave() {
       const d = JSON.parse(raw);
       const progress = sanitizeProgress(d.progress);
       const custom = sanitizeEquipped(d.custom, progress);
+      const idCheck = validatePlayerId(d.playerName || '');
       return {
         version: 2,
+        playerName: idCheck.ok ? idCheck.value : '',
         custom,
         trackId: TRACKS[d.trackId] ? d.trackId : 'office',
         best: d.best && typeof d.best === 'object' ? d.best : {},
@@ -41,7 +46,7 @@ function loadSave() {
     }
   } catch (e) { /* 忽略損毀的存檔 */ }
   const progress = defaultProgress();
-  return { version: 2, custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', best: {}, progress };
+  return { version: 2, playerName: '', custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', best: {}, progress };
 }
 function persist() {
   try {
@@ -77,16 +82,21 @@ app.innerHTML = `
           <p class="brand-sub">椅背朝前，雙腳踩地往前衝・左腳左轉、右腳右轉</p>
         </div>
       </div>
-      <button class="driver-card" id="menuDriverCard" type="button" title="前往椅子與改裝">
-        <div class="driver-top">
-          <span class="title-tag" id="menuTitle"></span>
-          <span class="driver-name" id="menuRider"></span>
-        </div>
-        <div class="driver-meta">
-          <span class="driver-chair" id="menuChair"></span>
-          <span class="parts-chip">${ICONS.parts}<span id="menuParts">0</span></span>
-        </div>
-      </button>
+      <div class="menu-top-right">
+        <button class="id-pill-btn unset" id="btnMenuEditId" type="button" title="設定或變更遊戲 ID">
+          ${ICONS.edit}<span>ID</span><span class="id-val" id="menuIdLabel">未設定</span>
+        </button>
+        <button class="driver-card" id="menuDriverCard" type="button" title="前往椅子與改裝">
+          <div class="driver-top">
+            <span class="title-tag" id="menuTitle"></span>
+            <span class="driver-name" id="menuRider"></span>
+          </div>
+          <div class="driver-meta">
+            <span class="driver-chair" id="menuChair"></span>
+            <span class="parts-chip">${ICONS.parts}<span id="menuParts">0</span></span>
+          </div>
+        </button>
+      </div>
     </div>
 
     <div class="orbit-hint">${ICONS.rotate}<span>左右拖曳可旋轉預覽</span></div>
@@ -100,7 +110,8 @@ app.innerHTML = `
         <div class="track-grid" id="trackSelect"></div>
       </div>
       <div class="menu-cta">
-        <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>開始比賽</span></button>
+        <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
+        <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
         <button class="btn" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
       </div>
     </div>
@@ -158,6 +169,7 @@ app.innerHTML = `
         </div>
       </div>
     </div>
+    <div class="hud-net-badge hidden" id="hudNetBadge"></div>
     <button class="pause-btn" id="btnPause" type="button" aria-label="暫停">${ICONS.pause}</button>
     <div class="standings" id="standings"></div>
     <div class="minimap-wrap"><canvas class="minimap" id="minimap" width="260" height="260"></canvas></div>
@@ -215,6 +227,7 @@ app.innerHTML = `
       <div class="table-wrap">
         <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
       </div>
+      <div class="res-wait-note hidden" id="resultsWaitNote">等待房主開始下一場或返回大廳…</div>
       <div class="results-actions">
         <button class="btn ghost" id="btnResultsMenu" type="button">主選單</button>
         <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
@@ -223,6 +236,7 @@ app.innerHTML = `
     </div>
   </div>
 
+  ${MP_OVERLAY_HTML}
   <div class="toast hidden" id="toast">${ICONS.check}<span id="toastText"></span></div>
 `;
 
@@ -288,6 +302,13 @@ let envKey = null;
 let envTrackId = null;
 let envPrepared = false;
 let showChair = null;
+let lobbyGroup = null;
+let lobbyLineupKey = '';
+let isMultiplayerRace = false;
+let activeLocalPlayerId = 'player';
+let garageReturnTo = 'menu';
+let lastRaceTrackId = null;
+const mpClient = new MultiplayerClient();
 let showAngle = 0;
 let manualOrbitActive = false;
 let manualOrbitAngle = 0;
@@ -336,6 +357,66 @@ function showToast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
 }
+
+const mpUI = createMultiplayerUI({
+  $,
+  client: mpClient,
+  save,
+  persist,
+  showToast,
+  onUpdateMenuId(id) {
+    const el = $('menuIdLabel');
+    const btn = $('btnMenuEditId');
+    if (el) el.textContent = id || '未設定';
+    if (btn) btn.classList.toggle('unset', !id);
+  },
+  onOpenGarageFromLobby() {
+    garageReturnTo = 'lobby';
+    goGarage();
+  },
+  onRoomChanged(room, { entered }) {
+    if (entered) {
+      goMpLobby(room);
+    } else if (state === 'mpLobby') {
+      syncLobbyEnvironmentAndLineup(room);
+    }
+  },
+  onRaceStart(msg) {
+    startMultiplayerRace(msg);
+  },
+  onReturnedToLobby(room) {
+    isMultiplayerRace = false;
+    endRace();
+    goMpLobby(room);
+  },
+  onRaceEnd(msg) {
+    if (state !== 'results' && session && session.world) {
+      session.world.phase = 'finished';
+      if (Array.isArray(msg.standings)) {
+        for (const st of msg.standings) {
+          const r = session.world.racers.find((x) => x.id === st.id);
+          if (r) {
+            r.position = st.position;
+            r.finished = st.finished;
+            r.finishTime = st.finishTime;
+            r.bestLap = st.bestLap;
+            r.disconnected = st.disconnected;
+            r.isAI = st.isAI;
+          }
+        }
+      }
+      showResults(session.world);
+    } else if (state === 'results') {
+      updateResultsButtons();
+    }
+  },
+  onLeftToHub() {
+    isMultiplayerRace = false;
+    clearLobbyLineup();
+    endRace();
+    goMpHub();
+  },
+});
 
 function showLoading() {
   loadingToken++;
@@ -489,7 +570,7 @@ async function finishShowScreen() {
 const controls = new Controls($('touch'));
 
 function show(id) {
-  for (const s of ['menu', 'garage', 'hud', 'pause', 'results']) {
+  for (const s of ['menu', 'garage', 'mpHub', 'mpLobby', 'hud', 'pause', 'results']) {
     $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
   }
 }
@@ -1171,6 +1252,224 @@ async function ensureEnvironment(trackId) {
 }
 
 // ---------- 流程 ----------
+function clearLobbyLineup() {
+  if (lobbyGroup) {
+    scene.remove(lobbyGroup);
+    disposeObject(lobbyGroup);
+    lobbyGroup = null;
+  }
+  lobbyLineupKey = '';
+}
+
+function buildLobbyLineup(room) {
+  if (!room || !showTrack) return;
+  const key = room.players.map((p) => `${p.id}:${p.name}:${JSON.stringify(p.custom)}:${p.connected ? 1 : 0}`).join('|');
+  if (lobbyLineupKey === key && lobbyGroup) return;
+  clearLobbyLineup();
+  lobbyLineupKey = key;
+  const grp = new THREE.Group();
+  const list = room.players;
+  const n = list.length;
+  const spacing = n <= 3 ? 1.55 : n <= 5 ? 1.32 : 1.15;
+  const basePt = showTrack.pointAtS(showTrack.length - 7, 0);
+  const rightX = Math.cos(basePt.heading);
+  const rightZ = -Math.sin(basePt.heading);
+
+  list.forEach((p, idx) => {
+    const off = (idx - (n - 1) / 2) * spacing;
+    const depth = -Math.abs(idx - (n - 1) / 2) * 0.28;
+    const fx = Math.sin(basePt.heading), fz = Math.cos(basePt.heading);
+    const ch = buildChair(p.custom, { riderVariant: p.custom?.riderIndex ?? 0 });
+    ch.position.set(basePt.x + rightX * off + fx * depth, 0, basePt.z + rightZ * off + fz * depth);
+    ch.rotation.y = basePt.heading + Math.PI;
+    const cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 60;
+    const g = cv.getContext('2d');
+    g.font = '800 28px "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif';
+    const label = p.name;
+    const tw = Math.min(220, g.measureText(label).width);
+    const pw = Math.max(82, tw + 34);
+    const px = (256 - pw) / 2;
+    g.fillStyle = p.id === mpClient.playerId ? 'rgba(240,184,64,0.92)' : 'rgba(10,14,22,0.85)';
+    g.beginPath(); g.roundRect(px, 10, pw, 40, 8); g.fill();
+    g.fillStyle = p.id === mpClient.playerId ? '#140e02' : '#f8fafc';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(label, 128, 31, pw - 16);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sp.position.set(0, 1.85, 0);
+    sp.scale.set(1.25, 0.29, 1);
+    ch.add(sp);
+    grp.add(ch);
+  });
+
+  grp.userData.center = new THREE.Vector3(basePt.x, 0.75, basePt.z);
+  grp.userData.baseHeading = basePt.heading;
+  grp.userData.count = n;
+  lobbyGroup = grp;
+  scene.add(grp);
+}
+
+function poseLobbyScene() {
+  if (!lobbyGroup) return;
+  const c = lobbyGroup.userData.center;
+  const bh = lobbyGroup.userData.baseHeading || 0;
+  const n = lobbyGroup.userData.count || 1;
+  const w = innerWidth, h = innerHeight;
+  const portrait = w / h < 1;
+  const dist = (portrait ? 5.2 : 4.8) + Math.max(0, n - 1) * (portrait ? 0.85 : 0.65);
+  const camAngle = bh + Math.PI + Math.sin(showAngle * 0.35) * 0.28;
+  const cx = c.x + Math.sin(camAngle) * dist;
+  const cz = c.z + Math.cos(camAngle) * dist;
+  const cy = portrait ? 2.45 : 2.15;
+  camera.position.set(cx, cy, cz);
+
+  let tx = c.x, tz = c.z, ty = portrait ? 0.15 : 0.75;
+  if (!portrait) {
+    const fdx = c.x - cx, fdz = c.z - cz;
+    const fl = Math.hypot(fdx, fdz) || 1;
+    const rx = -fdz / fl, rz = fdx / fl;
+    const shift = dist * 0.22;
+    tx += rx * shift;
+    tz += rz * shift;
+  }
+  camera.lookAt(tx, ty, tz);
+  if (raceRenderer.sun) {
+    const d = raceRenderer.cfg.sun.dir;
+    raceRenderer.sun.position.set(c.x + d[0] * 30, d[1] * 30, c.z + d[2] * 30);
+    raceRenderer.sun.target.position.set(c.x, 0, c.z);
+  }
+}
+
+async function syncLobbyEnvironmentAndLineup(room) {
+  if (!room || state !== 'mpLobby') return;
+  if (envTrackId !== room.trackId) {
+    foregroundWaiting++;
+    foregroundTrack = room.trackId;
+    try {
+      await withEnvLock(async () => {
+        await ensureEnvironment(room.trackId);
+        if (showChair) showChair.visible = false;
+        buildLobbyLineup(room);
+        poseLobbyScene();
+      });
+    } finally {
+      foregroundWaiting--;
+    }
+  } else {
+    if (showChair) showChair.visible = false;
+    buildLobbyLineup(room);
+    poseLobbyScene();
+  }
+}
+
+async function goMpHub() {
+  previewLock = null;
+  manualOrbitActive = false;
+  clearLobbyLineup();
+  state = 'mpHub';
+  endRace();
+  if (showChair) showChair.visible = true;
+  show('mpHub');
+  mpUI.enterHub();
+  $('touch').classList.remove('show');
+  $('pushHint').classList.add('hidden');
+  document.body.classList.remove('playing');
+}
+
+async function goMpLobby(room) {
+  if (!room) return;
+  mpUI.exitHub();
+  previewLock = null;
+  manualOrbitActive = false;
+  garageReturnTo = 'menu';
+  foregroundWaiting++;
+  foregroundTrack = room.trackId;
+  showLoading();
+  try {
+    await withEnvLock(async () => {
+      preparing = true;
+      state = 'mpLobby';
+      isMultiplayerRace = false;
+      endRace();
+      await ensureEnvironment(room.trackId);
+      if (showChair) showChair.visible = false;
+      buildLobbyLineup(room);
+      mpUI.renderLobby();
+      show('mpLobby');
+      poseLobbyScene();
+      await prepareSceneForRender(renderer, scene, camera, { skipRender: envPrepared });
+      preparedEnvs.add(envTrackId);
+      envPrepared = false;
+      preparing = false;
+      hideLoading();
+    });
+  } finally {
+    foregroundWaiting--;
+  }
+  $('touch').classList.remove('show');
+  $('pushHint').classList.add('hidden');
+  document.body.classList.remove('playing');
+}
+
+async function startMultiplayerRace(msg) {
+  const { config, yourId, state: initialState } = msg;
+  mpUI.exitHub();
+  previewLock = null;
+  manualOrbitActive = false;
+  clearLobbyLineup();
+  foregroundWaiting++;
+  foregroundTrack = config.trackId;
+  showLoading();
+  try {
+    await withEnvLock(async () => {
+      preparing = true;
+      state = 'race';
+      isMultiplayerRace = true;
+      activeLocalPlayerId = yourId;
+      lastRaceTrackId = config.trackId;
+      resultsShown = false;
+      paused = false;
+      endRace();
+      show('race');
+      if (showChair) showChair.visible = false;
+      const reuse = envTrackId === config.trackId && !!raceRenderer.envGroup;
+      if (!reuse) raceRenderer.clear();
+      envKey = null;
+      session = createSession(config, {
+        mode: 'network',
+        client: mpClient,
+        localPlayerId: yourId,
+        initialState,
+      });
+      try {
+        await raceRenderer.load(session.world, {
+          reuseEnv: reuse,
+          localPlayerId: yourId,
+          getRenderOffset: (id) => session.getRenderOffset?.(id),
+        });
+        envTrackId = config.trackId;
+        raceRenderer.update(0, 1, 'race');
+        raceRenderer.hideNearCamera('race');
+        await prepareSceneForRender(renderer, scene, camera);
+      } catch (e) {
+        console.warn('多人賽道準備失敗', e);
+      }
+      session.start();
+      preparing = false;
+      hideLoading();
+      $('touch').classList.toggle('show', isTouch);
+      document.body.classList.add('playing');
+      $('centerMsg').classList.add('hidden');
+      $('hudNetBadge').classList.remove('hidden');
+      lastMsg = '';
+    });
+  } finally {
+    foregroundWaiting--;
+  }
+}
+
 async function goMenu() {
   previewLock = null;
   manualOrbitActive = false;
@@ -1181,9 +1480,15 @@ async function goMenu() {
   prewarmOtherTracks();
 }
 async function goMenuLocked() {
+  mpUI.exitHub();
+  clearLobbyLineup();
+  isMultiplayerRace = false;
+  activeLocalPlayerId = 'player';
+  garageReturnTo = 'menu';
   preparing = true;
   state = 'menu';
   endRace();
+  $('hudNetBadge').classList.add('hidden');
   await ensureEnvironment(save.trackId);
   rebuildShowChair();
   showChair.visible = true;
@@ -1205,6 +1510,8 @@ async function goGarage() {
   try { await withEnvLock(goGarageLocked); } finally { foregroundWaiting--; }
 }
 async function goGarageLocked() {
+  mpUI.exitHub();
+  clearLobbyLineup();
   preparing = true;
   state = 'garage';
   endRace();
@@ -1212,6 +1519,8 @@ async function goGarageLocked() {
   rebuildShowChair();
   showChair.visible = true;
   renderGarage();
+  $('btnGarageStart').innerHTML = garageReturnTo === 'lobby' ? `${ICONS.check}<span>套用並回大廳</span>` : `${ICONS.play}<span>開始比賽</span>`;
+  $('btnGarageBack').textContent = garageReturnTo === 'lobby' ? '回大廳' : '返回';
   show('garage');
   await finishShowScreen();
 }
@@ -1233,12 +1542,18 @@ async function startRace() {
   try { await withEnvLock(startRaceLocked); } finally { foregroundWaiting--; }
 }
 async function startRaceLocked() {
+  mpUI.exitHub();
+  clearLobbyLineup();
+  isMultiplayerRace = false;
+  activeLocalPlayerId = 'player';
+  lastRaceTrackId = save.trackId;
   preparing = true;
   state = 'race';
   resultsShown = false;
   paused = false;
   endRace();
   show('race');
+  $('hudNetBadge').classList.add('hidden');
   if (showChair) showChair.visible = false;
   const reuse = envTrackId === save.trackId && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
@@ -1246,7 +1561,7 @@ async function startRaceLocked() {
   const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: 5, seed: (Math.random() * 1e9) | 0 });
   session = createSession(config);
   try {
-    await raceRenderer.load(session.world, { reuseEnv: reuse });
+    await raceRenderer.load(session.world, { reuseEnv: reuse, localPlayerId: 'player' });
     envTrackId = save.trackId;
     raceRenderer.update(0, 1, 'race');
     raceRenderer.hideNearCamera('race');
@@ -1263,30 +1578,99 @@ async function startRaceLocked() {
   lastMsg = '';
 }
 
+function exitGarage() {
+  if (garageReturnTo === 'lobby' && mpUI.currentRoom) {
+    mpUI.syncLocalCustomToRoom();
+    goMpLobby(mpUI.currentRoom);
+    return;
+  }
+  goMenu();
+}
+function handleQuitFromRace() {
+  if (isMultiplayerRace) {
+    mpClient.leaveRoom();
+    mpUI.clearRoom();
+    isMultiplayerRace = false;
+    activeLocalPlayerId = 'player';
+    goMpHub();
+    return;
+  }
+  goMenu();
+}
+function handleResultsAgain() {
+  if (isMultiplayerRace) {
+    if (mpUI.isHost) mpClient.rematch();
+    else showToast('等待房主開始下一場…');
+    return;
+  }
+  startRace();
+}
+function handleResultsMenu() {
+  if (isMultiplayerRace) {
+    if (mpUI.isHost) mpClient.returnLobby();
+    else {
+      mpClient.leaveRoom();
+      mpUI.clearRoom();
+      isMultiplayerRace = false;
+      activeLocalPlayerId = 'player';
+      goMpHub();
+    }
+    return;
+  }
+  goMenu();
+}
+function handleResultsGarage() {
+  if (isMultiplayerRace) {
+    if (mpUI.isHost) {
+      showToast('請先回到大廳再改裝');
+      mpClient.returnLobby();
+    } else {
+      mpClient.leaveRoom();
+      mpUI.clearRoom();
+      isMultiplayerRace = false;
+      goGarage();
+    }
+    return;
+  }
+  goGarage();
+}
+
 $('btnStart').onclick = startRace;
-$('btnGarage').onclick = goGarage;
-$('menuDriverCard').onclick = goGarage;
-$('btnGarageBack').onclick = goMenu;
-$('btnGarageTopBack').onclick = goMenu;
-$('btnGarageStart').onclick = startRace;
+$('btnMpOpen').onclick = () => mpUI.requirePlayerId(() => goMpHub());
+$('btnMpHubBack').onclick = goMenu;
+$('btnMenuEditId').onclick = () => mpUI.openIdModal({ title: save.playerName ? '變更遊戲 ID' : '設定你的遊戲 ID' });
+$('btnGarage').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
+$('menuDriverCard').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
+$('btnGarageBack').onclick = exitGarage;
+$('btnGarageTopBack').onclick = exitGarage;
+$('btnGarageStart').onclick = () => {
+  if (garageReturnTo === 'lobby' && mpUI.currentRoom) {
+    mpUI.syncLocalCustomToRoom();
+    goMpLobby(mpUI.currentRoom);
+    return;
+  }
+  startRace();
+};
 $('btnPause').onclick = () => togglePause();
 $('btnResume').onclick = () => togglePause(false);
-$('btnRestart').onclick = startRace;
-$('btnQuit').onclick = goMenu;
-$('btnAgain').onclick = startRace;
-$('btnResultsMenu').onclick = goMenu;
-$('btnResultsGarage').onclick = goGarage;
+$('btnRestart').onclick = () => { if (!isMultiplayerRace) startRace(); };
+$('btnQuit').onclick = handleQuitFromRace;
+$('btnAgain').onclick = handleResultsAgain;
+$('btnResultsMenu').onclick = handleResultsMenu;
+$('btnResultsGarage').onclick = handleResultsGarage;
 
 function togglePause(force) {
   if (state !== 'race' && state !== 'pause') return;
   paused = force === undefined ? !paused : force;
   state = paused ? 'pause' : 'race';
+  $('btnRestart').classList.toggle('hidden', isMultiplayerRace);
+  $('btnQuit').innerHTML = isMultiplayerRace ? `${ICONS.logout}<span>離開房間</span>` : `${ICONS.home}<span>回到主選單</span>`;
   $('pause').classList.toggle('hidden', !paused);
   $('touch').classList.toggle('show', isTouch && !paused);
 }
 controls.onAnyKey = (code) => {
   if (code === 'Escape' || code === 'KeyP') togglePause();
-  if (code === 'Enter' && state === 'results') startRace();
+  if (code === 'Enter' && state === 'results') handleResultsAgain();
 };
 
 // ---------- HUD ----------
@@ -1324,7 +1708,8 @@ function setCenter(msg) {
 }
 
 function updateHUD(world) {
-  const p = world.racers[0];
+  const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
+  if (!p) return;
   $('posNum').textContent = p.position;
   $('posTotal').textContent = '/' + world.racers.length;
   const pc = $('posCard');
@@ -1352,12 +1737,25 @@ function updateHUD(world) {
     const n = Math.ceil(world.countdown - 0.6);
     setCenter(String(Math.max(1, n)));
   } else if (world.time < 1.0 && world.phase === 'racing') setCenter('出發！');
-  else if (p.finished) setCenter('完賽！');
-  else setCenter('');
+  else if (p.finished) {
+    if (isMultiplayerRace && world.phase === 'racing') {
+      const left = Math.max(0, Math.ceil((world.finishGrace || 15) - world.finishTimer));
+      setCenter(`完賽！(${left}s)`);
+    } else setCenter('完賽！');
+  } else setCenter('');
 
-  const stHtml = world.getStandings().map((r) =>
-    `<div class="st-row${r.isAI ? '' : ' me'}"><span class="st-pos">${r.position}</span><span class="st-bar" style="background:${r.custom.color}"></span><span class="st-name">${r.name}</span></div>`
-  ).join('');
+  if (isMultiplayerRace) {
+    const rtt = mpClient.rttMs || 0;
+    const pCls = rtt === 0 ? '' : rtt < 80 ? 'ping-good' : rtt < 160 ? 'ping-mid' : 'ping-bad';
+    const code = mpUI.currentRoom?.code || '';
+    $('hudNetBadge').innerHTML = `<span>#${esc(code)}</span><span class="${pCls}">${rtt > 0 ? rtt + 'ms' : '連線中'}</span>`;
+  }
+
+  const stHtml = world.getStandings().map((r) => {
+    const isMe = r.id === activeLocalPlayerId;
+    const tag = r.disconnected ? '<span class="st-tag off">離線</span>' : (r.isBotFill ? '<span class="st-tag">AI</span>' : '');
+    return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-pos">${r.position}</span><span class="st-bar" style="background:${esc(r.custom.color)}"></span><span class="st-name">${esc(r.name)}${tag}</span></div>`;
+  }).join('');
   if (stHtml !== lastStandingHtml) {
     lastStandingHtml = stHtml;
     $('standings').innerHTML = stHtml;
@@ -1397,29 +1795,48 @@ function drawMinimap(world) {
 
   // 車手標記
   for (const r of [...world.racers].reverse()) {
-    g.fillStyle = r.isAI ? r.custom.color : '#f0b840';
-    g.beginPath(); g.arc(X(r.x), Z(r.z), r.isAI ? 6 : 9.5, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = r.isAI ? 'rgba(255,255,255,0.85)' : '#0b0d10'; g.lineWidth = r.isAI ? 1.8 : 2.5; g.stroke();
+    const isMe = r.id === activeLocalPlayerId;
+    g.fillStyle = isMe ? '#f0b840' : r.custom.color;
+    g.beginPath(); g.arc(X(r.x), Z(r.z), isMe ? 9.5 : (r.isBotFill ? 5.5 : 7), 0, Math.PI * 2); g.fill();
+    g.strokeStyle = isMe ? '#0b0d10' : (r.isBotFill ? 'rgba(255,255,255,0.65)' : '#38bdf8'); g.lineWidth = isMe ? 2.5 : 2; g.stroke();
+  }
+}
+
+function updateResultsButtons() {
+  const waitEl = $('resultsWaitNote');
+  if (isMultiplayerRace) {
+    const isHost = mpUI.isHost;
+    $('btnResultsMenu').textContent = isHost ? '回到大廳' : '離開房間';
+    $('btnResultsGarage').classList.toggle('hidden', true);
+    $('btnAgain').classList.toggle('hidden', !isHost);
+    $('btnAgain').innerHTML = `${ICONS.restart}<span>再來一場</span>`;
+    waitEl.classList.toggle('hidden', isHost);
+  } else {
+    $('btnResultsMenu').textContent = '主選單';
+    $('btnResultsGarage').classList.toggle('hidden', false);
+    $('btnAgain').classList.remove('hidden');
+    $('btnAgain').innerHTML = `${ICONS.restart}<span>再來一場</span>`;
+    waitEl.classList.add('hidden');
   }
 }
 
 function showResults(world) {
   resultsShown = true;
   state = 'results';
-  const p = world.racers[0];
-  const names = ['冠軍！', '第 2 名', '第 3 名', '第 4 名', '第 5 名', '第 6 名'];
-  $('resultsTitle').textContent = p.position === 1 ? '奪得冠軍！' : `完賽・${names[p.position - 1]}`;
+  const trackKey = lastRaceTrackId || save.trackId;
+  const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
+  $('resultsTitle').textContent = p.position === 1 ? '奪得冠軍！' : `完賽・第 ${p.position} 名`;
 
   const panel = $('resultsPanel');
   panel.classList.remove('rank-1', 'rank-2', 'rank-3');
   if (p.position <= 3) panel.classList.add(`rank-${p.position}`);
 
-  const best = save.best[save.trackId];
+  const best = save.best[trackKey];
   const isNewBest = !!(p.bestLap && (!best || p.bestLap < best));
-  if (isNewBest) save.best[save.trackId] = p.bestLap;
+  if (isNewBest) save.best[trackKey] = p.bestLap;
 
-  const isFirstClear = !save.progress.clearedTracks.includes(save.trackId);
-  if (isFirstClear) save.progress.clearedTracks.push(save.trackId);
+  const isFirstClear = !save.progress.clearedTracks.includes(trackKey);
+  if (isFirstClear) save.progress.clearedTracks.push(trackKey);
   save.progress.racesFinished += 1;
   if (p.position === 1) save.progress.wins += 1;
 
@@ -1429,8 +1846,9 @@ function showResults(world) {
   updateMenuBadge();
 
   const note = isNewBest ? '・刷新紀錄' : '';
+  const modeNote = isMultiplayerRace ? '・多人連線' : '';
   const poseName = (VICTORY_POSES[save.custom.victoryPose] || VICTORY_POSES.nod).name;
-  $('resultsSub').textContent = `${TRACKS[save.trackId].name}・${world.laps} 圈・${poseName}${note}`;
+  $('resultsSub').textContent = `${(TRACKS[trackKey] || TRACKS.office).name}・${world.laps} 圈${modeNote}・${poseName}${note}`;
   $('resultsReward').textContent = `+${reward.total}`;
   $('resultsRewardBreakdown').innerHTML = reward.lines
     .map((l) => `<span class="r-chip">${l.label} +${l.amount}</span>`)
@@ -1438,12 +1856,21 @@ function showResults(world) {
 
   const myTitle = (TITLES[save.custom.title] || TITLES.rookie).name;
   $('resultsBody').innerHTML = world.getStandings().map((r) => {
-    const label = r.isAI ? r.name : `${r.name}<span class="title-mini">${myTitle}</span>`;
+    const isMe = r.id === activeLocalPlayerId;
+    const ti = (TITLES[r.custom?.title] || TITLES.rookie).name;
+    let badge = '';
+    if (isMe) badge = `<span class="title-mini">${esc(myTitle)}</span>`;
+    else if (r.disconnected) badge = '<span class="st-tag off">離線</span>';
+    else if (r.isBotFill) badge = '<span class="st-tag">AI</span>';
+    else if (isMultiplayerRace) badge = `<span class="st-tag">${esc(ti)}</span>`;
+    const label = `${esc(r.name)}${badge}`;
     const rCls = r.position <= 3 ? ` r${r.position}` : '';
-    return `<tr class="${r.isAI ? '' : 'me'}"><td><span class="rank-num${rCls}">${r.position}</span></td><td>${label}</td><td><span class="dot" style="background:${r.custom.color}"></span>${CHAIR_TYPES[r.custom.chairType].name}</td><td>${r.finished ? fmtTime(r.finishTime) : '比賽中'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
+    return `<tr class="${isMe ? 'me' : ''}"><td><span class="rank-num${rCls}">${r.position}</span></td><td>${label}</td><td><span class="dot" style="background:${esc(r.custom.color)}"></span>${esc((CHAIR_TYPES[r.custom.chairType] || CHAIR_TYPES.office).name)}</td><td>${r.finished ? fmtTime(r.finishTime) : '未完賽'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
   }).join('');
 
+  updateResultsButtons();
   show('results');
+  $('hudNetBadge').classList.add('hidden');
   $('pushHint').classList.add('hidden');
   $('touch').classList.remove('show');
   document.body.classList.remove('playing');
@@ -1457,7 +1884,14 @@ function frame(now) {
   last = now;
   if (preparing) return;
 
-  if ((state === 'menu' || state === 'garage') && showChair) {
+  if (state === 'mpLobby' && lobbyGroup) {
+    showAngle += dt * 0.4;
+    poseLobbyScene();
+    renderer.render(scene, camera);
+    return;
+  }
+
+  if ((state === 'menu' || state === 'garage' || state === 'mpHub') && showChair) {
     if (!manualOrbitActive) showAngle += dt * 0.45;
     if (state === 'garage' && garageTab === 'pose') previewPoseTime += dt;
     poseShowScene();
@@ -1480,12 +1914,12 @@ function frame(now) {
 
   if (session && (state === 'race' || state === 'pause' || state === 'results')) {
     const world = session.world;
-    if (!paused && state !== 'results') {
-      session.submitLocalInput(controls.getInput());
-      raceRenderer.snapshot();
+    if ((!paused || isMultiplayerRace) && state !== 'results') {
+      session.submitLocalInput(paused ? { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0 } : controls.getInput());
+      if (!isMultiplayerRace) raceRenderer.snapshot();
       session.update(dt);
       for (const e of session.drainEvents()) {
-        if ((e.type === 'collision' && (e.a === 'player' || e.b === 'player')) || (e.type === 'wall' && e.id === 'player')) {
+        if ((e.type === 'collision' && (e.a === activeLocalPlayerId || e.b === activeLocalPlayerId)) || (e.type === 'wall' && e.id === activeLocalPlayerId)) {
           if (e.impulse > 2) raceRenderer.addShake(Math.min(0.4, e.impulse * 0.04));
         }
       }
@@ -1507,6 +1941,9 @@ function frame(now) {
   await Promise.all([ridersReadyP, fontsP]);
   await goMenu();
   requestAnimationFrame(frame);
+  if (mpUI.hasPendingUrlRoom) {
+    mpUI.requirePlayerId(() => goMpHub());
+  }
   window.__chairRacing = {
     get state() { return state; },
     get world() { return session ? session.world : null; },

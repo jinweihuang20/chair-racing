@@ -44,9 +44,14 @@ export function aiInput(world, r) {
   const cornerSpeed = maxCurv > 0.001 ? Math.sqrt(r.aiLatAccel / maxCurv) : 99;
   let targetSpeed = Math.min(r.stats.maxSpeed * r.aiSkill, cornerSpeed * r.aiSkill);
 
-  // 落後太多時稍微積極一點（橡皮筋，幅度小）
-  const player = world.racers[0];
-  if (player && player.progress - r.progress > 60) targetSpeed *= 1.06;
+  // 落後太多時稍微積極一點（橡皮筋，幅度小；多人模式對比領先者，保持公平）
+  let leadProg = -Infinity;
+  if (world.multiplayer) {
+    for (const o of world.racers) if (o.progress > leadProg) leadProg = o.progress;
+  } else {
+    leadProg = world.racers[0] ? world.racers[0].progress : -Infinity;
+  }
+  if (leadProg - r.progress > 60) targetSpeed *= 1.06;
 
   // 卡住時：先用雙腳撐地倒退一小段，再放開並用腳往賽道方向轉身、重新出發
   if (r.stuckTime > 1.5) {

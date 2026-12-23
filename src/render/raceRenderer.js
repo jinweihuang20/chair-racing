@@ -14,6 +14,49 @@ function lerpAngle(a, b, t) {
   return a + d * t;
 }
 
+function makeNameplateSprite(name, { color = '#f0b840', isAI = false, isBotFill = false } = {}) {
+  const cv = document.createElement('canvas');
+  const w = 320, h = 76;
+  cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  const label = isBotFill ? `[AI] ${name}` : (isAI ? `${name} (AI)` : name);
+  g.font = '700 30px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
+  const textW = Math.min(w - 56, g.measureText(label).width);
+  const pillW = Math.max(96, textW + 46);
+  const pillH = 48;
+  const px = (w - pillW) / 2;
+  const py = (h - pillH) / 2;
+
+  g.fillStyle = isBotFill ? 'rgba(12, 16, 24, 0.72)' : 'rgba(10, 14, 22, 0.86)';
+  g.beginPath();
+  g.roundRect(px, py, pillW, pillH, 10);
+  g.fill();
+  g.strokeStyle = isBotFill ? 'rgba(255,255,255,0.22)' : 'rgba(240,184,64,0.68)';
+  g.lineWidth = 2.5;
+  g.stroke();
+
+  g.fillStyle = color;
+  g.beginPath();
+  g.arc(px + 18, py + pillH / 2, 6.5, 0, Math.PI * 2);
+  g.fill();
+
+  g.fillStyle = isBotFill ? '#cbd5e1' : '#f8fafc';
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  g.fillText(label, px + 32, py + pillH / 2 + 1, pillW - 44);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(1.55, 0.37, 1);
+  sp.renderOrder = 20;
+  sp.userData.tex = tex;
+  sp.userData.labelKey = label;
+  return sp;
+}
+
 export class RaceRenderer {
   constructor(renderer, scene, camera) {
     this.renderer = renderer;
@@ -30,6 +73,8 @@ export class RaceRenderer {
     this.isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500;
     this.envCache = new Map();
     this.envTrackId = null;
+    this.localPlayerId = 'player';
+    this.getRenderOffset = null;
   }
 
   hasEnv(trackId) {
@@ -67,8 +112,10 @@ export class RaceRenderer {
     return true;
   }
 
-  async load(world, { shadows = true, reuseEnv = false } = {}) {
+  async load(world, { shadows = true, reuseEnv = false, localPlayerId = 'player', getRenderOffset = null } = {}) {
     this.world = world;
+    this.localPlayerId = localPlayerId;
+    this.getRenderOffset = getRenderOffset;
     this.victoryTime = 0;
     const trackId = world.track.def.id;
     if (reuseEnv && this.envGroup) {
@@ -111,12 +158,11 @@ export class RaceRenderer {
 
   addRacers(world) {
     const blobTex = radialShadowTexture();
-    const player = world.racers.find((r) => !r.isAI);
-    const playerVariant = player ? (player.custom.riderIndex ?? 0) : 0;
     let aiCounter = 0;
     for (const r of world.racers) {
-      // 玩家永遠使用自選角色；AI 輪流分配三位角色，增加場上多樣性
-      const variant = !r.isAI ? playerVariant : (aiCounter++ % 3);
+      // 每位真人選手都顯示自己選擇的人物；AI 輪流分配三位角色
+      const isHuman = !r.isBotFill && !( !world.multiplayer && r.isAI );
+      const variant = isHuman ? (r.custom.riderIndex ?? 0) : (aiCounter++ % 3);
       const model = buildChair(r.custom, { riderVariant: variant });
       this.scene.add(model);
       const blob = new THREE.Mesh(
@@ -126,9 +172,19 @@ export class RaceRenderer {
       blob.rotation.x = -Math.PI / 2;
       blob.position.y = 0.015;
       this.scene.add(blob);
-      this.views.push({ r, model, blob, prev: null, casterAngle: r.heading });
+      let nameplate = null;
+      if (world.multiplayer && r.id !== this.localPlayerId) {
+        nameplate = makeNameplateSprite(r.name, { color: r.custom.color, isAI: r.isAI, isBotFill: r.isBotFill });
+        this.scene.add(nameplate);
+      }
+      this.views.push({ r, model, blob, nameplate, prev: null, casterAngle: r.heading });
     }
     this.camInit = false;
+  }
+
+  localViewIndex() {
+    const i = this.views.findIndex((v) => v.r.id === this.localPlayerId);
+    return i >= 0 ? i : 0;
   }
 
   clear({ keepEnv = false } = {}) {
@@ -137,6 +193,11 @@ export class RaceRenderer {
       this.scene.remove(v.blob);
       if (v.blob.geometry) v.blob.geometry.dispose();
       if (v.blob.material) v.blob.material.dispose();
+      if (v.nameplate) {
+        this.scene.remove(v.nameplate);
+        if (v.nameplate.userData.tex) v.nameplate.userData.tex.dispose();
+        if (v.nameplate.material) v.nameplate.material.dispose();
+      }
     }
     this.views = [];
     if (keepEnv && this.envGroup) return;
@@ -164,6 +225,7 @@ export class RaceRenderer {
     if (mode === 'results') this.victoryTime += dt;
     else this.victoryTime = 0;
 
+    const localIdx = this.localViewIndex();
     const states = [];
     this.views.forEach((v, idx) => {
       const r = v.r;
@@ -173,6 +235,10 @@ export class RaceRenderer {
         z = lerp(v.prev.z, r.z, alpha);
         h = lerpAngle(v.prev.heading, r.heading, alpha);
       }
+      if (this.getRenderOffset && mode !== 'results') {
+        const off = this.getRenderOffset(r.id);
+        if (off) { x += off.x; z += off.z; h += off.h; }
+      }
       states.push({ x, z, h });
       const m = v.model;
       m.position.set(x, 0, z);
@@ -180,7 +246,21 @@ export class RaceRenderer {
       const ud = m.userData;
       const speed = Math.hypot(r.vx, r.vz);
 
-      if (mode === 'results' && idx === 0) {
+      if (v.nameplate) {
+        v.nameplate.position.set(x, 1.88, z);
+        const wantKey = r.isBotFill ? `[AI] ${r.name}` : (r.isAI ? `${r.name} (AI)` : r.name);
+        if (v.nameplate.userData.labelKey !== wantKey) {
+          this.scene.remove(v.nameplate);
+          if (v.nameplate.userData.tex) v.nameplate.userData.tex.dispose();
+          if (v.nameplate.material) v.nameplate.material.dispose();
+          v.nameplate = makeNameplateSprite(r.name, { color: r.custom.color, isAI: r.isAI, isBotFill: r.isBotFill });
+          v.nameplate.position.set(x, 1.88, z);
+          this.scene.add(v.nameplate);
+        }
+        v.nameplate.visible = mode === 'race' && v.hiddenNear !== true;
+      }
+
+      if (mode === 'results' && idx === localIdx) {
         // 結算畫面：玩家騎士演出所選的勝利姿勢
         ud.lean.rotation.set(0, 0, 0);
         applyVictoryPose(m, r.custom.victoryPose || 'nod', this.victoryTime, r.custom.chairType, baseYaw);
@@ -236,9 +316,9 @@ export class RaceRenderer {
     });
 
     // 相機
-    const pv = this.views[0];
+    const pv = this.views[localIdx];
     if (!pv) return;
-    const ps = states[0];
+    const ps = states[localIdx];
     const r = pv.r;
     const speed = Math.hypot(r.vx, r.vz);
     if (mode === 'results') {
@@ -316,9 +396,10 @@ export class RaceRenderer {
 
   hideNearCamera(mode) {
     const cam = this.camera.position;
+    const localIdx = this.localViewIndex();
     this.views.forEach((v, i) => {
       let vis = true;
-      if (mode === 'race' && i > 0) {
+      if (mode === 'race' && i !== localIdx) {
         const dx = v.model.position.x - cam.x, dz = v.model.position.z - cam.z;
         const d = Math.hypot(dx, dz);
         const wasHidden = v.hiddenNear === true;
@@ -327,6 +408,7 @@ export class RaceRenderer {
       } else v.hiddenNear = false;
       v.model.visible = vis;
       v.blob.visible = vis;
+      if (v.nameplate) v.nameplate.visible = mode === 'race' && vis;
     });
   }
 

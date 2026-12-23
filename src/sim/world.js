@@ -73,6 +73,8 @@ export class RaceWorld {
     const def = TRACKS[config.trackId] || TRACKS.office;
     this.track = new Track(def);
     this.laps = config.laps || def.laps;
+    this.multiplayer = !!config.multiplayer;
+    this.finishGrace = config.finishGrace ?? (this.multiplayer ? 15 : 4);
     this.seed = config.seed ?? 12345;
     this.rng = mulberry32(this.seed);
     this.tick = 0;
@@ -97,8 +99,8 @@ export class RaceWorld {
     const custom = sanitizeCustom(rc.custom);
     const stats = deriveStats(custom);
     return {
-      id: rc.id, index: i, name: rc.name, isAI: !!rc.isAI, custom, stats,
-      x: 0, z: 0, heading: 0, vx: 0, vz: 0,
+      id: rc.id, index: i, name: rc.name, isAI: !!rc.isAI, isBotFill: !!rc.isBotFill, disconnected: !!rc.disconnected, custom, stats,
+      x: 0, z: 0, heading: 0, vx: 0, vz: 0, vf: 0, vl: 0, ax: 0, prevVf: 0, yawRate: 0,
       // 視覺用的動態（由模擬計算，保持確定性）
       yawVis: 0, lean: 0, pitch: 0, wobble: 0, wobbleV: 0, seatSpin: 0,
       wheelSpin: 0, steerVis: 0,
@@ -108,10 +110,10 @@ export class RaceWorld {
       offTrack: false, hitWall: 0, collisionImpulse: 0, driftAmount: 0,
       input: emptyInput(),
       // 踩地狀態（每隻腳：-1 表示閒置，否則為這次踩地經過的秒數）
-      pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0,
+      pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0, pushPowL: 0, pushPowR: 0,
       prevLeftFoot: 0, prevRightFoot: 0, lastFoot: 0, pushCount: 0, lastPushPower: 0,
       footTurn: 0, // 最近一次踩地加的角速度方向：1 左腳（畫面往左）、-1 右腳（畫面往右）、0 無
-      aiFoot: 0, aiTimer: 0.1 + this.rng() * 0.2,
+      aiFoot: 0, aiHold: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
       aiLatAccel: 11 + this.rng() * 3, stuckTime: 0, wrongWay: false,
     };
@@ -175,14 +177,25 @@ export class RaceWorld {
     this.updatePositions();
 
     if (this.phase === 'racing') {
-      const player = this.racers.find((r) => !r.isAI);
       const allDone = this.racers.every((r) => r.finished);
-      if (player && player.finished) this.finishTimer += dt;
-      if (allDone || (player && player.finished && this.finishTimer > 4)) {
-        this.phase = 'finished';
-        this.events.push({ type: 'raceEnd' });
+      if (this.multiplayer) {
+        const humans = this.racers.filter((r) => !r.isAI);
+        const anyHumanFinished = humans.some((r) => r.finished);
+        const allHumansFinished = humans.length > 0 && humans.every((r) => r.finished);
+        if (anyHumanFinished) this.finishTimer += dt;
+        if (allDone || allHumansFinished || (anyHumanFinished && this.finishTimer >= this.finishGrace) || (humans.length === 0 && allDone)) {
+          this.phase = 'finished';
+          this.events.push({ type: 'raceEnd' });
+        }
+      } else {
+        const player = this.racers.find((r) => !r.isAI);
+        if (player && player.finished) this.finishTimer += dt;
+        if (allDone || (player && player.finished && this.finishTimer > this.finishGrace)) {
+          this.phase = 'finished';
+          this.events.push({ type: 'raceEnd' });
+        }
+        if (!player && allDone) this.phase = 'finished';
       }
-      if (!player && allDone) this.phase = 'finished';
     }
     return this.events;
   }
@@ -335,16 +348,26 @@ export class RaceWorld {
         const rvx = b.vx - a.vx, rvz = b.vz - a.vz;
         const vn = rvx * nx + rvz * nz;
         if (vn < 0) {
-          const e = 0.45;
-          const jImp = (-(1 + e) * vn) / (1 / ma + 1 / mb);
+          // 碰撞偏向打亂節奏而非把人撞飛：降低反彈係數並限制單次速度修正
+          const e = 0.35;
+          const rawImp = (-(1 + e) * vn) / (1 / ma + 1 / mb);
+          const jImp = Math.min(rawImp, 5.5);
           a.vx -= (jImp / ma) * nx; a.vz -= (jImp / ma) * nz;
           b.vx += (jImp / mb) * nx; b.vz += (jImp / mb) * nz;
           const impact = Math.abs(vn);
           if (impact > 1.2) {
             a.collisionImpulse = Math.max(a.collisionImpulse, impact);
             b.collisionImpulse = Math.max(b.collisionImpulse, impact);
+            // 較明顯的擦撞會短暫打亂踩地節奏（輕微冷卻）
+            if (impact > 2.2) {
+              const disrupt = Math.min(0.2, 0.08 + (impact - 2.2) * 0.025);
+              a.pushLCd = Math.max(a.pushLCd, disrupt);
+              a.pushRCd = Math.max(a.pushRCd, disrupt);
+              b.pushLCd = Math.max(b.pushLCd, disrupt);
+              b.pushRCd = Math.max(b.pushRCd, disrupt);
+            }
             // 撞到時的晃動衝量設上限，避免高速擦撞讓上半部瞬間甩到最大角度而劇烈抖動
-            a.wobbleV += Math.min(WOBBLE_HIT_MAX, impact * 0.45 / ma); b.wobbleV += Math.min(WOBBLE_HIT_MAX, impact * 0.45 / mb);
+            a.wobbleV += Math.min(WOBBLE_HIT_MAX, impact * 0.42 / ma); b.wobbleV += Math.min(WOBBLE_HIT_MAX, impact * 0.42 / mb);
             this.events.push({ type: 'collision', a: a.id, b: b.id, impulse: impact, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
           }
         }
@@ -480,4 +503,61 @@ export class RaceWorld {
       if (r) Object.assign(r, rs, { input: { ...rs.input } });
     }
   }
+
+  // 精簡網路快照（20 Hz 廣播用，數值適度四捨五入降低頻寬）
+  getNetState() {
+    const r2 = (v) => Math.round((v || 0) * 100) / 100;
+    const r3 = (v) => Math.round((v || 0) * 1000) / 1000;
+    return {
+      t: this.tick,
+      tm: r3(this.time),
+      ph: this.phase === 'countdown' ? 0 : this.phase === 'racing' ? 1 : 2,
+      cd: r2(this.countdown),
+      ft: r2(this.finishTimer),
+      rs: this.racers.map((r) => [
+        r.id,
+        r3(r.x), r3(r.z), r3(r.heading),
+        r2(r.vx), r2(r.vz), r2(r.vf), r2(r.vl), r2(r.yawRate),
+        r2(r.lean), r2(r.pitch), r2(r.wobble), r2(r.seatSpin), r2(r.wheelSpin), r2(r.steerVis),
+        r2(r.s), r.trackIndex, r.cpNext, r.lap, r2(r.progress),
+        r3(r.lapStartTime), r3(r.lastLap), r3(r.bestLap),
+        r.finished ? 1 : 0, r3(r.finishTime), r.position,
+        r.offTrack ? 1 : 0, r.wrongWay ? 1 : 0,
+        r2(r.collisionImpulse), r2(r.hitWall), r2(r.driftAmount),
+        r3(r.pushL), r3(r.pushR), r3(r.pushLCd), r3(r.pushRCd),
+        r2(r.pushPowL), r2(r.pushPowR),
+        r.prevLeftFoot ? 1 : 0, r.prevRightFoot ? 1 : 0, r.lastFoot,
+        r.isAI ? 1 : 0, r.disconnected ? 1 : 0,
+        r.input.leftFoot ? 1 : 0, r.input.rightFoot ? 1 : 0, r2(r.input.brake), r.input.drift ? 1 : 0,
+      ]),
+    };
+  }
+
+  applyNetRacerTuple(r, a) {
+    r.x = a[1]; r.z = a[2]; r.heading = a[3];
+    r.vx = a[4]; r.vz = a[5]; r.vf = a[6]; r.vl = a[7]; r.yawRate = a[8];
+    r.lean = a[9]; r.pitch = a[10]; r.wobble = a[11]; r.seatSpin = a[12]; r.wheelSpin = a[13]; r.steerVis = a[14];
+    r.s = a[15]; r.trackIndex = a[16]; r.cpNext = a[17]; r.lap = a[18]; r.progress = a[19];
+    r.lapStartTime = a[20]; r.lastLap = a[21]; r.bestLap = a[22];
+    r.finished = !!a[23]; r.finishTime = a[24]; r.position = a[25];
+    r.offTrack = !!a[26]; r.wrongWay = !!a[27];
+    r.collisionImpulse = a[28]; r.hitWall = a[29]; r.driftAmount = a[30];
+    r.pushL = a[31]; r.pushR = a[32]; r.pushLCd = a[33]; r.pushRCd = a[34];
+    r.pushPowL = a[35]; r.pushPowR = a[36];
+    r.prevLeftFoot = a[37]; r.prevRightFoot = a[38]; r.lastFoot = a[39];
+    r.isAI = !!a[40]; r.disconnected = !!a[41];
+    r.input = { leftFoot: a[42], rightFoot: a[43], brake: a[44], drift: a[45] };
+  }
+
+  applyNetState(s) {
+    this.tick = s.t; this.time = s.tm;
+    this.phase = s.ph === 0 ? 'countdown' : s.ph === 1 ? 'racing' : 'finished';
+    this.countdown = s.cd; this.finishTimer = s.ft;
+    for (const a of s.rs) {
+      const r = this.racers.find((x) => x.id === a[0]);
+      if (r) this.applyNetRacerTuple(r, a);
+    }
+  }
 }
+
+export { AI_NAMES, AI_PRESETS };

@@ -36,6 +36,15 @@ export const ICONS = {
   // 品牌標誌
   emblem: '<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M6 28L13 8h10l-3 11h8l-4 9H6z" fill="currentColor" opacity="0.95"/><path d="M12 24h9l1.2-3H13.1z" fill="#0b0d10"/><circle cx="12" cy="30.5" r="2.2" fill="currentColor"/><circle cx="22.5" cy="30.5" r="2.2" fill="currentColor"/></svg>',
   wheel: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8"/><path d="M12 4v5M12 15v5M4 12h5M15 12h5"/>'),
+  users: svg('<circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c.8-3.8 3.2-5.8 6.5-5.8s5.7 2 6.5 5.8"/><circle cx="17.2" cy="8.8" r="2.6"/><path d="M16.5 14.6c2.5.3 4.3 2 5 5.4"/>'),
+  crown: svg('<path d="M3.5 18L5 7l4.5 4.2L12 5l2.5 6.2L19 7l1.5 11H3.5z"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M5.5 15.5h-1a1.5 1.5 0 0 1-1.5-1.5V5.5A1.5 1.5 0 0 1 4.5 4H13a1.5 1.5 0 0 1 1.5 1.5v1"/>'),
+  link: svg('<path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10.5a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/>'),
+  wifi: svg('<path d="M2.5 9.5a14 14 0 0 1 19 0"/><path d="M6 13a9 9 0 0 1 12 0"/><path d="M9.5 16.5a4 4 0 0 1 5 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none"/>'),
+  edit: svg('<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l4 4"/>'),
+  bot: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5"/>'),
+  logout: svg('<path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10"/><path d="M15 8l4 4-4 4M9 12h10"/>'),
+  dice: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.2" fill="currentColor" stroke="none"/>'),
 };
 
 export const CHAIR_ICON_MAP = {
