@@ -320,7 +320,6 @@ body.playing .vignette { opacity: 0.25; }
     "foot panel";
   gap: 10px 16px;
 }
-#garage > * { pointer-events: none; }
 .garage-topbar {
   grid-area: head; pointer-events: auto;
   display: flex; align-items: center; justify-content: flex-start; gap: 10px;
