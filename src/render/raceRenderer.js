@@ -28,9 +28,19 @@ export class RaceRenderer {
     this.isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500;
   }
 
-  async load(world, { shadows = true } = {}) {
+  async load(world, { shadows = true, reuseEnv = false } = {}) {
     this.world = world;
-    this.clear();
+    if (reuseEnv && this.envGroup) {
+      this.clear({ keepEnv: true });
+    } else {
+      this.clear();
+      await this.buildEnv(world, shadows);
+    }
+    this.addRacers(world);
+    this.camInit = false;
+  }
+
+  async buildEnv(world, shadows) {
     const { group, cfg } = await buildEnvironment(this.scene, world.track, this.renderer);
     this.envGroup = group;
     this.cfg = cfg;
@@ -52,7 +62,9 @@ export class RaceRenderer {
     const hemi = new THREE.HemisphereLight(0xffffff, 0x555555, cfg.hemi);
     this.scene.add(hemi);
     this.hemi = hemi;
+  }
 
+  addRacers(world) {
     const blobTex = radialShadowTexture();
     for (const r of world.racers) {
       const model = buildChair(r.custom, { riderVariant: r.index ?? 0 });
@@ -66,14 +78,23 @@ export class RaceRenderer {
     this.camInit = false;
   }
 
-  clear() {
+  // keepEnv = true：保留目前的場景、光源與陰影貼圖，只清掉椅子（同一條賽道在選單與比賽之間切換時使用）
+  clear({ keepEnv = false } = {}) {
     for (const v of this.views) {
       this.scene.remove(v.model); disposeObject(v.model);
       this.scene.remove(v.blob);
+      if (v.blob.geometry) v.blob.geometry.dispose();
+      if (v.blob.material) v.blob.material.dispose();
     }
     this.views = [];
+    if (keepEnv && this.envGroup) return;
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
-    if (this.sun) { this.scene.remove(this.sun); this.scene.remove(this.sun.target); this.sun = null; }
+    if (this.sun) {
+      this.scene.remove(this.sun); this.scene.remove(this.sun.target);
+      // 釋放陰影貼圖，否則每次重建場景都會留下一張 2048x2048 的陰影貼圖
+      if (this.sun.shadow) this.sun.shadow.dispose();
+      this.sun = null;
+    }
     if (this.hemi) { this.scene.remove(this.hemi); this.hemi = null; }
   }
 

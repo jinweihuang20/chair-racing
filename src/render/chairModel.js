@@ -10,6 +10,7 @@ import { createRealisticRider } from './riders.js';
 export const SWAY_FACTOR = { gaming: 1.0, office: 0.45, folding: 0 };
 
 const matCache = new Map();
+let flagTexShared = null;
 function cached(key, make) {
   if (!matCache.has(key)) matCache.set(key, make());
   return matCache.get(key);
@@ -392,12 +393,13 @@ function buildAccessory(kind, c) {
   } else if (kind === 'flag') {
     const pole = mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.6, 8), shared.chrome(), 0, 0.3, 0);
     g.add(pole);
-    const flagTex = (() => {
+    if (!flagTexShared) flagTexShared = (() => {
       const cv = document.createElement('canvas'); cv.width = 128; cv.height = 80;
       const gg = cv.getContext('2d');
       for (let y = 0; y < 4; y++) for (let x = 0; x < 6; x++) { gg.fillStyle = (x + y) % 2 ? '#111' : '#fff'; gg.fillRect(x * 22, y * 20, 22, 20); }
       const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
     })();
+    const flagTex = flagTexShared;
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.16, 10, 4), new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.8 }));
     flag.position.set(0.13, 0.5, 0);
     flag.castShadow = true;

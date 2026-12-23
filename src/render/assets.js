@@ -8,18 +8,16 @@ const texLoader = new THREE.TextureLoader();
 const rgbeLoader = new RGBELoader();
 const cache = new Map();
 
-// 尚未下載完成的貼圖。TextureLoader.load 會立刻回傳空貼圖、之後才填入影像，
-// 所以載入畫面要等這些都完成，才不會進入畫面後才陸續出現貼圖。
+// 尚未下載完成的貼圖。TextureLoader.load 會立刻回傳一個還沒有影像的空貼圖（texture.image 要等下載完才會被指定），
+// 所以不能靠 texture.image 判斷，而是用載入完成/失敗的回呼來記錄。
+// 之前的版本檢查 texture.image，當下它還是 undefined，結果完全沒有等到貼圖：
+// 載入畫面提早收起，貼圖還沒下載完就被上傳成黑的，之後也不會重新上傳，場景就破圖、貼圖變黑。
 const pendingTex = new Set();
-function trackTex(t, alreadySettled) {
-  const img = t.image;
-  if (alreadySettled || !img || !img.addEventListener || img.complete) return;
-  const p = new Promise((resolve) => {
-    const done = () => { pendingTex.delete(p); resolve(); };
-    img.addEventListener('load', done, { once: true });
-    img.addEventListener('error', done, { once: true });
-  });
+function trackPending() {
+  let resolve;
+  const p = new Promise((r) => { resolve = r; });
   pendingTex.add(p);
+  return () => { if (pendingTex.delete(p)) resolve(); };
 }
 export async function waitForTextures() {
   // 迴圈：等待期間若又有新貼圖開始載入，也一起等
@@ -29,9 +27,8 @@ export async function waitForTextures() {
 export function loadTex(path, { srgb = false, repeat = 1 } = {}) {
   const key = path + srgb + repeat;
   if (cache.has(key)) return cache.get(key);
-  let settled = false;
-  const t = texLoader.load(assetUrl(path), () => { settled = true; }, undefined, () => { settled = true; });
-  trackTex(t, settled);
+  const done = trackPending();
+  const t = texLoader.load(assetUrl(path), () => done(), undefined, () => done());
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;
@@ -163,4 +160,22 @@ export function textTexture(text, { w = 512, h = 128, bg = '#ffffff', fg = '#111
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+// 啟動時先開始下載第一次畫面（辦公室賽道與椅子）會用到的 HDR 與貼圖，和騎士模型同時下載，
+// 不再等騎士模型全部下載完才開始下載場景。真正建立材質時會從快取拿到同一份。
+// 只預先下載第一個畫面需要的檔案，其他賽道的貼圖仍在選到該賽道時才下載，避免搶頻寬。
+export function prefetchSceneAssets(trackId = 'office') {
+  const perTrack = {
+    office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
+    parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'] },
+    rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
+  };
+  const t = perTrack[trackId] || perTrack.office;
+  try {
+    loadHDR(t.hdr).catch(() => {});
+    for (const n of t.tex) pbrSet(n);
+    if (trackId === 'parking') loadTex('tex/concrete_garage_diff_1k.jpg', { srgb: true });
+    pbrSet('leather_white');
+  } catch (e) { /* 預先下載失敗不影響正常載入 */ }
 }

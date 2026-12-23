@@ -23,6 +23,8 @@ let counter = 0;
 
 export async function preloadRiders() {
   const loader = new GLTFLoader();
+  // 上衣遮罩與模型同時下載，不再等模型下載完才開始下載遮罩
+  const maskPromises = VARIANTS.map((_, i) => loadTintMask(i));
   await Promise.all(VARIANTS.map(async (v, i) => {
     try {
       const gltf = await loader.loadAsync(base + v.file);
@@ -48,7 +50,7 @@ export async function preloadRiders() {
         }
       });
       loaded[i] = root;
-      masks[i] = await loadTintMask(i);
+      masks[i] = await maskPromises[i];
     } catch (e) {
       console.warn('騎士模型載入失敗', v.file, e);
     }

@@ -25,8 +25,6 @@ function collectTextures(scene, out) {
   for (const t of [scene.environment, scene.background]) if (t && t.isTexture) out.add(t);
 }
 
-const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
-
 export async function prepareSceneForRender(renderer, scene, camera) {
   await waitForTextures();
 
@@ -46,11 +44,10 @@ export async function prepareSceneForRender(renderer, scene, camera) {
       try { renderer.initTexture(t); } catch (e) { /* 個別貼圖上傳失敗不阻擋進入 */ }
     }
 
-    // 實際畫幾幀：第一幀建立各種 GPU 資源，之後的幀讓非同步完成的部分穩定下來
-    for (let i = 0; i < 3; i++) {
-      renderer.render(scene, camera);
-      await nextFrame();
-    }
+    // 實際畫一幀：建立幾何資料（含形態鍵）、陰影貼圖、透明/折射用的渲染目標。
+    // 以前會畫三幀並在每幀後等 requestAnimationFrame，多出來的幀幾乎都是重複工作，
+    // 而且等待下一個畫面更新在畫面更新率低或忙碌時可能拖很久，是載入過久的主因之一。
+    renderer.render(scene, camera);
     await waitForTextures();
   } finally {
     for (const o of hidden) o.visible = false;

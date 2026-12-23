@@ -10,6 +10,7 @@ import { buildChair, disposeObject } from './render/chairModel.js';
 import { buildEnvironment } from './render/trackMesh.js';
 import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
+import { prefetchSceneAssets } from './render/assets.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -158,6 +159,8 @@ resize();
 let state = 'loading'; // menu | garage | race | pause | results
 let session = null;
 let envKey = null;
+// 目前場景實際是哪一條賽道（比賽中 envKey 會清成 null，但場景本身仍保留）
+let envTrackId = null;
 let showChair = null;
 let showAngle = 0;
 let paused = false;
@@ -299,11 +302,14 @@ async function ensureEnvironment(trackId) {
   if (envKey === trackId) return;
   showLoading();
   if (session) { /* 環境會由 renderer 清掉 */ }
-  raceRenderer.clear();
+  // 比賽結束回到選單時，若還是同一條賽道就沿用比賽中的場景，不必重建
+  const reuse = envTrackId === trackId && !!raceRenderer.envGroup;
+  if (!reuse) raceRenderer.clear();
   if (showChair) { scene.remove(showChair); }
   showTrack = new Track(TRACKS[trackId]);
   const fakeWorld = { track: showTrack, racers: [] };
-  await raceRenderer.load(fakeWorld);
+  await raceRenderer.load(fakeWorld, { reuseEnv: reuse });
+  envTrackId = trackId;
   envKey = trackId;
   if (showChair) scene.add(showChair);
   placeShowChair();
@@ -354,12 +360,15 @@ async function startRace() {
   endRace();
   show('race');
   if (showChair) showChair.visible = false;
-  raceRenderer.clear();
+  // 選單已經載好同一條賽道的場景時直接沿用，只換上參賽的椅子，開始比賽不必重建整個場景
+  const reuse = envTrackId === save.trackId && !!raceRenderer.envGroup;
+  if (!reuse) raceRenderer.clear();
   envKey = null;
   const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: 5, seed: (Math.random() * 1e9) | 0 });
   session = createSession(config);
   try {
-    await raceRenderer.load(session.world);
+    await raceRenderer.load(session.world, { reuseEnv: reuse });
+    envTrackId = save.trackId;
     // 先把椅子、騎士擺到起跑位置並設定追尾鏡頭，再準備渲染
     raceRenderer.update(0, 1, 'race');
     raceRenderer.hideNearCamera('race');
@@ -557,9 +566,12 @@ function frame(now) {
 
 // ---------- 啟動 ----------
 (async () => {
-  await preloadRiders();
+  // 騎士模型、場景貼圖同時開始下載，不再一個接一個等
+  prefetchSceneAssets(save.trackId);
+  const ridersReadyP = preloadRiders();
   // 招牌等文字貼圖用 canvas 產生，等網頁字型載入完再建立，避免之後字型才換上
-  try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 忽略 */ }
+  const fontsP = (async () => { try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 忽略 */ } })();
+  await Promise.all([ridersReadyP, fontsP]);
   await goMenu();
   requestAnimationFrame(frame);
   // 供自動化測試/截圖使用

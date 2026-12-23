@@ -3,6 +3,17 @@ import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUti
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, loadTex as loadTex2, checkerTexture, textTexture, loadHDR, clothTexture } from './assets.js';
 
+const pmremCache = new Map();
+
+// 程式產生的 canvas 貼圖只建立一次並重複使用。
+// 以前每次重建場景（切換賽道、開始比賽、回到選單）都會重新產生一份，舊的 GPU 貼圖又沒有釋放，
+// 在手機上累積到記憶體不足時就可能出現貼圖變黑、場景破圖，重建場景也比較慢。
+const canvasTexCache = new Map();
+function cachedCanvasTexture(key, make) {
+  if (!canvasTexCache.has(key)) canvasTexCache.set(key, make());
+  return canvasTexCache.get(key);
+}
+
 // 由模擬用的 Track 產生賽道與環境。環境只影響畫面，不影響模擬（除了賽道邊界已在模擬中）。
 
 function surfaceMaterial(name, { repeatMeters = 2, color = 0xffffff, roughMul = 1, normalScale = 1, envIntensity = 1 } = {}) {
@@ -124,6 +135,9 @@ function farFromTrack(track, x, z, margin) {
 const shadow = (g) => { g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return g; };
 
 function monitorScreenTexture() {
+  return cachedCanvasTexture('monitorScreenTexture', () => make_monitorScreenTexture());
+}
+function make_monitorScreenTexture() {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 144;
   const g = c.getContext('2d');
@@ -217,6 +231,9 @@ function makeDesk(rnd = Math.random) {
 }
 
 function keyboardTexture() {
+  return cachedCanvasTexture('keyboardTexture', () => make_keyboardTexture());
+}
+function make_keyboardTexture() {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 80;
   const g = c.getContext('2d');
@@ -231,6 +248,9 @@ function keyboardTexture() {
 }
 
 function leafTexture() {
+  return cachedCanvasTexture('leafTexture', () => make_leafTexture());
+}
+function make_leafTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 256;
   const g = c.getContext('2d');
@@ -389,6 +409,9 @@ function makePillar(h = 3.2, w = 0.7) {
 }
 
 function hazardTexture() {
+  return cachedCanvasTexture('hazardTexture', () => make_hazardTexture());
+}
+function make_hazardTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 64;
   const g = c.getContext('2d');
@@ -480,6 +503,9 @@ function makeACUnit() {
 
 // 起跑布條貼圖：依布條比例產生，文字保持正常比例
 function bannerTexture(aspect) {
+  return cachedCanvasTexture('banner' + aspect.toFixed(4), () => make_bannerTexture(aspect));
+}
+function make_bannerTexture(aspect) {
   const h = 256, w = Math.round(h * aspect);
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -515,6 +541,9 @@ function bannerTexture(aspect) {
 
 // 建築外牆：窗戶貼圖（含少量亮燈窗戶）
 function facadeTexture(base, glass, lit, seed) {
+  return cachedCanvasTexture(['facade', base, glass, lit, seed].join('|'), () => make_facadeTexture(base, glass, lit, seed));
+}
+function make_facadeTexture(base, glass, lit, seed) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 256;
   const g = c.getContext('2d');
@@ -552,10 +581,15 @@ function makeBuilding(w, h, d, rnd) {
   // BoxGeometry 面順序：+x, -x, +y, -y, +z, -z；每層約 3.2m、每窗格約 3m
   for (let i = 0; i < 6; i++) {
     if (i === 2 || i === 3) { mats.push(new THREE.MeshStandardMaterial({ color: 0x6b6762, roughness: 0.9 })); continue; }
-    const t = tex.clone();
-    t.needsUpdate = true;
     const fw = (i < 2) ? d : w;
-    t.repeat.set(Math.max(1, fw / 18), Math.max(1, h / 25.6));
+    const rx = Math.max(1, fw / 18), ry = Math.max(1, h / 25.6);
+    // 同一張外牆貼圖、同樣的重複次數共用一份複本，避免每次重建場景都新增 GPU 貼圖
+    const t = cachedCanvasTexture(`facadeClone|${tex.uuid}|${rx}|${ry}`, () => {
+      const c = tex.clone();
+      c.needsUpdate = true;
+      c.repeat.set(rx, ry);
+      return c;
+    });
     mats.push(new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, metalness: 0.1 }));
   }
   const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats);
@@ -618,6 +652,9 @@ function makeStartGate(track) {
 }
 
 function curbMaterial() {
+  return cachedCanvasTexture('curbMaterial', () => make_curbMaterial());
+}
+function make_curbMaterial() {
   // 紅白相間的路緣：用 canvas
   const c = document.createElement('canvas');
   c.width = 128; c.height = 32;
@@ -644,10 +681,15 @@ export async function buildEnvironment(scene, track, renderer) {
 
   // 環境光照
   const hdr = await loadHDR(cfg.hdr);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envRT = pmrem.fromEquirectangular(hdr);
+  // 環境光照貼圖依 HDR 快取，重建場景時不再重新產生，也不會留下舊的環境貼圖佔用 GPU 記憶體
+  let envRT = pmremCache.get(hdr);
+  if (!envRT) {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    envRT = pmrem.fromEquirectangular(hdr);
+    pmrem.dispose();
+    pmremCache.set(hdr, envRT);
+  }
   scene.environment = envRT.texture;
-  pmrem.dispose();
   if (cfg.background) {
     scene.background = hdr;
     scene.backgroundBlurriness = env === 'office' ? 0.15 : 0.02;
