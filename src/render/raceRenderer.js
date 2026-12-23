@@ -26,15 +26,62 @@ export class RaceRenderer {
     this.shake = 0;
     this.time = 0;
     this.isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500;
+    // 已建立過的賽道場景（環境、光源、環境光照/背景設定）依賽道保留。
+    // 以前切到別條賽道時會把目前場景整個丟掉，切回來或第一次切過去都要重新建立幾何、重新上傳貼圖與陰影貼圖；
+    // 保留後切回已看過的賽道只要把場景放回，第一次切到的賽道也可以在選單閒置時先在背景建好。
+    this.envCache = new Map();
+    this.envTrackId = null;
+  }
+
+  hasEnv(trackId) {
+    return (this.envTrackId === trackId && !!this.envGroup) || this.envCache.has(trackId);
+  }
+
+  // 把目前的賽道場景從畫面移開但保留（不釋放幾何、貼圖、陰影貼圖）
+  parkEnv() {
+    if (!this.envGroup || !this.envTrackId) return;
+    this.scene.remove(this.envGroup);
+    if (this.sun) { this.scene.remove(this.sun); this.scene.remove(this.sun.target); }
+    if (this.hemi) this.scene.remove(this.hemi);
+    this.envCache.set(this.envTrackId, {
+      group: this.envGroup, cfg: this.cfg, sun: this.sun, hemi: this.hemi,
+      environment: this.scene.environment, background: this.scene.background,
+      backgroundBlurriness: this.scene.backgroundBlurriness, backgroundIntensity: this.scene.backgroundIntensity,
+      exposure: this.renderer.toneMappingExposure,
+    });
+    this.envGroup = null; this.sun = null; this.hemi = null; this.envTrackId = null;
+  }
+
+  restoreEnv(trackId) {
+    const c = this.envCache.get(trackId);
+    if (!c) return false;
+    this.envCache.delete(trackId);
+    this.scene.add(c.group);
+    if (c.sun) { this.scene.add(c.sun); this.scene.add(c.sun.target); }
+    if (c.hemi) this.scene.add(c.hemi);
+    this.envGroup = c.group; this.cfg = c.cfg; this.sun = c.sun; this.hemi = c.hemi;
+    this.scene.environment = c.environment;
+    this.scene.background = c.background;
+    this.scene.backgroundBlurriness = c.backgroundBlurriness;
+    this.scene.backgroundIntensity = c.backgroundIntensity;
+    this.renderer.toneMappingExposure = c.exposure;
+    this.envTrackId = trackId;
+    return true;
   }
 
   async load(world, { shadows = true, reuseEnv = false } = {}) {
     this.world = world;
+    const trackId = world.track.def.id;
     if (reuseEnv && this.envGroup) {
+      this.clear({ keepEnv: true });
+    } else if (this.envTrackId === trackId && this.envGroup) {
       this.clear({ keepEnv: true });
     } else {
       this.clear();
-      await this.buildEnv(world, shadows);
+      if (!this.restoreEnv(trackId)) {
+        await this.buildEnv(world, shadows);
+        this.envTrackId = trackId;
+      }
     }
     this.addRacers(world);
     this.camInit = false;
@@ -88,6 +135,8 @@ export class RaceRenderer {
     }
     this.views = [];
     if (keepEnv && this.envGroup) return;
+    // 換到別條賽道：目前的場景保留起來，之後切回來可以直接用
+    if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
     if (this.sun) {
       this.scene.remove(this.sun); this.scene.remove(this.sun.target);

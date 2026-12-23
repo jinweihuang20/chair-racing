@@ -5,6 +5,7 @@ const base = import.meta.env.BASE_URL;
 export const assetUrl = (p) => base + p;
 
 const texLoader = new THREE.TextureLoader();
+const TEX_EXT = 'webp';
 const rgbeLoader = new RGBELoader();
 const cache = new Map();
 
@@ -40,9 +41,9 @@ export function loadTex(path, { srgb = false, repeat = 1 } = {}) {
 // Polyhaven PBR 材質組（diff / nor_gl / arm）
 export function pbrSet(name) {
   return {
-    map: loadTex(`tex/${name}_diff_1k.jpg`, { srgb: true }),
-    normalMap: loadTex(`tex/${name}_nor_gl_1k.jpg`),
-    arm: loadTex(`tex/${name}_arm_1k.jpg`),
+    map: loadTex(`tex/${name}_diff_1k.${TEX_EXT}`, { srgb: true }),
+    normalMap: loadTex(`tex/${name}_nor_gl_1k.${TEX_EXT}`),
+    arm: loadTex(`tex/${name}_arm_1k.${TEX_EXT}`),
   };
 }
 
@@ -175,7 +176,35 @@ export function prefetchSceneAssets(trackId = 'office') {
   try {
     loadHDR(t.hdr).catch(() => {});
     for (const n of t.tex) pbrSet(n);
-    if (trackId === 'parking') loadTex('tex/concrete_garage_diff_1k.jpg', { srgb: true });
+    if (trackId === 'parking') loadTex('tex/concrete_garage_diff_1k.webp', { srgb: true });
     pbrSet('leather_white');
   } catch (e) { /* 預先下載失敗不影響正常載入 */ }
+}
+
+export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop'];
+
+// 選單出現後，在背景下載其他賽道的 HDR 與貼圖，第一次切換到該賽道時就不用再等下載。
+// 一次只抓一個檔案，而且用低優先權，避免和使用者當下操作需要的下載搶頻寬。
+export async function prefetchOtherTracks(currentTrackId) {
+  const urls = [];
+  const perTrack = {
+    office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
+    parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'] },
+    rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
+  };
+  for (const id of ALL_TRACK_IDS) {
+    if (id === currentTrackId) continue;
+    const t = perTrack[id];
+    urls.push(`hdr/${t.hdr}.hdr`);
+    for (const n of t.tex) for (const k of ['diff', 'nor_gl', 'arm']) urls.push(`tex/${n}_${k}_1k.${TEX_EXT}`);
+    if (id === 'parking') urls.push(`tex/concrete_garage_diff_1k.${TEX_EXT}`);
+  }
+  for (const u of urls) {
+    try { await fetch(assetUrl(u), { priority: 'low', credentials: 'same-origin' }).then((r) => r.arrayBuffer()); } catch (e) { /* 背景預載失敗不影響正常載入 */ }
+  }
+  // 下載進瀏覽器快取後，交給原本的載入器解碼並放進貼圖快取，切換時直接使用
+  for (const id of ALL_TRACK_IDS) {
+    if (id === currentTrackId) continue;
+    try { prefetchSceneAssets(id); } catch (e) { /* 忽略 */ }
+  }
 }

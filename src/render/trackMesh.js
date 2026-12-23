@@ -30,7 +30,7 @@ function surfaceMaterial(name, { repeatMeters = 2, color = 0xffffff, roughMul = 
 // 地下停車場地面：去色、提亮後的混凝土貼圖，加上伸縮縫格線
 function garageConcreteMaterial(opts) {
   const m = surfaceMaterial('concrete_floor_02', opts);
-  m.map = loadTex2('tex/concrete_garage_diff_1k.jpg', { srgb: true });
+  m.map = loadTex2('tex/concrete_garage_diff_1k.webp', { srgb: true });
   m.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
       #include <map_fragment>
@@ -394,7 +394,7 @@ function makePillar(h = 3.2, w = 0.7) {
   const pgeo = new RoundedBoxGeometry(w, h, w, 2, 0.03);
   // 依實際尺寸縮放 UV（貼圖約 2m 一張），避免貼圖被拉長成木紋狀
   { const uv = pgeo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (w / 2), uv.getY(i) * (h / 2)); }
-  const m = new THREE.Mesh(pgeo, new THREE.MeshStandardMaterial({ map: loadTex2('tex/concrete_garage_diff_1k.jpg', { srgb: true }), normalMap: conc.normalMap, color: 0xc2c3c2, roughness: 0.9 }));
+  const m = new THREE.Mesh(pgeo, new THREE.MeshStandardMaterial({ map: loadTex2('tex/concrete_garage_diff_1k.webp', { srgb: true }), normalMap: conc.normalMap, color: 0xc2c3c2, roughness: 0.9 }));
   m.position.y = h / 2;
   // 黃黑警示條
   const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.012, 0.55, w + 0.012), new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.55 }));

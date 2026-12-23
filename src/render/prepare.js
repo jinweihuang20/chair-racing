@@ -25,7 +25,7 @@ function collectTextures(scene, out) {
   for (const t of [scene.environment, scene.background]) if (t && t.isTexture) out.add(t);
 }
 
-export async function prepareSceneForRender(renderer, scene, camera) {
+export async function prepareSceneForRender(renderer, scene, camera, { offscreen = null, skipRender = false } = {}) {
   await waitForTextures();
 
   // 暫時顯示所有物件（例如比賽中離鏡頭太近而被隱藏的對手），確保它們的資料也先準備好
@@ -47,10 +47,21 @@ export async function prepareSceneForRender(renderer, scene, camera) {
     // 實際畫一幀：建立幾何資料（含形態鍵）、陰影貼圖、透明/折射用的渲染目標。
     // 以前會畫三幀並在每幀後等 requestAnimationFrame，多出來的幀幾乎都是重複工作，
     // 而且等待下一個畫面更新在畫面更新率低或忙碌時可能拖很久，是載入過久的主因之一。
-    renderer.render(scene, camera);
+    // offscreen：背景預先建立其他賽道時，畫到離屏目標，避免把別條賽道畫到畫面上
+    if (skipRender) {
+      // 背景已預先準備過的場景：貼圖、著色器、陰影都已建立，不再重畫準備幀（關閉視錐剔除、顯示隱藏物件的那一幀很貴）
+    } else if (offscreen) {
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(offscreen);
+      try { renderer.render(scene, camera); } finally { renderer.setRenderTarget(prev); }
+    } else {
+      renderer.render(scene, camera);
+    }
     await waitForTextures();
   } finally {
     for (const o of hidden) o.visible = false;
     for (const o of culled) o.frustumCulled = true;
   }
+  // 仍正常畫一幀，讓載入畫面收起前畫布上已經是新場景
+  if (skipRender && !offscreen) renderer.render(scene, camera);
 }

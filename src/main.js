@@ -10,7 +10,7 @@ import { buildChair, disposeObject } from './render/chairModel.js';
 import { buildEnvironment } from './render/trackMesh.js';
 import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
-import { prefetchSceneAssets } from './render/assets.js';
+import { prefetchSceneAssets, prefetchOtherTracks, ALL_TRACK_IDS, waitForTextures } from './render/assets.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -161,6 +161,7 @@ let session = null;
 let envKey = null;
 // 目前場景實際是哪一條賽道（比賽中 envKey 會清成 null，但場景本身仍保留）
 let envTrackId = null;
+let envPrepared = false;
 let showChair = null;
 let showAngle = 0;
 let paused = false;
@@ -201,7 +202,9 @@ async function finishShowScreen() {
   preparing = true;
   try {
     poseShowScene();
-    await prepareSceneForRender(renderer, scene, camera);
+    await prepareSceneForRender(renderer, scene, camera, { skipRender: envPrepared });
+    preparedEnvs.add(envTrackId);
+    envPrepared = false;
   } catch (e) {
     console.warn('場景準備失敗', e);
   } finally {
@@ -227,9 +230,16 @@ function renderTrackSelect() {
     b.onclick = async () => {
       save.trackId = t.id; persist(); renderTrackSelect();
       if (envKey === t.id) return;
+      // 立刻蓋上載入畫面，並擋住背景預先建立，整個切換期間獨佔場景
+      foregroundWaiting++;
+      foregroundTrack = t.id;
       showLoading();
-      await ensureEnvironment(t.id);
-      await finishShowScreen();
+      try {
+        await withEnvLock(async () => {
+          await ensureEnvironment(t.id);
+          await finishShowScreen();
+        });
+      } finally { foregroundWaiting--; }
     };
     box.appendChild(b);
   }
@@ -298,10 +308,155 @@ function placeShowChair() {
   showChair.userData.baseHeading = p.heading;
 }
 
+// ---------- 背景預先建立其他賽道 ----------
+// 第一次切換到某條賽道時，除了下載，還要建立場景幾何、產生環境光照貼圖、編譯著色器、上傳貼圖與陰影貼圖，
+// 這些在第一次都會花時間。選單出現後，趁閒置在背景把其他賽道的場景先建好並準備好渲染，
+// 建好的場景收進 raceRenderer 的快取，使用者切換時直接拿出來用。
+// 背景作業期間 preparing = true，主迴圈不會畫畫面，準備時畫到離屏目標，所以畫面不會閃到別條賽道。
+let envLock = Promise.resolve();
+function withEnvLock(fn) {
+  const run = envLock.then(fn, fn);
+  envLock = run.catch(() => {});
+  return run;
+}
+let bgTarget = null;
+const preparedEnvs = new Set();
+let prewarmStarted = false;
+// 有使用者操作（切換賽道、開始比賽、回選單等）在排隊或進行中時 > 0，背景預先建立要讓路
+let foregroundWaiting = 0;
+// 使用者操作要前往的賽道；背景作業若剛好正在建立這條賽道，停下時直接把它留在場景中交給使用者的操作
+let foregroundTrack = null;
+function foreground(fn) {
+  foregroundWaiting++;
+  return withEnvLock(fn).finally(() => { foregroundWaiting--; });
+}
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+// 使用者的操作（切換賽道、開始比賽、回選單等）進行中或已排隊時為 true。
+// 背景預先建立會在每個步驟之間檢查，一旦使用者操作進來，就在目前這一步結束後停下並交還場景，
+// 不會讓使用者的操作等到整條賽道都預先建完。已經建好的部分保留在快取中，之後接著準備。
+const fgBusy = () => foregroundWaiting > 0;
+const later = () => new Promise((r) => setTimeout(r, 0));
+// 背景作業中途停下的賽道：已經建立但還沒準備完成渲染
+const partialEnvs = new Map();
+
+// 在背景把目前放在場景中的賽道準備到可以直接顯示：等貼圖、編譯著色器、上傳貼圖、離屏畫一幀、畫到畫布一幀。
+// 每個步驟之間讓出主執行緒並檢查使用者操作。回傳 true 表示準備完成。
+async function bgPrepareTrack(trackId, track) {
+  if (fgBusy()) return false;
+  if (showChair) showChair.visible = true;
+  showTrack = track;
+  placeShowChair();
+  poseShowScene();
+  await waitForTextures();
+  if (fgBusy()) return false;
+  await later();
+  if (fgBusy()) return false;
+  await renderer.compileAsync(scene, camera);
+  if (fgBusy()) return false;
+  await later();
+  if (fgBusy()) return false;
+  if (!bgTarget) bgTarget = new THREE.WebGLRenderTarget(Math.max(1, canvas.width), Math.max(1, canvas.height), { depthBuffer: true });
+  // 離屏畫一幀（暫時關閉視錐剔除、顯示隱藏物件），建立幾何資料、陰影貼圖等，不會畫到畫面上
+  {
+    const hidden = [], culled = [];
+    scene.traverse((o) => { if (o.visible === false) { hidden.push(o); o.visible = true; } });
+    scene.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(bgTarget);
+    try { renderer.render(scene, camera); } finally {
+      renderer.setRenderTarget(prev);
+      for (const o of hidden) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+    }
+  }
+  if (fgBusy()) return false;
+  await later();
+  if (fgBusy()) return false;
+  // 畫到渲染目標時用的著色器版本和畫到畫面（含色調映射、輸出色彩空間）不同，
+  // 所以再直接畫到畫布一次，讓畫面用的著色器也先完成首次使用。
+  // 這次繪製和把原本場景畫回畫布之間不會交還控制權給瀏覽器，使用者不會看到別條賽道閃過。
+  renderer.render(scene, camera);
+  preparedEnvs.add(trackId);
+  partialEnvs.delete(trackId);
+  return true;
+}
+
+async function prewarmTrack(trackId) {
+  if (fgBusy()) return;
+  if (preparedEnvs.has(trackId)) return;
+  if (state !== 'menu' && state !== 'garage') return;
+  if (!raceRenderer.envGroup || !envTrackId) return;
+  const prevTrack = envTrackId;
+  if (prevTrack === trackId) return;
+  const showVisible = showChair ? showChair.visible : false;
+  const savedTrack = showTrack;
+  preparing = true;
+  let track = null;
+  try {
+    raceRenderer.parkEnv();
+    if (raceRenderer.restoreEnv(trackId)) {
+      // 之前中途停下、已經建立好的場景，直接接著準備
+      track = partialEnvs.get(trackId) || new Track(TRACKS[trackId]);
+    } else {
+      track = new Track(TRACKS[trackId]);
+      await raceRenderer.load({ track, racers: [] });
+    }
+    partialEnvs.set(trackId, track);
+    await bgPrepareTrack(trackId, track);
+  } catch (e) {
+    console.warn('背景預先建立賽道失敗', e);
+  } finally {
+    // 使用者剛好要切到這條賽道：直接留在場景中交給使用者的操作，不必先放回原本的場景再換回來
+    const handOver = foregroundWaiting > 0 && foregroundTrack === trackId && !!raceRenderer.envGroup && raceRenderer.envTrackId === trackId && state !== 'race';
+    if (handOver) {
+      envTrackId = trackId;
+      if (showChair) showChair.visible = showVisible;
+      placeShowChair();
+      preparing = false;
+    } else {
+    // 把背景建立的賽道收進快取，放回原本的場景
+    if (raceRenderer.envGroup && raceRenderer.envTrackId === trackId) raceRenderer.parkEnv();
+    if (!raceRenderer.envGroup) raceRenderer.restoreEnv(prevTrack);
+    envTrackId = prevTrack;
+    showTrack = savedTrack;
+    if (showChair) showChair.visible = showVisible;
+    placeShowChair();
+    poseShowScene();
+    renderer.render(scene, camera);
+    preparing = false;
+    }
+  }
+}
+
+async function prewarmOtherTracks() {
+  if (prewarmStarted) return;
+  prewarmStarted = true;
+  // 其他賽道的檔案在背景下載，不必等下載完才開始建立場景（建立時本來就會等自己需要的檔案）
+  prefetchOtherTracks(save.trackId).catch(() => {});
+  // 讓選單先畫出幾幀再開始
+  await nextFrame(); await nextFrame();
+  const todo = ALL_TRACK_IDS.slice();
+  while (todo.length) {
+    // 使用者正在切換賽道、開始比賽或離開選單時，背景作業讓路，等使用者的操作完成再繼續
+    if (foregroundWaiting > 0 || (state !== 'menu' && state !== 'garage')) { await nextFrame(); continue; }
+    const id = todo.shift();
+    if (preparedEnvs.has(id)) continue;
+    await withEnvLock(() => prewarmTrack(id));
+    // 因使用者操作而中途停下、或暫時無法建立時，排回佇列之後再做；連續失敗太多次就放棄，避免一直重試
+    if (!preparedEnvs.has(id)) {
+      const n = (prewarmTries.get(id) || 0) + 1;
+      prewarmTries.set(id, n);
+      if (n < 20) todo.push(id);
+    }
+    await nextFrame();
+  }
+}
+const prewarmTries = new Map();
+
 async function ensureEnvironment(trackId) {
   if (envKey === trackId) return;
   showLoading();
-  if (session) { /* 環境會由 renderer 清掉 */ }
   // 比賽結束回到選單時，若還是同一條賽道就沿用比賽中的場景，不必重建
   const reuse = envTrackId === trackId && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
@@ -313,12 +468,19 @@ async function ensureEnvironment(trackId) {
   envKey = trackId;
   if (showChair) scene.add(showChair);
   placeShowChair();
+  envPrepared = preparedEnvs.has(trackId);
   // 載入畫面由呼叫端在整個畫面（含展示椅子）準備完成後才收起
 }
 
 // ---------- 流程 ----------
 async function goMenu() {
+  foregroundWaiting++;
+  foregroundTrack = save.trackId;
   showLoading();
+  try { await withEnvLock(goMenuLocked); } finally { foregroundWaiting--; }
+  prewarmOtherTracks();
+}
+async function goMenuLocked() {
   preparing = true;
   state = 'menu';
   endRace();
@@ -332,7 +494,12 @@ async function goMenu() {
   document.body.classList.remove('playing');
 }
 async function goGarage() {
+  foregroundWaiting++;
+  foregroundTrack = save.trackId;
   showLoading();
+  try { await withEnvLock(goGarageLocked); } finally { foregroundWaiting--; }
+}
+async function goGarageLocked() {
   preparing = true;
   state = 'garage';
   endRace();
@@ -352,7 +519,12 @@ function endRace() {
 }
 
 async function startRace() {
+  foregroundWaiting++;
+  foregroundTrack = save.trackId;
   showLoading();
+  try { await withEnvLock(startRaceLocked); } finally { foregroundWaiting--; }
+}
+async function startRaceLocked() {
   preparing = true;
   state = 'race';
   resultsShown = false;
