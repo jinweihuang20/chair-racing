@@ -121,7 +121,7 @@ export class RaceRenderer {
         const upper = ud.rider.userData.upper;
         upper.rotation.z = -(r.lean + r.wobble) * 0.8 * swayK;
         upper.rotation.x = -r.pitch * 1.3 + this.pushLean(r);
-        if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(legPoseFor(r));
+        if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
         // 姿勢與傾斜都套用後，把沉到地板下的腳抬回地面上
         if (ud.rider.userData.keepFeetAboveFloor) ud.rider.userData.keepFeetAboveFloor();
       }
@@ -176,8 +176,9 @@ export class RaceRenderer {
       }
       this.camera.position.copy(this.camPos);
       if (this.shake > 0.001) {
-        this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.3;
-        this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.3;
+        // 撞擊震動用連續的正弦擺動，不用每幀亂數，避免畫面整片亂跳
+        this.camera.position.x += Math.sin(this.time * 47) * this.shake * 0.09;
+        this.camera.position.y += Math.sin(this.time * 39 + 1.3) * this.shake * 0.07;
         this.shake *= Math.exp(-dt * 6);
       }
       this.camera.lookAt(this.camLook);
@@ -192,6 +193,24 @@ export class RaceRenderer {
       this.sun.position.set(ps.x + d[0] * 30, d[1] * 30, ps.z + d[2] * 30);
       this.sun.target.position.set(ps.x, 0, ps.z);
     }
+  }
+
+  // 腿部姿勢平滑：滑行（coast）姿勢與坐姿的腳高度差約 7 公分，而且滑行時會帶動大腿/髖部。
+  // 開始踩地的那一步腳從滑行姿勢直接變回坐姿、踩完結束那一步又直接變回滑行姿勢，
+  // 煞車按下/放開也會直接切換，腿和髖部就會一格一格地跳。
+  // 這裡讓顯示用的形態鍵權重以短時間常數追上目標，姿勢切換變成快速但不跳動的過渡。
+  smoothLegPose(v, r, dt) {
+    const target = legPoseFor(r);
+    if (!v.legShown || dt <= 0) { v.legShown = { ...target }; return v.legShown; }
+    const shown = v.legShown;
+    const a = 1 - Math.exp(-dt / 0.06);
+    for (const name in target) if (!(name in shown)) shown[name] = 0;
+    for (const name in shown) {
+      const t = target[name] || 0;
+      shown[name] += (t - shown[name]) * a;
+      if (Math.abs(t - shown[name]) < 0.002) shown[name] = t;
+    }
+    return shown;
   }
 
   // 踩地時上身略微前傾（往騎士面向的方向）

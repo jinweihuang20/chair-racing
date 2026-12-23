@@ -29,6 +29,8 @@ export const PUSH = {
   baseDv: 3.1,     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 };
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
+// 碰撞/撞牆時加到晃動彈簧的速度上限（彈簧 k=60，衝量 1.3 約造成 0.15 弧度的擺幅）
+export const WOBBLE_HIT_MAX = 1.3;
 
 const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
 const AI_PRESETS = [
@@ -341,7 +343,8 @@ export class RaceWorld {
           if (impact > 1.2) {
             a.collisionImpulse = Math.max(a.collisionImpulse, impact);
             b.collisionImpulse = Math.max(b.collisionImpulse, impact);
-            a.wobbleV += impact * 1.2 / ma; b.wobbleV += impact * 1.2 / mb;
+            // 撞到時的晃動衝量設上限，避免高速擦撞讓上半部瞬間甩到最大角度而劇烈抖動
+            a.wobbleV += Math.min(WOBBLE_HIT_MAX, impact * 0.45 / ma); b.wobbleV += Math.min(WOBBLE_HIT_MAX, impact * 0.45 / mb);
             this.events.push({ type: 'collision', a: a.id, b: b.id, impulse: impact, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
           }
         }
@@ -371,7 +374,7 @@ export class RaceWorld {
         r.vx *= 0.998; r.vz *= 0.998;
         if (vn > 1.5) {
           r.hitWall = vn;
-          r.wobbleV += vn * 0.8;
+          r.wobbleV += Math.min(WOBBLE_HIT_MAX, vn * 0.3);
           this.events.push({ type: 'wall', id: r.id, impulse: vn, x: r.x, z: r.z });
         }
       }
