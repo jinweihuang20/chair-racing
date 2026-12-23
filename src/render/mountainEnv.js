@@ -416,6 +416,29 @@ function coniferCrown(kind) {
   return mergeGeos(geos);
 }
 
+// 簡化樹冠（賽車遊戲不需要寫實樹林）：針葉樹用兩層低面數錐形，闊葉樹／白樺用一個低面數團塊
+function simpleCrown(kind) {
+  if (kind === 'cedar' || kind === 'larch') {
+    const dark = kind === 'larch' ? 0x6f8f3e : 0x1f4426;
+    const light = kind === 'larch' ? 0x9ab454 : 0x3b6a34;
+    const geos = [];
+    for (let t = 0; t < 2; t++) {
+      const r = t === 0 ? 2.3 : 1.5;
+      const h = t === 0 ? 7.0 : 6.0;
+      const y = t === 0 ? 2.4 : 7.2;
+      const g = new THREE.ConeGeometry(r, h, 6, 1, true);
+      g.translate(0, y + h / 2, 0);
+      geos.push({ g, color: t === 0 ? dark : light });
+    }
+    return mergeGeos(geos);
+  }
+  const r = kind === 'birch' ? 2.0 : 2.8;
+  const g = new THREE.IcosahedronGeometry(r, 0);
+  g.scale(1, kind === 'birch' ? 1.35 : 0.95, 1);
+  g.translate(0, kind === 'birch' ? 6.4 : 5.2, 0);
+  return mergeGeos([{ g, color: kind === 'birch' ? 0x7ea843 : 0x3f6b2c }]);
+}
+
 function blobCrown(kind) {
   const geos = [];
   const rnd = seededRandom(kind === 'birch' ? 71 : 72);
@@ -468,13 +491,15 @@ export function addForest(group, track, info) {
   const { heightAt, cfg, bounds: b, roadEdge, lake } = info;
   const rnd = seededRandom(cfg.seed + 55);
   const lists = { cedar: [], larch: [], broad: [], birch: [] };
-  const area = { x0: b.minX - 150, x1: b.maxX + 150, z0: b.minZ - 150, z1: b.maxZ + 150 };
-  const spacing = 5.0;
+  // 稀疏的路旁樹林：只種在道路兩側 band 範圍內，間距加大，總數控制在數百到一兩千棵
+  const area = { x0: b.minX - 60, x1: b.maxX + 60, z0: b.minZ - 60, z1: b.maxZ + 60 };
+  const spacing = 13.0;
+  const band = 42;
   for (let x = area.x0; x < area.x1; x += spacing) {
     for (let z = area.z0; z < area.z1; z += spacing) {
       const px = x + (rnd() - 0.5) * spacing * 0.9, pz = z + (rnd() - 0.5) * spacing * 0.9;
       const n = track.nearest(px, pz);
-      if (n.dist < roadEdge + 2.4) continue;
+      if (n.dist < roadEdge + 2.4 || n.dist > roadEdge + band) continue;
       if (lake && Math.hypot(px - lake.x, pz - lake.z) < lake.r * 1.22) continue;
       let skip = 0.12;
       // 濕原與湖畔草地：樹木稀疏
@@ -523,7 +548,7 @@ export function addForest(group, track, info) {
   for (const kind of Object.keys(lists)) {
     const items = lists[kind];
     if (!items.length) continue;
-    const crownGeo = (kind === 'cedar' || kind === 'larch') ? coniferCrown(kind) : blobCrown(kind);
+    const crownGeo = simpleCrown(kind);
     const crownMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: kind !== 'broad' && kind !== 'birch' });
     const trunks = new THREE.InstancedMesh(trunkGeo(kind), kind === 'birch' ? birchBark : bark, items.length);
     const crowns = new THREE.InstancedMesh(crownGeo, crownMat, items.length);
@@ -537,7 +562,8 @@ export function addForest(group, track, info) {
       col.setScalar(c.shade);
       crowns.setColorAt(i, col);
     });
-    crowns.castShadow = true;
+    // 觸控裝置不讓樹林投影，減少陰影貼圖的繪製量
+    crowns.castShadow = !(typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in globalThis));
     trunks.castShadow = false;
     group.add(trunks, crowns);
   }

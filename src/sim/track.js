@@ -283,6 +283,68 @@ export class Track {
     return { x: x + nx * lateral, z: z + nz * lateral, tx, tz, nx, nz, heading: Math.atan2(tx, tz), i };
   }
 
+  // 以 k-d tree 加速全域最近點搜尋（只在中心線取樣點很多的單程山道使用）。
+  // 結果與逐點掃描完全相同（同距離時取索引較小者），只影響速度。
+  _buildKd() {
+    const N = this.n, X = this.x, Z = this.z, leaf = 24;
+    const idx = new Int32Array(N);
+    for (let i = 0; i < N; i++) idx[i] = i;
+    const nodes = [];
+    const build = (s, e) => {
+      const id = nodes.length;
+      nodes.push(null);
+      if (e - s <= leaf) { nodes[id] = { s, e, l: -1, r: -1 }; return id; }
+      let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
+      for (let k = s; k < e; k++) {
+        const i = idx[k];
+        if (X[i] < mnx) mnx = X[i]; if (X[i] > mxx) mxx = X[i];
+        if (Z[i] < mnz) mnz = Z[i]; if (Z[i] > mxz) mxz = Z[i];
+      }
+      const axis = (mxx - mnx) >= (mxz - mnz) ? 0 : 1;
+      const arr = Array.from(idx.subarray(s, e));
+      arr.sort(axis === 0 ? (p, q) => X[p] - X[q] || p - q : (p, q) => Z[p] - Z[q] || p - q);
+      idx.set(arr, s);
+      const m = (s + e) >> 1;
+      const node = { s, e, axis, mnx, mxx, mnz, mxz, l: -1, r: -1 };
+      node.split = axis === 0 ? (X[idx[m - 1]] + X[idx[m]]) / 2 : (Z[idx[m - 1]] + Z[idx[m]]) / 2;
+      nodes[id] = node;
+      node.l = build(s, m);
+      node.r = build(m, e);
+      return id;
+    };
+    build(0, N);
+    this._kd = { nodes, idx, stack: new Int32Array(128) };
+  }
+
+  _kdNearestIndex(x, z) {
+    if (!this._kd) this._buildKd();
+    const { nodes, idx, stack } = this._kd;
+    const X = this.x, Z = this.z;
+    let best = -1, bestD = Infinity;
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const nd = nodes[stack[--sp]];
+      if (nd.l < 0) {
+        for (let k = nd.s; k < nd.e; k++) {
+          const i = idx[k];
+          const dx = X[i] - x, dz = Z[i] - z;
+          const d = dx * dx + dz * dz;
+          if (d < bestD || (d === bestD && i < best)) { bestD = d; best = i; }
+        }
+        continue;
+      }
+      const ddx = x < nd.mnx ? nd.mnx - x : (x > nd.mxx ? x - nd.mxx : 0);
+      const ddz = z < nd.mnz ? nd.mnz - z : (z > nd.mxz ? z - nd.mxz : 0);
+      if (ddx * ddx + ddz * ddz > bestD) continue;
+      // 先走比較近的子節點（堆疊後進先出，所以遠的先放入）
+      const v = nd.axis === 0 ? x : z;
+      if (v < nd.split) { stack[sp++] = nd.r; stack[sp++] = nd.l; }
+      else { stack[sp++] = nd.l; stack[sp++] = nd.r; }
+    }
+    return best;
+  }
+
   // 找最近的中心線點。hint 為上次的索引，可加速。
   nearest(x, z, hint = -1) {
     const N = this.n;
@@ -298,9 +360,15 @@ export class Track {
       if (bestD > 400) { best = -1; bestD = Infinity; }
     }
     if (best < 0) {
-      for (let i = 0; i < N; i++) {
-        const d = (this.x[i] - x) ** 2 + (this.z[i] - z) ** 2;
-        if (d < bestD) { bestD = d; best = i; }
+      // 全域搜尋：單程山道的中心線取樣點很多，用 k-d tree 加速。
+      // 結果與逐點掃描完全相同（同距離時取索引較小者），只影響速度。
+      if (N > 2000) {
+        best = this._kdNearestIndex(x, z);
+      } else {
+        for (let i = 0; i < N; i++) {
+          const d = (this.x[i] - x) ** 2 + (this.z[i] - z) ** 2;
+          if (d < bestD) { bestD = d; best = i; }
+        }
       }
     }
     const i = best;

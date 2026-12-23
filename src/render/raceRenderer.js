@@ -117,7 +117,7 @@ export class RaceRenderer {
     this.localPlayerId = localPlayerId;
     this.getRenderOffset = getRenderOffset;
     this.victoryTime = 0;
-    const trackId = world.track.open && world.track.direction === 'reverse' ? `${world.track.def.id}:reverse` : world.track.def.id;
+    const trackId = this.world.track.open && this.world.track.direction === 'reverse' ? `${this.world.track.def.id}:reverse` : this.world.track.def.id;
     if (reuseEnv && this.envGroup) {
       this.clear({ keepEnv: true });
     } else if (this.envTrackId === trackId && this.envGroup) {
@@ -134,7 +134,7 @@ export class RaceRenderer {
   }
 
   async buildEnv(world, shadows) {
-    const { group, cfg } = await buildEnvironment(this.scene, world.track, this.renderer);
+    const { group, cfg } = await buildEnvironment(this.scene, this.world.track, this.renderer);
     this.envGroup = group;
     this.cfg = cfg;
 
@@ -243,7 +243,7 @@ export class RaceRenderer {
       states.push({ x, z, h });
       const m = v.model;
       // 山道海拔：椅子與騎士放在路面高度上，並依行進方向的坡度前後傾斜
-      const trk = world.track;
+      const trk = this.world.track;
       let gy = 0, slopePitch = 0;
       if (trk.hasElevation) {
         if (v.elevHint === undefined) v.elevHint = -1;
@@ -351,7 +351,7 @@ export class RaceRenderer {
       const orbit = ps.h + Math.PI + 0.48 + Math.sin(this.victoryTime * 0.45) * 0.42;
       const dist = portrait ? 3.2 : 2.65;
       const height = portrait ? 1.55 : 1.38;
-      const rgy = trkY(world.track, ps.x, ps.z);
+      const rgy = trkY(this.world.track, ps.x, ps.z);
       const desired = new THREE.Vector3(ps.x + Math.sin(orbit) * dist, height + rgy, ps.z + Math.cos(orbit) * dist);
       // 視線略微往下，把椅子抬到畫面上半部，避開底部的結算卡片
       const lookY = portrait ? 0.18 : 0.42;
@@ -371,8 +371,8 @@ export class RaceRenderer {
       this.camHeading = lerpAngle(this.camHeading, targetH, 1 - Math.exp(-dt * 5));
       const fx = Math.sin(this.camHeading), fz = Math.cos(this.camHeading);
       // 追尾鏡頭跟著路面高度：鏡頭在選手後方的路面上方，視線看向前方路面，上下坡都能看到路
-      const camY = trkY(world.track, ps.x - fx * back, ps.z - fz * back);
-      const lookY2 = trkY(world.track, ps.x + Math.sin(ps.h) * 7, ps.z + Math.cos(ps.h) * 7);
+      const camY = trkY(this.world.track, ps.x - fx * back, ps.z - fz * back);
+      const lookY2 = trkY(this.world.track, ps.x + Math.sin(ps.h) * 7, ps.z + Math.cos(ps.h) * 7);
       const desired = new THREE.Vector3(ps.x - fx * back, height + camY, ps.z - fz * back);
       const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 7, 0.3 + lookY2, ps.z + Math.cos(ps.h) * 7);
       if (!this.camInit) {
@@ -396,7 +396,7 @@ export class RaceRenderer {
     if (this.sun) {
       const d = this.cfg.sun.dir;
       this.sun.position.set(ps.x + d[0] * 30, d[1] * 30, ps.z + d[2] * 30);
-      const sunY = trkY(world.track, ps.x, ps.z);
+      const sunY = trkY(this.world.track, ps.x, ps.z);
       this.sun.position.y += sunY;
       this.sun.target.position.set(ps.x, sunY, ps.z);
     }
