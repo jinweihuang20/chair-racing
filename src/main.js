@@ -722,6 +722,7 @@ const CHAIR_ARCHETYPE = {
   office: '均衡型',
   gaming: '高速型',
   folding: '靈活型',
+  sofa: '穩重型',
 };
 
 function wheelTag(w) {

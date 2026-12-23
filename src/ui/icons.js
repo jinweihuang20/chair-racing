@@ -33,6 +33,7 @@ export const ICONS = {
   chairOffice: svg('<rect x="8.5" y="4" width="7" height="7" rx="1.8"/><path d="M6.5 12.5h11"/><path d="M12 12.5v5.5"/><path d="M7.5 19.5h9"/><circle cx="8" cy="20.5" r="1"/><circle cx="16" cy="20.5" r="1"/>'),
   chairGaming: svg('<path d="M9 3h6l1.2 9.5H7.8z"/><path d="M6.5 12.5h11"/><path d="M6.5 9.5v3M17.5 9.5v3"/><path d="M12 12.5v5.5"/><path d="M7 19.5h10"/><circle cx="7.5" cy="20.5" r="1"/><circle cx="16.5" cy="20.5" r="1"/>'),
   chairFolding: svg('<path d="M7 4h10v5H7z"/><path d="M6.5 12.5h11"/><path d="M8 9l2 11M16 9l-2 11"/><path d="M8 15h8"/>'),
+  chairSofa: svg('<rect x="6.5" y="3.5" width="11" height="8" rx="2"/><rect x="2.5" y="8" width="4" height="6.5" rx="1.5"/><rect x="17.5" y="8" width="4" height="6.5" rx="1.5"/><path d="M6.5 11.5h11v3h-11z"/><path d="M4 14.5h16v3.5H4z"/><circle cx="6.5" cy="20" r="1.2"/><circle cx="17.5" cy="20" r="1.2"/>'),
   // 品牌標誌
   emblem: '<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M6 28L13 8h10l-3 11h8l-4 9H6z" fill="currentColor" opacity="0.95"/><path d="M12 24h9l1.2-3H13.1z" fill="#0b0d10"/><circle cx="12" cy="30.5" r="2.2" fill="currentColor"/><circle cx="22.5" cy="30.5" r="2.2" fill="currentColor"/></svg>',
   wheel: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8"/><path d="M12 4v5M12 15v5M4 12h5M15 12h5"/>'),
@@ -51,6 +52,7 @@ export const CHAIR_ICON_MAP = {
   office: ICONS.chairOffice,
   gaming: ICONS.chairGaming,
   folding: ICONS.chairFolding,
+  sofa: ICONS.chairSofa,
 };
 
 export const TRACK_ENV_LABEL = {

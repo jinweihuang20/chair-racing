@@ -7,7 +7,7 @@ import { createRealisticRider } from './riders.js';
 // 結構：root > lean（保留，不再傾斜）> [base（椅腳與輪子，永遠貼地）, sway（上半部依椅子類型左右搖）> swivel（椅面，會慣性旋轉）> rider]
 
 // 上半部左右搖的幅度倍率：電競椅椅背高、搖得明顯；辦公椅較硬，只小幅搖；摺疊椅是剛性骨架，不搖。
-export const SWAY_FACTOR = { gaming: 1.0, office: 0.45, folding: 0 };
+export const SWAY_FACTOR = { gaming: 1.0, office: 0.45, folding: 0, sofa: 0.3 };
 
 const matCache = new Map();
 let flagTexShared = null;
@@ -95,6 +95,17 @@ function buildBackStyle(kind, chairType, c) {
         cap.rotation.x = -0.2;
         g.add(cap);
       }
+    } else if (chairType === 'sofa') {
+      // 單人沙發：沙發靠背到肩膀高度，頭枕放在靠背頂端上方，兩側彈性帶往下繞住靠背
+      const y = 1.085, z = -0.35;
+      const pillow = mesh(new RoundedBoxGeometry(0.3, 0.14, 0.09, 3, 0.04), darkFoam, 0, y, z + 0.02);
+      pillow.rotation.x = -0.1;
+      g.add(pillow);
+      for (const s of [-1, 1]) {
+        const band = mesh(new THREE.BoxGeometry(0.022, 0.2, 0.026), strapMat, s * 0.1, y - 0.1, z - 0.02);
+        band.rotation.x = -0.1;
+        g.add(band);
+      }
     } else if (chairType === 'folding') {
       const y = 0.92, z = -0.31;
       const pillow = mesh(new RoundedBoxGeometry(0.26, 0.12, 0.075, 4, 0.035), darkFoam, 0, y, z + 0.03);
@@ -116,6 +127,8 @@ function buildBackStyle(kind, chairType, c) {
   } else if (kind === 'lumbar') {
     const pos = chairType === 'gaming'
       ? { y: 0.72, z: -0.25, rx: -0.2, w: 0.34, h: 0.15 }
+      : chairType === 'sofa'
+        ? { y: 0.66, z: -0.2, rx: -0.1, w: 0.36, h: 0.14 }
       : chairType === 'folding'
         ? { y: 0.66, z: -0.24, rx: -0.08, w: 0.32, h: 0.13 }
         : { y: 0.67, z: -0.21, rx: -0.1, w: 0.36, h: 0.14 };
@@ -136,6 +149,8 @@ function buildBackStyle(kind, chairType, c) {
   } else if (kind === 'number') {
     const pos = chairType === 'gaming'
       ? { y: 0.96, z: -0.435, rx: -0.2, w: 0.28, h: 0.19 }
+      : chairType === 'sofa'
+        ? { y: 0.78, z: -0.415, rx: -0.1, w: 0.28, h: 0.19 }
       : chairType === 'folding'
         ? { y: 0.77, z: -0.32, rx: -0.08, w: 0.26, h: 0.17 }
         : { y: 0.84, z: -0.34, rx: -0.1, w: 0.27, h: 0.18 };
@@ -167,9 +182,9 @@ function buildSeatPad(kind, chairType, c, seatTop) {
   if (!kind || kind === 'standard') return null;
   const g = new THREE.Group();
   g.userData.kind = kind;
-  const w = chairType === 'folding' ? 0.39 : chairType === 'gaming' ? 0.46 : 0.46;
-  const d = chairType === 'folding' ? 0.37 : 0.44;
-  const z = chairType === 'gaming' ? 0.02 : chairType === 'folding' ? 0.0 : 0.01;
+  const w = chairType === 'folding' ? 0.39 : chairType === 'sofa' ? 0.5 : 0.46;
+  const d = chairType === 'folding' ? 0.37 : chairType === 'sofa' ? 0.42 : 0.44;
+  const z = chairType === 'gaming' ? 0.02 : chairType === 'folding' ? 0.0 : chairType === 'sofa' ? 0.03 : 0.01;
   const acc = accentMaterial(c.accent || '#b08d57');
 
   if (kind === 'gel') {
@@ -532,6 +547,81 @@ function buildFolding(c) {
   return { base, swivel, seatTop: 0.475, backZ: bz - 0.06, accessoryMount: { fan: [0, 0.97, bz - 0.1], cup: [hw + 0.02, 0.62, 0.05], flag: [-0.18, 0.92, bz - 0.1], coffee: [hw + 0.02, 0.62, 0.05], duck: [-hw, 0.93, bz - 0.08], horn: [hw, 0.93, bz - 0.08], umbrella: [hw + 0.01, 0.68, bz - 0.08], lamp: [-hw + 0.02, 0.92, bz - 0.08], jet: [0, 0.69, bz - 0.08] } };
 }
 
+// ---------- 單人沙發（裝上輪子）----------
+// 厚坐墊、軟墊靠背、兩側圓潤扶手；底部是矮平台加四個滾輪。
+// 坐墊高度與辦公椅接近（seatTop 0.515），騎士的腳才能照常踩地，不會穿進沙發。
+function buildSofa(c) {
+  const uph = upholsteryMaterial(c.material === 'mesh' ? 'fabric' : c.material, c.color);
+  const acc = accentMaterial(c.accent);
+  const swivel = new THREE.Group();
+  const base = new THREE.Group();
+  const casters = [];
+  const frameMat = shared.darkPlastic();
+  // 底部平台
+  base.add(mesh(new RoundedBoxGeometry(0.8, 0.06, 0.68, 2, 0.02), frameMat, 0, 0.1, -0.02));
+  for (const [x, z] of [[-0.35, 0.27], [0.35, 0.27], [-0.35, -0.31], [0.35, -0.31]]) {
+    const cc = makeCaster(c.wheel, 0.034);
+    cc.position.set(x, 0, z);
+    base.add(cc);
+    casters.push(cc);
+  }
+  base.userData.casters = casters;
+
+  // 沙發底座（裙邊）
+  swivel.add(mesh(new RoundedBoxGeometry(0.84, 0.24, 0.72, 3, 0.035), uph, 0, 0.25, -0.02));
+  // 厚坐墊
+  swivel.add(mesh(new RoundedBoxGeometry(0.56, 0.16, 0.56, 4, 0.06), uph, 0, 0.435, 0.03));
+  {
+    const st = stitchLoop(0.56, 0.56, 0.05, seamMaterial());
+    st.rotation.x = -Math.PI / 2;
+    st.position.set(0, 0.5155, 0.03);
+    swivel.add(st);
+    // 坐墊前沿圓弧
+    const lip = mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.5, 12), uph, 0, 0.44, 0.3);
+    lip.rotation.z = Math.PI / 2;
+    swivel.add(lip);
+  }
+  // 兩側扶手：厚實圓角，頂面約 0.70，騎士雙手可放在上面
+  for (const s of [-1, 1]) {
+    swivel.add(mesh(new RoundedBoxGeometry(0.15, 0.34, 0.72, 3, 0.06), uph, s * 0.345, 0.53, -0.02));
+    // 扶手頂端飾條
+    const trim = mesh(new RoundedBoxGeometry(0.1, 0.012, 0.5, 2, 0.005), acc, s * 0.345, 0.699, 0.0);
+    swivel.add(trim);
+  }
+  // 軟墊靠背：略後仰
+  const back = new THREE.Group();
+  back.position.set(0, 0.5, -0.3);
+  back.rotation.x = -0.1;
+  back.add(mesh(new RoundedBoxGeometry(0.56, 0.52, 0.17, 4, 0.07), uph, 0, 0.27, 0));
+  {
+    const st = stitchLoop(0.56, 0.52, 0.05, seamMaterial());
+    st.position.set(0, 0.27, 0.086);
+    back.add(st);
+    // 靠背中央的鈕扣壓痕（沙發常見的拉扣）
+    for (const [bx, by] of [[-0.13, 0.34], [0.13, 0.34], [-0.13, 0.2], [0.13, 0.2]]) {
+      back.add(mesh(new THREE.SphereGeometry(0.014, 8, 6), seamMaterial(), bx, by, 0.084));
+    }
+  }
+  swivel.add(back);
+  // 背面外殼布面下緣飾條
+  swivel.add(mesh(new RoundedBoxGeometry(0.8, 0.03, 0.02, 2, 0.008), acc, 0, 0.15, -0.375));
+
+  return {
+    base, swivel, seatTop: 0.515, backZ: -0.3,
+    accessoryMount: {
+      fan: [0, 1.05, -0.44],
+      cup: [0.345, 0.705, 0.14],
+      flag: [-0.2, 0.98, -0.45],
+      coffee: [0.345, 0.705, 0.14],
+      duck: [-0.345, 0.705, 0.14],
+      horn: [0.345, 0.705, -0.12],
+      umbrella: [0.25, 0.74, -0.46],
+      lamp: [-0.25, 1.0, -0.42],
+      jet: [0, 0.72, -0.45],
+    },
+  };
+}
+
 // ---------- 配件 ----------
 function buildAccessory(kind, c) {
   const g = new THREE.Group();
@@ -816,6 +906,7 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
   let parts;
   if (c.chairType === 'gaming') parts = buildGaming(c);
   else if (c.chairType === 'folding') parts = buildFolding(c);
+  else if (c.chairType === 'sofa') parts = buildSofa(c);
   else parts = buildOffice(c);
 
   const root = new THREE.Group();

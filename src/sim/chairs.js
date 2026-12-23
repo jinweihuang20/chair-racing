@@ -46,6 +46,21 @@ export const CHAIR_TYPES = {
     mass: 0.75,
     radius: 0.38,
   },
+  sofa: {
+    id: 'sofa',
+    name: '單人沙發',
+    desc: '厚實穩重、抓地穩，不易被撞偏；但最重，起步與轉向慢。',
+    maxSpeed: 23,
+    accel: 11.5,
+    pushMul: 0.95,
+    rollResist: 0.68,
+    brake: 21,
+    turnRate: 1.75,
+    grip: 8.8,
+    driftGrip: 2.0,
+    mass: 1.5,
+    radius: 0.5,
+  },
 };
 
 export const WHEEL_OPTIONS = {
