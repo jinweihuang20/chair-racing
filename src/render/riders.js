@@ -87,15 +87,14 @@ export function createRealisticRider(seatTop, variant, outfit) {
   const model = cloneModel(loaded[vi]);
   model.traverse((o) => {
     if (!o.isMesh) return;
-    for (const m of [].concat(o.material)) {
-      if (/_body$/.test(m.name)) {
-        applyOutfitTint(m, masks[vi], gearMasks[vi], {
+    const tintOne = (m) => (m && /_body$/.test(m.name))
+      ? applyOutfitTint(m, masks[vi], gearMasks[vi], {
           shirtColor: opts.shirtColor,
           pantsColor: opts.pantsColor,
           shoesColor: opts.shoesColor,
-        });
-      }
-    }
+        })
+      : m;
+    o.material = Array.isArray(o.material) ? o.material.map(tintOne) : tintOne(o.material);
   });
 
   // 頭盔掛在 model 底下（不含形態鍵），跟著滑行姿勢與上半部傾斜移動，不會影響頭部/頭髮網格

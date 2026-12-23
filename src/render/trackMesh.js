@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, loadTex as loadTex2, checkerTexture, textTexture, loadHDR, clothTexture } from './assets.js';
-import { buildMountain, addForest, addDistantRidges, addMountainRoadside, addSkyDome } from './mountainEnv.js';
+import { uv as tslUv, fract as tslFract, abs as tslAbs, min as tslMin, smoothstep as tslSmoothstep, mix as tslMix, float as tslFloat, texture as tslTexture } from 'three/tsl';
+import { buildRemadeMountain, getMountainEnvRT } from './mountainEnv.js';
 
 const pmremCache = new Map();
 
@@ -28,21 +29,26 @@ function surfaceMaterial(name, { repeatMeters = 2, color = 0xffffff, roughMul = 
   return m;
 }
 
-// 地下停車場地面：去色、提亮後的混凝土貼圖，加上伸縮縫格線
-function garageConcreteMaterial(opts) {
-  const m = surfaceMaterial('concrete_floor_02', opts);
-  m.map = loadTex2('tex/concrete_garage_diff_1k.webp', { srgb: true });
-  m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-      #include <map_fragment>
-      {
-        // uv 已換算成重複次數；每 2 個重複（約 6.4m）一條伸縮縫
-        vec2 gj = abs(fract(vMapUv / 2.0 + 0.5) - 0.5) * 2.0;
-        float line = 1.0 - smoothstep(0.0, 0.012, min(gj.x, gj.y));
-        diffuseColor.rgb *= mix(1.0, 0.62, line);
-      }
-    `);
-  };
+// 地下停車場地面：去色、提亮後的混凝土貼圖，加上伸縮縫格線（TSL NodeMaterial，相容 WebGPU／WebGL2）
+function garageConcreteMaterial(opts = {}) {
+  const t = pbrSet('concrete_floor_02');
+  const garageMap = loadTex2('tex/concrete_garage_diff_1k.webp', { srgb: true });
+  const m = new THREE.MeshStandardNodeMaterial({
+    normalMap: t.normalMap,
+    roughnessMap: t.arm,
+    aoMap: t.arm,
+    color: opts.color ?? 0xffffff,
+    roughness: opts.roughMul ?? 1,
+    metalness: 0.0,
+    envMapIntensity: opts.envIntensity ?? 1,
+  });
+  m.normalScale.set(opts.normalScale ?? 1, opts.normalScale ?? 1);
+  m.map = garageMap;
+  const gUv = tslUv();
+  const gj = tslAbs(tslFract(gUv.mul(0.5).add(0.5)).sub(0.5)).mul(2.0);
+  const line = tslFloat(1.0).sub(tslSmoothstep(0.0, 0.012, tslMin(gj.x, gj.y)));
+  m.colorNode = tslTexture(garageMap, gUv).rgb.mul(tslMix(tslFloat(1.0), tslFloat(0.62), line));
+  m.userData.repeatMeters = opts.repeatMeters ?? 2;
   return m;
 }
 
@@ -66,7 +72,8 @@ function ribbon(track, l0, l1, y, { vScale = 1 } = {}) {
     nor.push(0, 1, 0, 0, 1, 0);
     uv.push(l0, track.s[i] * vScale, l1, track.s[i] * vScale);
   }
-  for (let i = 0; i < n; i++) {
+  const segs = track.open ? n - 1 : n;
+  for (let i = 0; i < segs; i++) {
     const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
     idx.push(a, b, c, b, d, c);
   }
@@ -93,7 +100,8 @@ function wallStrip(track, lateral, y0, y1) {
     nor.push(-nx * sign, 0, -nz * sign, -nx * sign, 0, -nz * sign);
     uv.push(track.s[i], y0, track.s[i], y1);
   }
-  for (let i = 0; i < n; i++) {
+  const segs = track.open ? n - 1 : n;
+  for (let i = 0; i < segs; i++) {
     const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
     if (sign > 0) idx.push(a, c, b, b, c, d);
     else idx.push(a, b, c, b, d, c);
@@ -696,8 +704,8 @@ export const ENV = {
   parking: { hdr: 'parking_garage', background: false, sun: { color: 0xeef2ff, intensity: 2.0, dir: [0.3, 1, 0.2] }, exposure: 1.45, hemi: 2.2 },
   rooftop: { hdr: 'venice_sunset', background: true, sun: { color: 0xffb070, intensity: 3.2, dir: [-0.8, 0.45, 0.5] }, exposure: 0.9, hemi: 0.4 },
   // 山道：秋名為黃昏、赤城為白天
-  akina: { hdr: 'venice_sunset', background: true, sun: { color: 0xffa860, intensity: 2.8, dir: [-0.85, 0.38, 0.4] }, exposure: 0.92, hemi: 0.45, mountain: true },
-  akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff4e0, intensity: 3.0, dir: [0.45, 1, 0.3] }, exposure: 0.95, hemi: 0.55, mountain: true },
+  akina: { hdr: 'venice_sunset', background: true, sun: { color: 0xffaa68, intensity: 2.6, dir: [-0.85, 0.38, 0.4] }, exposure: 0.98, hemi: 0.52, mountain: true },
+  akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff6e6, intensity: 2.8, dir: [0.45, 1, 0.3] }, exposure: 0.96, hemi: 0.58, mountain: true },
 };
 
 export async function buildEnvironment(scene, track, renderer) {
@@ -706,28 +714,36 @@ export async function buildEnvironment(scene, track, renderer) {
   const group = new THREE.Group();
   scene.add(group);
 
-  // 環境光照
-  const hdr = await loadHDR(cfg.hdr);
-  // 環境光照貼圖依 HDR 快取，重建場景時不再重新產生，也不會留下舊的環境貼圖佔用 GPU 記憶體
-  let envRT = pmremCache.get(hdr);
-  if (!envRT) {
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    envRT = pmrem.fromEquirectangular(hdr);
-    pmrem.dispose();
-    pmremCache.set(hdr, envRT);
-  }
-  scene.environment = envRT.texture;
-  if (cfg.background) {
-    scene.background = hdr;
-    scene.backgroundBlurriness = env === 'office' ? 0.15 : 0.02;
-    scene.backgroundIntensity = env === 'office' ? 0.9 : 1.0;
+  // 環境光照：山道改用預先烘培的天空環境反射貼圖（不依賴無關 HDR），其他賽道沿用快取 HDR
+  if (cfg.mountain) {
+    const envRT = getMountainEnvRT(renderer, env);
+    scene.environment = envRT.texture;
+    scene.backgroundBlurriness = 0;
+    scene.backgroundIntensity = 1.0;
   } else {
-    scene.background = new THREE.Color(0x0c0e12);
+    scene.fog = null;
+    const hdr = await loadHDR(cfg.hdr);
+    let envRT = pmremCache.get(hdr);
+    if (!envRT) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envRT = pmrem.fromEquirectangular(hdr);
+      pmrem.dispose();
+      pmremCache.set(hdr, envRT);
+    }
+    scene.environment = envRT.texture;
+    if (cfg.background) {
+      scene.background = hdr;
+      scene.backgroundBlurriness = env === 'office' ? 0.15 : 0.02;
+      scene.backgroundIntensity = env === 'office' ? 0.9 : 1.0;
+    } else {
+      scene.background = new THREE.Color(0x0c0e12);
+    }
   }
   renderer.toneMappingExposure = cfg.exposure;
 
   const hw = track.halfWidth;
   const shoulder = 0.9;
+  let mountainMeta = null;
 
   if (env === 'office') {
     const floor = surfaceMaterial('dirty_carpet', { repeatMeters: 1.5, color: 0xb9bcc4 });
@@ -861,19 +877,10 @@ export async function buildEnvironment(scene, track, renderer) {
       }
     }
   } else if (cfg.mountain) {
-    // 山道（秋名山、赤城山）
-    const info = buildMountain(group, track, { shoulder });
-    addDistantRidges(group, track, info);
-    addForest(group, track, info);
-    const rg = ribbon(track, -hw - shoulder, hw + shoulder, 0.012);
-    setUVRepeat(rg, 2.5);
-    const road = surfaceMaterial('asphalt_track', { repeatMeters: 2.5, color: env === 'akina' ? 0xd8d0c8 : 0xffffff, roughMul: 0.9 });
-    const rm = new THREE.Mesh(rg, road);
-    rm.receiveShadow = true;
-    group.add(rm);
-    addMountainRoadside(group, track, shoulder);
-    addSkyDome(group, env);
-    scene.background = new THREE.Color(env === 'akina' ? 0xf6c58a : 0xdde8f0);
+    // 山道（秋名山、赤城山）：重製版（預烘培環境光、分塊 LOD、視錐／距離剔除、遠山大氣）
+    mountainMeta = buildRemadeMountain(group, track, { shoulder });
+    scene.fog = mountainMeta.fog;
+    scene.background = new THREE.Color(mountainMeta.cfg.fogColor);
   } else {
     // 頂樓
     const floor = surfaceMaterial('concrete_floor_02', { repeatMeters: 2.5, color: 0xc2beb6 });
@@ -997,5 +1004,13 @@ export async function buildEnvironment(scene, track, renderer) {
   }
 
   // 輪胎痕：賽道上一些深色痕跡（裝飾）
-  return { group, cfg };
+  return {
+    group,
+    cfg,
+    fog: mountainMeta ? mountainMeta.fog : null,
+    cameraFar: mountainMeta ? mountainMeta.cameraFar : 800,
+    updateAtmosphere: mountainMeta ? mountainMeta.updateAtmosphere : null,
+    cullGroups: mountainMeta ? mountainMeta.cullGroups : null,
+    stats: mountainMeta ? mountainMeta.stats : null,
+  };
 }

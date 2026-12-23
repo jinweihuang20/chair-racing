@@ -1,10 +1,18 @@
 import * as THREE from 'three';
+import { positionWorld, normalWorld, texture, vertexColor, smoothstep as tslSmoothstep, mix as tslMix, abs as tslAbs, float as tslFloat } from 'three/tsl';
 import { pbrSet } from './assets.js';
 
-// 山道場景（秋名山、赤城山）：原創程式生成的地形、樹林、湖泊與遠山，不使用任何外部素材。
-// 只影響畫面；賽道本身維持平面，與模擬一致。
+// 山道場景（秋名山、赤城山）：參考《Low Sun》的渲染架構重製
+// 1. 事先烘培環境光（AO + 山嶺地形遮擋陰影 + 樹冠投射陰影 + 天空/地面間接反射光）存入頂點色，遊玩時零重算
+// 2. 分塊地形 + 貼路邊坡（取代單一 93 萬面 2m 網格），每塊獨立 LOD 與視錐／距離剔除
+// 3. 道路自適應簡化採樣 + 分塊護欄／邊線／導標／髮夾彎反光箭頭牌
+// 4. 維持稀疏路旁樹林（約數百棵），分格 LOD：近處低面數 3D 樹、遠處十字剪影卡片
+// 5. 跟隨鏡頭的漸層天空圓頂 + 太陽暈光 + 三層遠山剪影 + 距離霧，並事先產生對應的環境反射貼圖
 
 const texCache = new Map();
+const bakedCache = new Map();
+const skyEnvCache = new Map();
+
 function cached(key, make) {
   if (!texCache.has(key)) texCache.set(key, make());
   return texCache.get(key);
@@ -20,13 +28,12 @@ function seededRandom(seed) {
   };
 }
 
-// 可平鋪的 value noise
 function makeNoise(seed) {
   const rnd = seededRandom(seed);
   const N = 64;
   const g = new Float32Array(N * N);
   for (let i = 0; i < g.length; i++) g[i] = rnd();
-  const at = (x, y) => g[((y % N) + N) % N * N + (((x % N) + N) % N)];
+  const at = (x, y) => g[(((y % N) + N) % N) * N + (((x % N) + N) % N)];
   const smooth = (t) => t * t * (3 - 2 * t);
   return (x, y) => {
     const xi = Math.floor(x), yi = Math.floor(y);
@@ -35,60 +42,449 @@ function makeNoise(seed) {
     return (a + (b - a) * xf) * (1 - yf) + (c + (d - c) * xf) * yf;
   };
 }
+
 function fbm(noise, x, y, oct = 4) {
   let s = 0, amp = 0.5, f = 1, norm = 0;
-  for (let i = 0; i < oct; i++) { s += noise(x * f, y * f) * amp; norm += amp; amp *= 0.5; f *= 2.03; }
+  for (let i = 0; i < oct; i++) {
+    s += noise(x * f, y * f) * amp;
+    norm += amp;
+    amp *= 0.5;
+    f *= 2.03;
+  }
   return s / norm;
 }
 
-function canvasTex(w, h, draw, { srgb = true, repeat = true } = {}) {
+function mixRgb(a, b, t) {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function smoothstep(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function canvasTex(w, h, draw, { srgb = true, repeat = true, anisotropy = 4 } = {}) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c);
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  else t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = anisotropy;
   return t;
 }
 
-// 林地地表：苔蘚、落葉與泥土
-function forestFloorTexture(seed, palette) {
-  return cached('floor' + seed, () => canvasTex(512, 512, (g, w, h) => {
-    const n1 = makeNoise(seed), n2 = makeNoise(seed + 7), n3 = makeNoise(seed + 19);
-    const img = g.createImageData(w, h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const u = x / w * 8, v = y / h * 8;
-      const a = fbm(n1, u, v, 5);
-      const b = fbm(n2, u * 3.1, v * 3.1, 3);
-      const c = fbm(n3, u * 9, v * 9, 2);
-      let col = palette.moss;
-      const t = Math.min(1, Math.max(0, (a - 0.35) * 2.2));
-      col = mix(palette.moss, palette.grass, t);
-      const dirt = Math.min(1, Math.max(0, (b - 0.58) * 4));
-      col = mix(col, palette.dirt, dirt * 0.8);
-      const k = 0.82 + c * 0.36;
-      const i = (y * w + x) * 4;
-      img.data[i] = col[0] * k; img.data[i + 1] = col[1] * k; img.data[i + 2] = col[2] * k; img.data[i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    // 落葉與小石
-    const rnd = seededRandom(seed + 3);
-    for (let i = 0; i < 2600; i++) {
-      const x = rnd() * w, y = rnd() * h;
-      g.fillStyle = rnd() < 0.5 ? 'rgba(120,84,42,0.35)' : 'rgba(150,118,60,0.28)';
-      g.beginPath(); g.ellipse(x, y, 1.2 + rnd() * 2.2, 0.8 + rnd() * 1.2, rnd() * 3, 0, 7); g.fill();
-    }
-  }));
-}
-function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+// ---------- 賽道設定 ----------
+export const MOUNTAIN_CFG = {
+  // 秋名（榛名山）：黃昏杉木山道、榛名湖與圓錐形的榛名富士
+  akina: {
+    seed: 1201,
+    dusk: true,
+    sunDir: [-0.85, 0.38, 0.4],
+    floor: { moss: [42, 56, 34], grass: [64, 82, 42], dirt: [86, 68, 46] },
+    slopeDir: [0.15, -1],
+    slope: 0.10,
+    lake: { x: 18, z: -246, r: 24 },
+    peak: { x: 30, z: -232, r: 19, h: 50 },
+    wetland: { x: 18, z: -246, r: 62 },
+    meadow: null,
+    species: { cedar: 0.84, broad: 0.16, birch: 0, larch: 0 },
+    ground: 'forest_ground_04',
+    groundMeters: 3.4,
+    cut: 7.2,
+    drop: 6.2,
+    // 黃昏大氣色調
+    skyZenith: 0x2c3b68,
+    skyMid: 0xc27762,
+    skyHorizon: 0xf4bd84,
+    sunGlow: 0xffe4b0,
+    fogColor: 0xcf9372,
+    fogDensity: 0.0019,
+    skyFill: [0.40, 0.44, 0.66],
+    groundBounce: [0.24, 0.20, 0.16],
+    sunBounce: [1.08, 0.78, 0.50],
+    ambientBase: 0.34,
+    ridgeLayers: [
+      { r: 680, base: -28, amp: 135, tint: 0x2e3c3c, rim: 0x7c6258, fade: 0.18, freq: 2.6 },
+      { r: 960, base: -10, amp: 195, tint: 0x3b3d54, rim: 0xa87664, fade: 0.42, freq: 3.4 },
+      { r: 1260, base: 14, amp: 245, tint: 0x5c5368, rim: 0xdca07c, fade: 0.68, freq: 4.3 },
+    ],
+    waterColor: 0x23384a,
+    roadTint: 0xe6ddd2,
+  },
+  // 赤城：晴朗白天山頂大沼、開闊草地、落葉松與白樺混合林
+  akagi: {
+    seed: 404,
+    dusk: false,
+    sunDir: [0.45, 1.0, 0.3],
+    floor: { moss: [52, 78, 36], grass: [88, 114, 54], dirt: [100, 84, 58] },
+    slopeDir: [-0.6, -0.8],
+    slope: 0.08,
+    lake: { x: -18, z: 12, r: 34 },
+    peak: null,
+    wetland: null,
+    meadow: { x: -18, z: 12, r: 64 },
+    species: { cedar: 0.22, broad: 0.18, birch: 0.28, larch: 0.32 },
+    ground: 'leafy_grass',
+    groundMeters: 3.0,
+    cut: 4.6,
+    drop: 4.2,
+    rim: [
+      { x: -20, z: -190, r: 90, h: 62 },
+      { x: 120, z: -170, r: 80, h: 52 },
+      { x: -170, z: -120, r: 80, h: 50 },
+    ],
+    // 白天高原大氣色調
+    skyZenith: 0x3b78c2,
+    skyMid: 0x8db8e2,
+    skyHorizon: 0xd6e6f2,
+    sunGlow: 0xfff8e2,
+    fogColor: 0xc2d6e8,
+    fogDensity: 0.00155,
+    skyFill: [0.58, 0.72, 0.90],
+    groundBounce: [0.28, 0.32, 0.22],
+    sunBounce: [1.05, 0.99, 0.88],
+    ambientBase: 0.42,
+    ridgeLayers: [
+      { r: 680, base: -22, amp: 130, tint: 0x3b5848, rim: 0x6f8c78, fade: 0.20, freq: 2.5 },
+      { r: 960, base: -4, amp: 185, tint: 0x526d7f, rim: 0x8ea9bf, fade: 0.46, freq: 3.2 },
+      { r: 1260, base: 18, amp: 235, tint: 0x7a99b8, rim: 0xc2d7ea, fade: 0.72, freq: 4.1 },
+    ],
+    waterColor: 0x1e526e,
+    roadTint: 0xffffff,
+  },
+};
 
-// 杉木樹皮：直向溝紋
+function trackBounds(track) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < track.n; i++) {
+    const x = track.x[i], z = track.z[i];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  return { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
+}
+
+function makeMountainSide(track, cfg) {
+  const dl = Math.hypot(cfg.slopeDir[0], cfg.slopeDir[1]) || 1;
+  const sx = cfg.slopeDir[0] / dl, sz = cfg.slopeDir[1] / dl;
+  return (x, z, n) => {
+    if (n.dist < 1e-3) return 0;
+    const p = track.pointAtS(n.s);
+    return ((x - p.x) * sx + (z - p.z) * sz) / n.dist;
+  };
+}
+
+// ---------- 自適應道路簡化採樣（不改動模擬資料） ----------
+function sampleTrackStations(track) {
+  const len = track.length;
+  const stations = [];
+  const curvAt = (s) => {
+    const a = track.pointAtS(clamp(s - 3.5, 0, len));
+    const b = track.pointAtS(clamp(s + 3.5, 0, len));
+    let dh = b.heading - a.heading;
+    while (dh > Math.PI) dh -= Math.PI * 2;
+    while (dh < -Math.PI) dh += Math.PI * 2;
+    return dh / 7.0;
+  };
+  let s = 0;
+  while (s < len) {
+    const p = track.pointAtS(s);
+    const y = track.hasElevation ? track.heightAtS(s) : 0;
+    const curv = curvAt(s);
+    const nx = -p.tz, nz = p.tx;
+    stations.push({
+      s, x: p.x, z: p.z, y,
+      tx: p.tx, tz: p.tz, nx, nz,
+      heading: p.heading,
+      grade: track.hasElevation ? track.gradeAtS(s) : 0,
+      curv,
+    });
+    const ac = Math.abs(curv);
+    const step = ac > 0.045 ? 1.6 : ac > 0.018 ? 2.6 : 5.0;
+    s += step;
+  }
+  const pe = track.pointAtS(len);
+  const ye = track.hasElevation ? track.heightAtS(len) : 0;
+  stations.push({
+    s: len, x: pe.x, z: pe.z, y: ye,
+    tx: pe.tx, tz: pe.tz, nx: -pe.tz, nz: pe.tx,
+    heading: pe.heading,
+    grade: track.hasElevation ? track.gradeAtS(len) : 0,
+    curv: curvAt(len),
+  });
+  return stations;
+}
+
+// ---------- 高度場快取 + 烘培環境光（AO + 地形陰影 + 天空/地面間接光） ----------
+function makeHeightEvaluator(track, cfg, bounds, roadEdge) {
+  const noise = makeNoise(cfg.seed);
+  const noise2 = makeNoise(cfg.seed + 101);
+  const mountainSide = makeMountainSide(track, cfg);
+  const dl = Math.hypot(cfg.slopeDir[0], cfg.slopeDir[1]) || 1;
+  const sdx = cfg.slopeDir[0] / dl, sdz = cfg.slopeDir[1] / dl;
+  const cones = [];
+  if (cfg.peak) cones.push(cfg.peak);
+  if (cfg.rim) cones.push(...cfg.rim);
+  const lake = cfg.lake;
+  const lakeRoadY = lake && track.hasElevation ? track.heightAtS(track.nearest(lake.x, lake.z).s) : 0;
+
+  const evalExact = (x, z) => {
+    const n = track.nearest(x, z);
+    const d = n.dist;
+    const dx = x - bounds.cx, dz = z - bounds.cz;
+    const along = dx * sdx + dz * sdz;
+    const hills = (fbm(noise, x * 0.011 + 10, z * 0.011 + 10, 4) - 0.5) * 34 + (fbm(noise2, x * 0.036, z * 0.036, 3) - 0.5) * 4.5;
+    let h = along * cfg.slope + hills;
+    const far = smoothstep(42, 220, d);
+    h += far * (18 + fbm(noise2, x * 0.006 + 3, z * 0.006 + 5, 4) * 42);
+    const side = mountainSide(x, z, n);
+    const up = smoothstep(0.08, 0.6, side);
+    const down = smoothstep(0.08, 0.6, -side);
+    const wob = 0.8 + fbm(noise2, x * 0.055, z * 0.055, 2) * 0.4;
+    const cutH = cfg.cut * wob * (0.75 + fbm(noise, x * 0.02, z * 0.02, 2) * 0.5);
+    const cut = up * (smoothstep(roadEdge + 0.6, roadEdge + 2.6, d) * cutH * 0.76 + smoothstep(roadEdge + 2.6, roadEdge + 18, d) * cutH * 0.60);
+    const dropD = down * (smoothstep(roadEdge + 0.3, roadEdge + 5.5, d) * cfg.drop * 0.72 + smoothstep(roadEdge + 5.5, roadEdge + 32, d) * cfg.drop * 0.92);
+    const t = smoothstep(roadEdge + 10, roadEdge + 44, d);
+    let y = -0.05 + cut - dropD + t * h;
+    if (lake) {
+      const ld = Math.hypot(x - lake.x, z - lake.z);
+      const basin = 1 - smoothstep(lake.r * 0.72, lake.r * 1.38, ld);
+      if (basin > 0 && d > roadEdge) y = y * (1 - basin) + (-1.8) * basin;
+    }
+    for (const peak of cones) {
+      const pd = Math.hypot(x - peak.x, z - peak.z);
+      if (pd < peak.r * 1.25 && d > roadEdge) {
+        const k = Math.max(0, 1 - pd / peak.r);
+        const cone = peak.h * Math.pow(k, 1.15) + (fbm(noise2, x * 0.05, z * 0.05, 3) - 0.5) * 3 * k;
+        const blend = 1 - smoothstep(peak.r * 0.9, peak.r * 1.25, pd);
+        y = Math.max(y, y * (1 - blend) + cone * blend);
+      }
+    }
+    if (d < roadEdge + 0.6) y = Math.min(y, -0.15);
+    if (track.hasElevation) y += track.heightAtS(n.s);
+    return y;
+  };
+
+  return { evalExact, mountainSide, lakeRoadY, noise, noise2 };
+}
+
+function getOrBakeMountainData(track, cfg, shoulder) {
+  const key = `${track.def.id}:${track.direction || 'forward'}`;
+  if (bakedCache.has(key)) return bakedCache.get(key);
+
+  const bounds = trackBounds(track);
+  const hw = track.halfWidth;
+  const roadEdge = hw + shoulder + 0.55;
+  const margin = 240;
+  const x0 = bounds.minX - margin, x1 = bounds.maxX + margin;
+  const z0 = bounds.minZ - margin, z1 = bounds.maxZ + margin;
+
+  const { evalExact, mountainSide, lakeRoadY, noise2 } = makeHeightEvaluator(track, cfg, bounds, roadEdge);
+
+  // 烘培 8m 解析度快取高度場（用於 O(1) AO 與地形陰影射線步進）
+  const cell = 8;
+  const gw = Math.ceil((x1 - x0) / cell) + 1;
+  const gh = Math.ceil((z1 - z0) / cell) + 1;
+  const gridH = new Float32Array(gw * gh);
+  const gridDist = new Float32Array(gw * gh);
+  const gridRoadY = new Float32Array(gw * gh);
+  for (let gz = 0; gz < gh; gz++) {
+    const z = z0 + gz * cell;
+    for (let gx = 0; gx < gw; gx++) {
+      const x = x0 + gx * cell;
+      const n = track.nearest(x, z);
+      const idx = gz * gw + gx;
+      gridDist[idx] = n.dist;
+      gridRoadY[idx] = track.hasElevation ? track.heightAtS(n.s) : 0;
+      gridH[idx] = evalExact(x, z);
+    }
+  }
+
+  const sampleGrid = (arr, x, z) => {
+    const fx = clamp((x - x0) / cell, 0, gw - 1.001);
+    const fz = clamp((z - z0) / cell, 0, gh - 1.001);
+    const ix = Math.floor(fx), iz = Math.floor(fz);
+    const tx = fx - ix, tz = fz - iz;
+    const i00 = iz * gw + ix;
+    const a = arr[i00], b = arr[i00 + 1], c = arr[i00 + gw], d = arr[i00 + gw + 1];
+    return (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
+  };
+  const sampleH = (x, z) => sampleGrid(gridH, x, z);
+  const sampleDist = (x, z) => sampleGrid(gridDist, x, z);
+  const sampleRoadY = (x, z) => sampleGrid(gridRoadY, x, z);
+
+  // 太陽方向單位向量
+  const slen = Math.hypot(cfg.sunDir[0], cfg.sunDir[1], cfg.sunDir[2]) || 1;
+  const sdx = cfg.sunDir[0] / slen, sdy = cfg.sunDir[1] / slen, sdz = cfg.sunDir[2] / slen;
+  const shLen = Math.hypot(sdx, sdz) || 1;
+  const shx = sdx / shLen, shz = sdz / shLen;
+  const sunSlope = sdy / shLen;
+
+  // 事先計算 8 方向單位向量，供 horizon AO 查詢
+  const aoDirs = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    aoDirs.push([Math.cos(a), Math.sin(a)]);
+  }
+
+  // 預先烘培某一點的環境光 (AO + 地形陰影 + 天空/地面彈跳光)
+  const bakeLighting = (x, y, z, nx = 0, ny = 1, nz = 0) => {
+    let occ = 0;
+    for (let i = 0; i < 8; i++) {
+      const [dx, dz] = aoDirs[i];
+      let maxH = 0;
+      for (const dist of [10, 26, 56]) {
+        const dy = sampleH(x + dx * dist, z + dz * dist) - y;
+        if (dy > 0) {
+          const ang = dy / Math.hypot(dy, dist);
+          if (ang > maxH) maxH = ang;
+        }
+      }
+      occ += maxH;
+    }
+    const ao = clamp(1.0 - (occ / 8) * 1.15, 0.34, 1.0);
+
+    // 沿太陽方向步進地形高度場，預先烘培山嶺陰影
+    let shadow = 1.0;
+    for (const dist of [12, 28, 52, 84, 128]) {
+      const h = sampleH(x + shx * dist, z + shz * dist);
+      const rayY = y + dist * sunSlope + 0.8;
+      if (h > rayY) {
+        const depth = (h - rayY) / Math.max(4, dist * 0.14);
+        const s = 1.0 - clamp(depth, 0, 0.78);
+        if (s < shadow) shadow = s;
+      }
+    }
+
+    const ndotl = clamp(nx * sdx + ny * sdy + nz * sdz, 0, 1);
+    const skyK = clamp(ny * 0.5 + 0.5, 0, 1) * ao;
+    const bounceK = (1 - clamp(ny, 0, 1)) * 0.65 * ao;
+    const directK = (0.28 + 0.72 * ndotl) * shadow;
+
+    const r = cfg.ambientBase * cfg.skyFill[0] * skyK
+      + cfg.groundBounce[0] * bounceK
+      + cfg.sunBounce[0] * directK * 0.62;
+    const g = cfg.ambientBase * cfg.skyFill[1] * skyK
+      + cfg.groundBounce[1] * bounceK
+      + cfg.sunBounce[1] * directK * 0.62;
+    const b = cfg.ambientBase * cfg.skyFill[2] * skyK
+      + cfg.groundBounce[2] * bounceK
+      + cfg.sunBounce[2] * directK * 0.62;
+
+    return [clamp(r, 0.16, 1.25), clamp(g, 0.16, 1.25), clamp(b, 0.16, 1.25), ao, shadow];
+  };
+
+  // 事先產生稀疏路旁樹清單（總數維持數百棵，符合賽車遊戲效能需求）
+  const rnd = seededRandom(cfg.seed + 55);
+  const trees = [];
+  const spacing = 13.0;
+  const band = 40;
+  const lake = cfg.lake;
+  for (let x = bounds.minX - 55; x < bounds.maxX + 55; x += spacing) {
+    for (let z = bounds.minZ - 55; z < bounds.maxZ + 55; z += spacing) {
+      const px = x + (rnd() - 0.5) * spacing * 0.9;
+      const pz = z + (rnd() - 0.5) * spacing * 0.9;
+      const n = track.nearest(px, pz);
+      if (n.dist < roadEdge + 2.8 || n.dist > roadEdge + band) continue;
+      if (lake && Math.hypot(px - lake.x, pz - lake.z) < lake.r * 1.25) continue;
+      let skip = 0.12;
+      if (cfg.wetland) {
+        const wd = Math.hypot(px - cfg.wetland.x, pz - cfg.wetland.z);
+        skip = Math.max(skip, 1 - smoothstep(cfg.wetland.r * 0.55, cfg.wetland.r * 1.05, wd) * 0.9);
+      }
+      if (cfg.meadow) {
+        const md = Math.hypot(px - cfg.meadow.x, pz - cfg.meadow.z);
+        skip = Math.max(skip, 1 - smoothstep(cfg.meadow.r * 0.6, cfg.meadow.r * 1.1, md) * 0.82);
+      }
+      if (cfg.peak && Math.hypot(px - cfg.peak.x, pz - cfg.peak.z) < cfg.peak.r * 0.32) continue;
+      if (lake && n.dist < 40) {
+        const q = track.pointAtS(n.s);
+        const wx = lake.x - q.x, wz = lake.z - q.z;
+        const wl = Math.hypot(wx, wz) || 1;
+        const ahead = ((px - q.x) * wx + (pz - q.z) * wz) / wl;
+        const side = Math.abs((px - q.x) * wz - (pz - q.z) * wx) / wl;
+        if (ahead > 0 && ahead < wl + (cfg.peak ? 30 : 0) && side < 16) continue;
+      }
+      if (rnd() < skip) continue;
+      const py = sampleH(px, pz);
+      const scale = 0.82 + rnd() * 0.52;
+      const sy = scale * (0.92 + rnd() * 0.2);
+      const r = rnd();
+      const sp = cfg.species;
+      let kind = 'cedar';
+      if (r < sp.cedar) kind = 'cedar';
+      else if (r < sp.cedar + sp.larch) kind = 'larch';
+      else if (r < sp.cedar + sp.larch + sp.birch) kind = 'birch';
+      else kind = 'broad';
+      const [, , , ao, shadow] = bakeLighting(px, py + 3.0, pz, 0, 1, 0);
+      const shade = clamp((0.55 + 0.45 * ao) * (0.68 + 0.32 * shadow) * (0.86 + rnd() * 0.26), 0.38, 1.15);
+      trees.push({ x: px, y: py - 0.25, z: pz, s: scale, sy, rot: rnd() * Math.PI * 2, kind, shade });
+    }
+  }
+
+  // 建立樹冠陰影空間索引，讓路面在建置階段一次烘培樹影
+  const treeCell = 24;
+  const treeBuckets = new Map();
+  for (const t of trees) {
+    const bx = Math.floor(t.x / treeCell), bz = Math.floor(t.z / treeCell);
+    const k = `${bx},${bz}`;
+    if (!treeBuckets.has(k)) treeBuckets.set(k, []);
+    treeBuckets.get(k).push(t);
+  }
+  const sampleCanopyShadow = (x, y, z) => {
+    let dark = 0;
+    const tx = x + shx * 8, tz = z + shz * 8;
+    const bx0 = Math.floor((Math.min(x, tx) - 10) / treeCell);
+    const bx1 = Math.floor((Math.max(x, tx) + 10) / treeCell);
+    const bz0 = Math.floor((Math.min(z, tz) - 10) / treeCell);
+    const bz1 = Math.floor((Math.max(z, tz) + 10) / treeCell);
+    for (let bx = bx0; bx <= bx1; bx++) {
+      for (let bz = bz0; bz <= bz1; bz++) {
+        const list = treeBuckets.get(`${bx},${bz}`);
+        if (!list) continue;
+        for (const t of list) {
+          const dx = t.x - x, dz = t.z - z;
+          const proj = dx * shx + dz * shz;
+          if (proj < -1 || proj > 22) continue;
+          const perp = Math.abs(dx * shz - dz * shx);
+          const rad = 3.2 * t.s;
+          if (perp >= rad) continue;
+          const rayY = y + proj * sunSlope;
+          if (rayY < t.y + 11.5 * t.sy && rayY > t.y - 2) {
+            const k = (1 - perp / rad) * (1 - proj / 24);
+            if (k > dark) dark = k;
+          }
+        }
+      }
+    }
+    return 1.0 - dark * 0.42;
+  };
+
+  const stations = sampleTrackStations(track);
+
+  const data = {
+    bounds, roadEdge, x0, x1, z0, z1, lakeRoadY,
+    evalExact, sampleH, sampleDist, sampleRoadY, mountainSide,
+    noise2, bakeLighting, sampleCanopyShadow,
+    sunDir: [sdx, sdy, sdz],
+    trees, stations,
+  };
+  bakedCache.set(key, data);
+  return data;
+}
+
+// ---------- 材質與貼圖（TSL NodeMaterial，WebGPU/WebGL2 通用） ----------
 function barkTexture() {
   return cached('bark', () => canvasTex(128, 256, (g, w, h) => {
     g.fillStyle = '#4a382b'; g.fillRect(0, 0, w, h);
     const rnd = seededRandom(91);
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 80; i++) {
       const x = rnd() * w;
       g.strokeStyle = rnd() < 0.5 ? 'rgba(24,16,12,0.55)' : 'rgba(112,88,66,0.45)';
       g.lineWidth = 1 + rnd() * 3;
@@ -100,327 +496,517 @@ function barkTexture() {
   }));
 }
 
-// 針葉簇：透明背景上的放射狀針葉
-function needleTexture(tint) {
-  return cached('needle' + tint, () => canvasTex(256, 256, (g, w, h) => {
+function birchBarkTexture() {
+  return cached('birchBark', () => canvasTex(64, 128, (g, w, h) => {
+    g.fillStyle = '#e8e6de'; g.fillRect(0, 0, w, h);
+    const rnd = seededRandom(12);
+    for (let i = 0; i < 36; i++) {
+      g.fillStyle = 'rgba(40,36,32,0.75)';
+      g.fillRect(rnd() * w, rnd() * h, 4 + rnd() * 12, 1 + rnd() * 2);
+    }
+  }));
+}
+
+function gravelTexture() {
+  return cached('mtnGravel', () => canvasTex(256, 256, (g, w, h) => {
+    const n = makeNoise(77);
+    const img = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const a = fbm(n, x / w * 10, y / h * 10, 4);
+      const b = fbm(n, x / w * 26 + 3, y / h * 26 + 5, 2);
+      const col = mixRgb([94, 88, 80], [134, 128, 118], a);
+      const k = 0.84 + b * 0.34;
+      const i = (y * w + x) * 4;
+      img.data[i] = col[0] * k; img.data[i + 1] = col[1] * k; img.data[i + 2] = col[2] * k; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  }));
+}
+
+// 遠處樹的十字卡片貼圖（低面數 LOD）
+function treeCardTexture(kind) {
+  return cached(`treeCard:${kind}`, () => canvasTex(128, 192, (g, w, h) => {
     g.clearRect(0, 0, w, h);
-    const rnd = seededRandom(tint === 'dark' ? 5 : 8);
-    const base = tint === 'dark' ? [26, 52, 30] : [44, 78, 38];
-    for (let b = 0; b < 26; b++) {
-      const cx = 30 + rnd() * (w - 60), cy = 30 + rnd() * (h - 60);
-      const branches = 9 + Math.floor(rnd() * 6);
-      for (let k = 0; k < branches; k++) {
-        const a = (k / branches) * Math.PI * 2 + rnd() * 0.4;
-        const len = 18 + rnd() * 26;
-        const shade = 0.7 + rnd() * 0.6;
-        g.strokeStyle = `rgba(${base[0] * shade | 0},${base[1] * shade | 0},${base[2] * shade | 0},0.95)`;
-        g.lineWidth = 2.2;
-        g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len); g.stroke();
-        for (let s = 4; s < len; s += 3.5) {
-          const px = cx + Math.cos(a) * s, py = cy + Math.sin(a) * s;
-          g.lineWidth = 1.2;
-          g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a + 1.1) * 5, py + Math.sin(a + 1.1) * 5); g.stroke();
-          g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a - 1.1) * 5, py + Math.sin(a - 1.1) * 5); g.stroke();
-        }
+    g.fillStyle = kind === 'birch' ? '#dcd9d0' : '#4a382b';
+    g.fillRect(w * 0.45, h * 0.56, w * 0.1, h * 0.42);
+    if (kind === 'cedar' || kind === 'larch') {
+      const dark = kind === 'larch' ? '#58742e' : '#1b3b22';
+      const light = kind === 'larch' ? '#8ea848' : '#35602f';
+      const tiers = [
+        { y: h * 0.06, by: h * 0.40, rw: w * 0.25, c: light },
+        { y: h * 0.22, by: h * 0.60, rw: w * 0.36, c: light },
+        { y: h * 0.40, by: h * 0.80, rw: w * 0.46, c: dark },
+      ];
+      for (const t of tiers) {
+        g.fillStyle = t.c;
+        g.beginPath();
+        g.moveTo(w * 0.5, t.y);
+        g.lineTo(w * 0.5 + t.rw, t.by);
+        g.lineTo(w * 0.5 - t.rw, t.by);
+        g.closePath();
+        g.fill();
       }
+    } else {
+      const c1 = kind === 'birch' ? '#6d9438' : '#2d5321';
+      const c2 = kind === 'birch' ? '#92ba52' : '#4c7a35';
+      g.fillStyle = c1;
+      g.beginPath(); g.ellipse(w * 0.5, h * 0.44, w * 0.40, h * 0.28, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = c2;
+      g.beginPath(); g.ellipse(w * 0.48, h * 0.34, w * 0.30, h * 0.22, 0, 0, Math.PI * 2); g.fill();
     }
-  }, { repeat: false }));
+  }, { repeat: false, anisotropy: 2 }));
 }
 
-// 闊葉樹冠
-function broadleafTexture() {
-  return cached('broadleaf', () => canvasTex(256, 256, (g, w, h) => {
-    g.clearRect(0, 0, w, h);
-    const rnd = seededRandom(33);
-    for (let i = 0; i < 900; i++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 110;
-      const x = w / 2 + Math.cos(a) * r, y = h / 2 + Math.sin(a) * r;
-      const shade = 0.55 + rnd() * 0.7 * (1 - r / 160);
-      g.fillStyle = `rgba(${(46 * shade) | 0},${(92 * shade) | 0},${(36 * shade) | 0},0.95)`;
-      g.beginPath(); g.ellipse(x, y, 4 + rnd() * 5, 2.5 + rnd() * 3, rnd() * 3, 0, 7); g.fill();
-    }
-  }, { repeat: false }));
+// 髮夾彎反光黃黑箭頭牌貼圖
+function chevronTexture() {
+  return cached('chevronSign', () => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#f2c024';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#1b1d20';
+    g.lineWidth = 6;
+    g.strokeRect(3, 3, w - 6, h - 6);
+    g.fillStyle = '#16181c';
+    g.beginPath();
+    g.moveTo(w * 0.22, h * 0.16);
+    g.lineTo(w * 0.52, h * 0.16);
+    g.lineTo(w * 0.84, h * 0.5);
+    g.lineTo(w * 0.52, h * 0.84);
+    g.lineTo(w * 0.22, h * 0.84);
+    g.lineTo(w * 0.54, h * 0.5);
+    g.closePath();
+    g.fill();
+  }, { repeat: false, anisotropy: 4 }));
 }
 
-function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+// 天空漸層貼圖（附太陽暈光與淡淡雲帶），供天空圓頂與預先烘培 PMREM 共用
+function makeSkyCanvas(cfg, w = 512, h = 256) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const zenith = new THREE.Color(cfg.skyZenith);
+  const mid = new THREE.Color(cfg.skyMid);
+  const horizon = new THREE.Color(cfg.skyHorizon);
+  const fogC = new THREE.Color(cfg.fogColor);
+  const sunC = new THREE.Color(cfg.sunGlow);
 
-const MOUNTAIN = {
-  // 秋名（榛名山）：杉木林、榛名湖與圓錐形的榛名富士、湖畔濕原
-  akina: {
-    seed: 1201,
-    dusk: true,
-    floor: { moss: [40, 54, 32], grass: [62, 80, 40], dirt: [84, 66, 44] },
-    slopeDir: [0.15, -1],
-    slope: 0.10,
-    lake: { x: 18, z: -246, r: 24 },
-    peak: { x: 30, z: -232, r: 19, h: 50 }, // 榛名富士：湖畔的圓錐形山
-    wetland: { x: 18, z: -246, r: 62 },
-    meadow: null,
-    species: { cedar: 0.84, broad: 0.16, birch: 0, larch: 0 },
-    hillTint: [0.20, 0.25, 0.22],
-    ground: 'forest_ground_04', groundMeters: 2.4,
-    cut: 6.5, drop: 5.5, // 靠山側的切坡高度、谷側的落差
-  },
-  // 赤城：山頂大沼、湖畔開闊草地、落葉松與白樺混合林
-  akagi: {
-    seed: 404,
-    dusk: false,
-    floor: { moss: [52, 76, 36], grass: [86, 112, 52], dirt: [98, 82, 56] },
-    slopeDir: [-0.6, -0.8],
-    slope: 0.08,
-    lake: { x: -18, z: 12, r: 34 },
-    peak: null,
-    wetland: null,
-    meadow: { x: -18, z: 12, r: 64 },
-    species: { cedar: 0.22, broad: 0.18, birch: 0.28, larch: 0.32 },
-    hillTint: [0.30, 0.40, 0.30],
-    ground: 'leafy_grass', groundMeters: 2.2,
-    cut: 4.0, drop: 3.5,
-    rim: [ // 環繞大沼的外輪山：黑檜山、駒岳、地藏岳方向的山頭
-      { x: -20, z: -190, r: 90, h: 62 },
-      { x: 120, z: -170, r: 80, h: 52 },
-      { x: -170, z: -120, r: 80, h: 50 },
-    ],
-  },
-};
+  const grad = g.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, `#${zenith.getHexString()}`);
+  grad.addColorStop(0.30, `#${mid.getHexString()}`);
+  grad.addColorStop(0.50, `#${horizon.getHexString()}`);
+  grad.addColorStop(0.56, `#${fogC.getHexString()}`);
+  grad.addColorStop(1.0, `#${new THREE.Color(cfg.dusk ? 0x262228 : 0x4b5c48).getHexString()}`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, w, h);
 
-function trackBounds(track) {
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (let i = 0; i < track.n; i++) {
-    minX = Math.min(minX, track.x[i]); maxX = Math.max(maxX, track.x[i]);
-    minZ = Math.min(minZ, track.z[i]); maxZ = Math.max(maxZ, track.z[i]);
+  const rnd = seededRandom(cfg.seed + 777);
+  for (let i = 0; i < 42; i++) {
+    const cx = rnd() * w;
+    const cy = h * (0.20 + rnd() * 0.26);
+    const rw = w * (0.04 + rnd() * 0.14);
+    const rh = h * (0.008 + rnd() * 0.022);
+    const alpha = cfg.dusk ? (0.08 + rnd() * 0.14) : (0.10 + rnd() * 0.18);
+    g.fillStyle = cfg.dusk
+      ? `rgba(255, 206, 166, ${alpha.toFixed(3)})`
+      : `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+    g.beginPath();
+    g.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2);
+    g.fill();
   }
-  return { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
-}
 
-// 回傳 1..-1：正值代表 (x,z) 位於最近路段的靠山側（朝坡頂 slopeDir），負值代表谷側。
-function makeMountainSide(track, cfg) {
-  const dl = Math.hypot(cfg.slopeDir[0], cfg.slopeDir[1]) || 1;
-  const sx = cfg.slopeDir[0] / dl, sz = cfg.slopeDir[1] / dl;
-  return (x, z, n) => {
-    if (n.dist < 1e-3) return 0;
-    // 由最近路段指向 (x,z) 的水平方向
-    const p = track.pointAtS(n.s);
-    const vx = (x - p.x) / n.dist, vz = (z - p.z) / n.dist;
-    return vx * sx + vz * sz;
-  };
-}
+  const sl = Math.hypot(cfg.sunDir[0], cfg.sunDir[1], cfg.sunDir[2]) || 1;
+  const sx = cfg.sunDir[0] / sl, sy = cfg.sunDir[1] / sl, sz = cfg.sunDir[2] / sl;
+  const u = (Math.atan2(sz, sx) / (Math.PI * 2) + 0.5 + 0.5) % 1;
+  const v = 0.5 - Math.asin(clamp(sy, -1, 1)) / Math.PI;
+  const px = u * w, py = v * h;
+  const halo = g.createRadialGradient(px, py, 2, px, py, w * 0.22);
+  halo.addColorStop(0, `rgba(${Math.round(sunC.r * 255)}, ${Math.round(sunC.g * 255)}, ${Math.round(sunC.b * 255)}, 0.95)`);
+  halo.addColorStop(0.10, `rgba(${Math.round(sunC.r * 255)}, ${Math.round(sunC.g * 255)}, ${Math.round(sunC.b * 255)}, 0.42)`);
+  halo.addColorStop(0.45, `rgba(${Math.round(horizon.r * 255)}, ${Math.round(horizon.g * 255)}, ${Math.round(horizon.b * 255)}, 0.14)`);
+  halo.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = halo;
+  g.fillRect(0, 0, w, h);
 
-// 建立山道環境。回傳地形高度函式，供擺放樹木使用。
-export function buildMountain(group, track, { ribbon, shoulder }) {
-  const env = track.def.env;
-  const cfg = MOUNTAIN[env] || MOUNTAIN.akagi;
-  const hw = track.halfWidth;
-  const b = trackBounds(track);
-  const noise = makeNoise(cfg.seed);
-  const noise2 = makeNoise(cfg.seed + 101);
-  const lake = cfg.lake;
-  const roadEdge = hw + shoulder + 0.8;
-  const mountainSide = makeMountainSide(track, cfg);
-
-  // 預先計算每個網格的最近賽道距離太貴，直接查詢
-  const heightAt = (x, z) => {
-    const n = track.nearest(x, z);
-    const d = n.dist;
-    const dx = x - b.cx, dz = z - b.cz;
-    const dl = Math.hypot(cfg.slopeDir[0], cfg.slopeDir[1]) || 1;
-    const along = (dx * cfg.slopeDir[0] + dz * cfg.slopeDir[1]) / dl;
-    const hills = (fbm(noise, x * 0.012 + 10, z * 0.012 + 10, 4) - 0.5) * 34 + (fbm(noise2, x * 0.04, z * 0.04, 3) - 0.5) * 4;
-    let h = along * cfg.slope + hills;
-    // 遠處隆起成山
-    const far = smoothstep(40, 220, d);
-    h += far * (18 + (fbm(noise2, x * 0.006 + 3, z * 0.006 + 5, 4)) * 40);
-    // 靠山側／谷側：以最近的路段判斷這一側朝向坡頂還是坡底
-    const side = mountainSide(x, z, n);
-    const up = smoothstep(0.08, 0.6, side);
-    const down = smoothstep(0.08, 0.6, -side);
-    const wob = 0.8 + fbm(noise2, x * 0.06, z * 0.06, 2) * 0.4;
-    const cutH = cfg.cut * wob * (0.75 + fbm(noise, x * 0.02, z * 0.02, 2) * 0.5);
-    const cut = up * (smoothstep(roadEdge + 0.6, roadEdge + 2.4, d) * cutH * 0.72 + smoothstep(roadEdge + 2.4, roadEdge + 16, d) * cutH * 0.55);
-    const dropD = down * (smoothstep(roadEdge + 0.3, roadEdge + 5, d) * cfg.drop * 0.7 + smoothstep(roadEdge + 5, roadEdge + 30, d) * cfg.drop * 0.9);
-    const t = smoothstep(roadEdge + 8, roadEdge + 40, d);
-    let y = -0.05 + cut - dropD + t * h;
-    // 湖盆
-    if (lake) {
-      const ld = Math.hypot(x - lake.x, z - lake.z);
-      const basin = 1 - smoothstep(lake.r * 0.75, lake.r * 1.35, ld);
-      if (basin > 0 && d > roadEdge) y = y * (1 - basin) + (-1.6) * basin;
-    }
-    // 圓錐形山峰（榛名富士）與赤城外輪山
-    const cones = [];
-    if (cfg.peak) cones.push(cfg.peak);
-    if (cfg.rim) cones.push(...cfg.rim);
-    for (const peak of cones) {
-      const pd = Math.hypot(x - peak.x, z - peak.z);
-      if (pd < peak.r * 1.25 && d > roadEdge) {
-        const k = Math.max(0, 1 - pd / peak.r);
-        const cone = peak.h * Math.pow(k, 1.15) + (fbm(noise2, x * 0.05, z * 0.05, 3) - 0.5) * 3 * k;
-        const blend = 1 - smoothstep(peak.r * 0.9, peak.r * 1.25, pd);
-        y = Math.max(y, y * (1 - blend) + cone * blend);
-      }
-    }
-    // 路面範圍內的地形一律壓在路面下方，避免山坡或山峰蓋住賽道
-    if (d < roadEdge + 0.4) y = Math.min(y, -0.08);
-    // 山道有海拔變化時，地形跟著最近路段的路面高度起伏
-    if (track.hasElevation) y += track.heightAtS(n.s);
-    return y;
-  };
-
-  // 地形
-  const margin = 260;
-  const x0 = b.minX - margin, x1 = b.maxX + margin, z0 = b.minZ - margin, z1 = b.maxZ + margin;
-  const step = 2;
-  const nx = Math.ceil((x1 - x0) / step), nz = Math.ceil((z1 - z0) / step);
-  const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0, nx, nz);
-  geo.rotateX(-Math.PI / 2);
-  geo.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
-  const pos = geo.attributes.position;
-  const colors = [];
-  const cLow = new THREE.Color(cfg.dusk ? 0x8a8478 : 0xb8c0a8);
-  const cHigh = new THREE.Color(cfg.dusk ? 0x6e7480 : 0x8f9a8a);
-  const tmp = new THREE.Color();
-  const wetlandCol = new THREE.Color(0xd8c27a); // 濕原的枯草色
-  const meadowCol = new THREE.Color(0xcfe08a);
-  const rockCol = new THREE.Color(0x8a8478);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    const y = heightAt(x, z);
-    pos.setY(i, y);
-    const k = smoothstep(10, 90, y);
-    tmp.copy(cLow).lerp(cHigh, k);
-    if (cfg.wetland) {
-      const wd = Math.hypot(x - cfg.wetland.x, z - cfg.wetland.z);
-      tmp.lerp(wetlandCol, (1 - smoothstep(cfg.wetland.r * 0.6, cfg.wetland.r, wd)) * 0.75);
-    }
-    if (cfg.meadow) {
-      const md = Math.hypot(x - cfg.meadow.x, z - cfg.meadow.z);
-      tmp.lerp(meadowCol, (1 - smoothstep(cfg.meadow.r * 0.65, cfg.meadow.r, md)) * 0.7);
-    }
-    if (cfg.peak && y > cfg.peak.h * 0.55) tmp.lerp(rockCol, smoothstep(cfg.peak.h * 0.55, cfg.peak.h * 0.9, y) * 0.6);
-    colors.push(tmp.r, tmp.g, tmp.b);
+  for (const off of [-w, 0, w]) {
+    g.fillStyle = cfg.dusk ? 'rgba(255,244,218,0.92)' : 'rgba(255,253,245,0.95)';
+    g.beginPath();
+    g.arc(px + off, py, cfg.dusk ? w * 0.016 : w * 0.012, 0, Math.PI * 2);
+    g.fill();
   }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
-  // 地表：Poly Haven CC0 的 PBR 貼圖（與其他賽道相同來源），陡坡混入長苔的岩石
-  const gm = cfg.groundMeters;
+  return c;
+}
+
+// 預先烘培山道環境反射貼圖（不依賴與山景無關的 HDR）
+export function getMountainEnvRT(renderer, env) {
+  if (skyEnvCache.has(env)) return skyEnvCache.get(env);
+  const cfg = MOUNTAIN_CFG[env] || MOUNTAIN_CFG.akagi;
+  const canvas = makeSkyCanvas(cfg, 256, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromEquirectangular(tex);
+  pmrem.dispose();
+  tex.dispose();
+  skyEnvCache.set(env, envRT);
+  return envRT;
+}
+
+// TSL 地形材質：世界座標平鋪 + 陡坡自動混入長苔岩石 + 讀取預先烘培的頂點環境光
+function createTerrainMaterial(cfg) {
   const gset = pbrSet(cfg.ground);
   const rset = pbrSet('mossy_rock');
   for (const t of [gset.map, gset.normalMap, gset.arm, rset.map, rset.normalMap, rset.arm]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
   }
-  const rep = [(x1 - x0) / gm, (z1 - z0) / gm];
-  gset.map.repeat.set(...rep); gset.normalMap.repeat.set(...rep); gset.arm.repeat.set(...rep);
-  const rockRep = gm / 3.2;
-  const tmat = new THREE.MeshStandardMaterial({ map: gset.map, normalMap: gset.normalMap, roughnessMap: gset.arm, aoMap: gset.arm, vertexColors: true, roughness: 1 });
-  tmat.normalScale.set(1.1, 1.1);
-  tmat.onBeforeCompile = (shader) => {
-    shader.uniforms.rockMap = { value: rset.map };
-    shader.uniforms.rockNor = { value: rset.normalMap };
-    shader.uniforms.rockArm = { value: rset.arm };
-    shader.uniforms.rockRep = { value: rockRep };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrN;')
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvTerrN = objectNormal;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrN;\nuniform sampler2D rockMap;\nuniform sampler2D rockNor;\nuniform sampler2D rockArm;\nuniform float rockRep;')
-      .replace('#include <map_fragment>', `#include <map_fragment>
-      float terrSlope = 1.0 - abs(normalize(vTerrN).y);
-      float rockK = smoothstep(0.22, 0.5, terrSlope);
-      vec4 rockTex = texture2D(rockMap, vMapUv * rockRep);
-      diffuseColor.rgb = mix(diffuseColor.rgb, rockTex.rgb * 0.9, rockK);`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor = mix(roughnessFactor, texture2D(rockArm, vMapUv * rockRep).g, rockK);`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      {
-        vec3 rockN = texture2D(rockNor, vMapUv * rockRep).xyz * 2.0 - 1.0;
-        normal = normalize(mix(normal, normalize(normal + tbn * vec3(rockN.xy * 1.3, 0.0)), rockK));
-      }`);
-  };
-  const terrain = new THREE.Mesh(geo, tmat);
-  terrain.receiveShadow = true;
-  group.add(terrain);
+  const gScale = 1.0 / cfg.groundMeters;
+  const rScale = 1.0 / 3.8;
+  const gUv = positionWorld.xz.mul(gScale);
+  const rUv = positionWorld.xz.mul(rScale);
+  const slope = tslFloat(1.0).sub(tslAbs(normalWorld.y));
+  const rockK = tslSmoothstep(0.20, 0.46, slope);
 
-  // 湖
-  if (lake) {
-    const water = new THREE.Mesh(
-      new THREE.CircleGeometry(lake.r * 1.25, 64),
-      new THREE.MeshStandardMaterial({ color: cfg.dusk ? 0x24384a : 0x1f4d66, roughness: 0.28, metalness: 0.05, envMapIntensity: 0.45 }),
-    );
-    water.rotation.x = -Math.PI / 2;
-    water.position.set(lake.x, -0.45 + (track.hasElevation ? track.heightAtS(track.nearest(lake.x, lake.z).s) : 0), lake.z);
-    group.add(water);
-  }
+  const groundCol = texture(gset.map, gUv).rgb;
+  const rockCol = texture(rset.map, rUv).rgb.mul(1.08);
+  const baseCol = tslMix(groundCol, rockCol, rockK);
 
-  // 柏油路面
-  return { heightAt, cfg, bounds: b, roadEdge, lake };
+  const gRough = texture(gset.arm, gUv).g;
+  const rRough = texture(rset.arm, rUv).g;
+
+  const mat = new THREE.MeshStandardNodeMaterial({
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 0.0,
+    envMapIntensity: cfg.dusk ? 0.42 : 0.55,
+  });
+  mat.colorNode = baseCol.mul(vertexColor().rgb).mul(1.22);
+  mat.roughnessNode = tslMix(gRough, rRough, rockK).mul(0.95).clamp(0.55, 1.0);
+  mat.map = gset.map;
+  mat.userData.rockMap = rset.map;
+  return mat;
 }
 
-// ---------- 樹木：實體幾何（針葉樹用層疊錐形樹冠，闊葉樹與白樺用團簇樹冠） ----------
+// 計算單點地形顏色（生物群系底色 × 預先烘培環境光）
+function terrainVertexColor(cfg, data, x, y, z, nx, ny, nz, tmpCol) {
+  const [br, bg, bb] = data.bakeLighting(x, y, z, nx, ny, nz);
+  const k = smoothstep(4, 85, y);
+  let tr = cfg.dusk ? (0.86 - 0.14 * k) : (0.94 - 0.12 * k);
+  let tg = cfg.dusk ? (0.84 - 0.10 * k) : (0.98 - 0.08 * k);
+  let tb = cfg.dusk ? (0.78 + 0.04 * k) : (0.88 + 0.04 * k);
+  if (cfg.wetland) {
+    const wd = Math.hypot(x - cfg.wetland.x, z - cfg.wetland.z);
+    const wk = (1 - smoothstep(cfg.wetland.r * 0.58, cfg.wetland.r, wd)) * 0.65;
+    tr = tr * (1 - wk) + 0.92 * wk;
+    tg = tg * (1 - wk) + 0.80 * wk;
+    tb = tb * (1 - wk) + 0.48 * wk;
+  }
+  if (cfg.meadow) {
+    const md = Math.hypot(x - cfg.meadow.x, z - cfg.meadow.z);
+    const mk = (1 - smoothstep(cfg.meadow.r * 0.6, cfg.meadow.r, md)) * 0.65;
+    tr = tr * (1 - mk) + 0.90 * mk;
+    tg = tg * (1 - mk) + 1.00 * mk;
+    tb = tb * (1 - mk) + 0.58 * mk;
+  }
+  if (cfg.peak && y > cfg.peak.h * 0.52) {
+    const rk = smoothstep(cfg.peak.h * 0.52, cfg.peak.h * 0.92, y) * 0.55;
+    tr = tr * (1 - rk) + 0.62 * rk;
+    tg = tg * (1 - rk) + 0.59 * rk;
+    tb = tb * (1 - rk) + 0.56 * rk;
+  }
+  tmpCol.setRGB(clamp(tr * br, 0, 1.35), clamp(tg * bg, 0, 1.35), clamp(tb * bb, 0, 1.35));
+  return tmpCol;
+}
+
+function addStripQuadIndices(idx, a, b, c, d) {
+  // a=(i, l0), b=(i, l1), c=(i+1, l0), d=(i+1, l1) 且 nx=-tz, nz=tx：(+s) x (+lat) = +Y
+  idx.push(a, b, c, b, d, c);
+}
+
+// ---------- 1. 分塊外圍地形（LOD 0: 16m, LOD 1: 32m） ----------
+function buildTerrainChunks(group, data, cfg, tmat, cullGroups) {
+  const { x0, x1, z0, z1, sampleH, sampleDist, sampleRoadY, roadEdge } = data;
+  const chunkSize = 160;
+  const tmpCol = new THREE.Color();
+  let totalTris = 0;
+
+  const makeGridGeo = (cx0, cz0, cx1, cz1, step) => {
+    const nx = Math.max(1, Math.round((cx1 - cx0) / step));
+    const nz = Math.max(1, Math.round((cz1 - cz0) / step));
+    const cols = nx + 1, rows = nz + 1;
+    const pos = new Float32Array(cols * rows * 3);
+    const nor = new Float32Array(cols * rows * 3);
+    const col = new Float32Array(cols * rows * 3);
+    const idx = [];
+
+    for (let j = 0; j < rows; j++) {
+      const z = cz0 + (j / nz) * (cz1 - cz0);
+      for (let i = 0; i < cols; i++) {
+        const x = cx0 + (i / nx) * (cx1 - cx0);
+        let y = sampleH(x, z);
+        const d = sampleDist(x, z);
+        if (d < roadEdge + 16) {
+          const sink = (1 - smoothstep(roadEdge + 2, roadEdge + 16, d)) * 2.8;
+          const ry = sampleRoadY(x, z);
+          y = Math.min(y - sink, ry - 0.85 - sink * 0.65);
+        }
+        const k = j * cols + i;
+        pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
+      }
+    }
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const a = j * cols + i;
+        const b = a + 1;
+        const c = a + cols;
+        const d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+
+    const nArr = geo.attributes.normal.array;
+    for (let k = 0; k < cols * rows; k++) {
+      const px = pos[k * 3], py = pos[k * 3 + 1], pz = pos[k * 3 + 2];
+      terrainVertexColor(cfg, data, px, py, pz, nArr[k * 3], nArr[k * 3 + 1], nArr[k * 3 + 2], tmpCol);
+      col[k * 3] = tmpCol.r; col[k * 3 + 1] = tmpCol.g; col[k * 3 + 2] = tmpCol.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeBoundingSphere();
+    return geo;
+  };
+
+  for (let cz = z0; cz < z1; cz += chunkSize) {
+    const cz1 = Math.min(z1, cz + chunkSize);
+    for (let cx = x0; cx < x1; cx += chunkSize) {
+      const cx1 = Math.min(x1, cx + chunkSize);
+      const midX = (cx + cx1) * 0.5, midZ = (cz + cz1) * 0.5;
+      if (sampleDist(midX, midZ) > 360) continue;
+
+      const geoHi = makeGridGeo(cx, cz, cx1, cz1, 16);
+      const geoLo = makeGridGeo(cx, cz, cx1, cz1, 32);
+      totalTris += geoHi.index.count / 3;
+
+      const lod = new THREE.LOD();
+      const mHi = new THREE.Mesh(geoHi, tmat);
+      const mLo = new THREE.Mesh(geoLo, tmat);
+      mHi.receiveShadow = false;
+      mLo.receiveShadow = false;
+      mHi.castShadow = false;
+      mLo.castShadow = false;
+      lod.addLevel(mHi, 0);
+      lod.addLevel(mLo, 230);
+      group.add(lod);
+
+      const bs = geoHi.boundingSphere;
+      cullGroups.push({
+        obj: lod,
+        cx: bs.center.x,
+        cy: bs.center.y,
+        cz: bs.center.z,
+        maxDist: 660 + bs.radius,
+      });
+    }
+  }
+  return totalTris;
+}
+
+// ---------- 2. 貼路高精細山壁與谷坡（分塊視錐剔除） ----------
+function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups) {
+  const { stations, sampleH, mountainSide, noise2 } = data;
+  const roadEdge = hw + shoulder;
+  const chunkLen = 220;
+  const offsets = [0, 2.0, 6.2, 13.5, 25.0, 38.0];
+  const cols = offsets.length;
+  const tmpCol = new THREE.Color();
+  let totalTris = 0;
+
+  let startIdx = 0;
+  while (startIdx < stations.length - 1) {
+    const sStart = stations[startIdx].s;
+    let endIdx = startIdx + 1;
+    while (endIdx < stations.length - 1 && stations[endIdx].s - sStart < chunkLen) endIdx++;
+    const slice = stations.slice(startIdx, endIdx + 1);
+    const m = slice.length;
+
+    for (const side of [-1, 1]) {
+      const pos = [];
+      const col = [];
+      const idx = [];
+      for (let i = 0; i < m; i++) {
+        const st = slice[i];
+        const edgeX = st.x + st.nx * side * (roadEdge + 0.15);
+        const edgeZ = st.z + st.nz * side * (roadEdge + 0.15);
+        const mSide = mountainSide(edgeX, edgeZ, { s: st.s, dist: roadEdge + 0.15 });
+        const up = smoothstep(0.05, 0.55, mSide);
+        const down = smoothstep(0.05, 0.55, -mSide);
+        const wob = 0.8 + fbm(noise2, edgeX * 0.05, edgeZ * 0.05, 2) * 0.45;
+        for (let j = 0; j < cols; j++) {
+          const off = offsets[j];
+          const px = st.x + st.nx * side * (roadEdge + 0.15 + off);
+          const pz = st.z + st.nz * side * (roadEdge + 0.15 + off);
+          let py;
+          if (j === 0) {
+            py = st.y - 0.04;
+          } else {
+            const targetH = sampleH(px, pz);
+            const cutH = up * cfg.cut * wob * smoothstep(0.4, 9.0, off);
+            const dropD = down * cfg.drop * smoothstep(0.4, 14.0, off);
+            const localH = st.y - 0.04 + cutH - dropD;
+            const blend = smoothstep(5.5, 26.0, off);
+            py = localH * (1 - blend) + targetH * blend;
+            if (j === cols - 1) py -= 1.2;
+          }
+          pos.push(px, py, pz);
+        }
+      }
+      for (let i = 0; i < m - 1; i++) {
+        for (let j = 0; j < cols - 1; j++) {
+          const a = i * cols + j;
+          const b = a + 1;
+          const c = a + cols;
+          const d = c + 1;
+          if (side === 1) addStripQuadIndices(idx, a, b, c, d);
+          else addStripQuadIndices(idx, b, a, d, c);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const nArr = geo.attributes.normal.array;
+      const pArr = geo.attributes.position.array;
+      for (let k = 0; k < pArr.length / 3; k++) {
+        terrainVertexColor(cfg, data, pArr[k * 3], pArr[k * 3 + 1], pArr[k * 3 + 2], nArr[k * 3], nArr[k * 3 + 1], nArr[k * 3 + 2], tmpCol);
+        col.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      geo.computeBoundingSphere();
+      totalTris += geo.index.count / 3;
+
+      const mesh = new THREE.Mesh(geo, tmat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      group.add(mesh);
+
+      const bs = geo.boundingSphere;
+      cullGroups.push({ obj: mesh, cx: bs.center.x, cy: bs.center.y, cz: bs.center.z, maxDist: 580 + bs.radius });
+    }
+    startIdx = endIdx;
+  }
+  return totalTris;
+}
+
+// ---------- 3. 分塊柏油路面（含預先烘培樹影／山壁陰影／車轍） ----------
+function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
+  const { stations, bakeLighting, sampleCanopyShadow } = data;
+  const aset = pbrSet('asphalt_track');
+  for (const t of [aset.map, aset.normalMap, aset.arm]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  }
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: aset.map,
+    normalMap: aset.normalMap,
+    roughnessMap: aset.arm,
+    color: cfg.roadTint,
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: cfg.dusk ? 0.52 : 0.65,
+  });
+  roadMat.normalScale.set(0.85, 0.85);
+
+  const lats = [-hw - shoulder, -hw, -hw * 0.45, 0, hw * 0.45, hw, hw + shoulder];
+  const cols = lats.length;
+  const uvScale = 1 / 2.6;
+  const chunkLen = 220;
+  let totalTris = 0;
+
+  let startIdx = 0;
+  while (startIdx < stations.length - 1) {
+    const sStart = stations[startIdx].s;
+    let endIdx = startIdx + 1;
+    while (endIdx < stations.length - 1 && stations[endIdx].s - sStart < chunkLen) endIdx++;
+    const slice = stations.slice(startIdx, endIdx + 1);
+    const m = slice.length;
+
+    const pos = [], uv = [], col = [], idx = [];
+    for (let i = 0; i < m; i++) {
+      const st = slice[i];
+      for (let j = 0; j < cols; j++) {
+        const lat = lats[j];
+        const px = st.x + st.nx * lat;
+        const pz = st.z + st.nz * lat;
+        const py = st.y + 0.014;
+        pos.push(px, py, pz);
+        uv.push(lat * uvScale, st.s * uvScale);
+
+        const [br, bg, bb] = bakeLighting(px, py + 0.25, pz, 0, 1, 0);
+        const canopy = sampleCanopyShadow(px, py + 0.25, pz);
+        const absL = Math.abs(lat);
+        const tireWear = (absL > hw * 0.28 && absL < hw * 0.68) ? 0.88 : 1.0;
+        const shoulderDark = absL >= hw ? 0.82 : 1.0;
+        const mult = canopy * tireWear * shoulderDark * 1.18;
+        col.push(clamp(br * mult, 0.18, 1.25), clamp(bg * mult, 0.18, 1.25), clamp(bb * mult, 0.18, 1.25));
+      }
+    }
+    for (let i = 0; i < m - 1; i++) {
+      for (let j = 0; j < cols - 1; j++) {
+        const a = i * cols + j;
+        addStripQuadIndices(idx, a, a + 1, a + cols, a + cols + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    totalTris += geo.index.count / 3;
+
+    const mesh = new THREE.Mesh(geo, roadMat);
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    group.add(mesh);
+
+    const bs = geo.boundingSphere;
+    cullGroups.push({ obj: mesh, cx: bs.center.x, cy: bs.center.y, cz: bs.center.z, maxDist: 560 + bs.radius });
+    startIdx = endIdx;
+  }
+  return totalTris;
+}
+
+// ---------- 4. 稀疏路旁樹林：分格 + LOD（近：簡化 3D、遠：十字剪影卡片） ----------
 function mergeGeos(geos) {
-  const pos = [], nor = [], col = [], uv = [];
+  const pos = [], nor = [], col = [];
+  const tmp = new THREE.Color();
   for (const { g, color } of geos) {
     const ng = g.index ? g.toNonIndexed() : g;
-    const n = ng.attributes.position.count;
-    pos.push(...ng.attributes.position.array);
-    nor.push(...ng.attributes.normal.array);
-    if (ng.attributes.uv) uv.push(...ng.attributes.uv.array); else for (let i = 0; i < n; i++) uv.push(0, 0);
-    const c = new THREE.Color(color ?? 0xffffff);
-    for (let i = 0; i < n; i++) col.push(c.r, c.g, c.b);
+    const p = ng.attributes.position.array;
+    const n = ng.attributes.normal.array;
+    tmp.setHex(color);
+    for (let i = 0; i < p.length; i += 3) {
+      pos.push(p[i], p[i + 1], p[i + 2]);
+      nor.push(n[i], n[i + 1], n[i + 2]);
+      col.push(tmp.r, tmp.g, tmp.b);
+    }
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return out;
 }
 
-// 針葉樹冠的一層：錐形，底緣做成不規則的下垂枝
-function coniferTier(radius, height, y, seed, droop = 0.35) {
-  const g = new THREE.ConeGeometry(radius, height, 11, 3, true);
-  const p = g.attributes.position;
-  const rnd = seededRandom(seed);
-  const jitter = [];
-  for (let i = 0; i < 12; i++) jitter.push(rnd());
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), yy = p.getY(i), z = p.getZ(i);
-    const ang = Math.atan2(z, x);
-    const k = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 11) % 11;
-    const rel = (yy + height / 2) / height; // 0 底部 1 頂
-    const rr = 1 + (jitter[k] - 0.5) * 0.35 * (1 - rel);
-    p.setX(i, x * rr);
-    p.setZ(i, z * rr);
-    if (rel < 0.05) p.setY(i, yy - jitter[(k + 3) % 11] * droop);
-  }
-  g.computeVertexNormals();
-  g.translate(0, y + height / 2, 0);
-  return g;
-}
-
-function coniferCrown(kind) {
-  const geos = [];
-  const tiers = kind === 'larch' ? 8 : 9;
-  const base = kind === 'larch' ? 2.3 : 2.2;
-  const top = kind === 'larch' ? 14.5 : 13.5;
-  const bottom = kind === 'larch' ? 3.2 : 2.4;
-  const dark = kind === 'larch' ? 0x6f8f3e : 0x1f4426;
-  const light = kind === 'larch' ? 0x9ab454 : 0x3b6a34;
-  for (let t = 0; t < tiers; t++) {
-    const f = t / (tiers - 1);
-    const y = bottom + f * (top - bottom - 1.6);
-    const r = base * (1 - f * 0.82) + 0.25;
-    const h = (top - bottom) / tiers * 2.1;
-    const c = new THREE.Color(dark).lerp(new THREE.Color(light), f * 0.8 + (t % 2) * 0.1);
-    geos.push({ g: coniferTier(r, h, y, 17 + t * 7 + (kind === 'larch' ? 100 : 0)), color: c.getHex() });
-  }
-  return mergeGeos(geos);
-}
-
-// 簡化樹冠（賽車遊戲不需要寫實樹林）：針葉樹用兩層低面數錐形，闊葉樹／白樺用一個低面數團塊
 function simpleCrown(kind) {
   if (kind === 'cedar' || kind === 'larch') {
-    const dark = kind === 'larch' ? 0x6f8f3e : 0x1f4426;
-    const light = kind === 'larch' ? 0x9ab454 : 0x3b6a34;
+    const dark = kind === 'larch' ? 0x628034 : 0x1e4324;
+    const light = kind === 'larch' ? 0x94b04e : 0x366530;
     const geos = [];
     for (let t = 0; t < 2; t++) {
       const r = t === 0 ? 2.3 : 1.5;
@@ -436,197 +1022,357 @@ function simpleCrown(kind) {
   const g = new THREE.IcosahedronGeometry(r, 0);
   g.scale(1, kind === 'birch' ? 1.35 : 0.95, 1);
   g.translate(0, kind === 'birch' ? 6.4 : 5.2, 0);
-  return mergeGeos([{ g, color: kind === 'birch' ? 0x7ea843 : 0x3f6b2c }]);
-}
-
-function blobCrown(kind) {
-  const geos = [];
-  const rnd = seededRandom(kind === 'birch' ? 71 : 72);
-  const blobs = kind === 'birch' ? 5 : 7;
-  const cy = kind === 'birch' ? 6.2 : 5.0;
-  const spread = kind === 'birch' ? 1.3 : 2.0;
-  for (let i = 0; i < blobs; i++) {
-    const r = (kind === 'birch' ? 1.3 : 1.9) * (0.75 + rnd() * 0.5);
-    const g = new THREE.IcosahedronGeometry(r, 1);
-    const p = g.attributes.position;
-    for (let k = 0; k < p.count; k++) {
-      const f = 0.86 + rnd() * 0.28;
-      p.setXYZ(k, p.getX(k) * f, p.getY(k) * f * 0.85, p.getZ(k) * f);
-    }
-    g.computeVertexNormals();
-    const a = (i / blobs) * Math.PI * 2 + rnd();
-    const d = i === 0 ? 0 : spread * (0.6 + rnd() * 0.5);
-    g.translate(Math.cos(a) * d, cy + (i === 0 ? 0.8 : (rnd() - 0.4) * 1.4), Math.sin(a) * d);
-    const base = kind === 'birch' ? new THREE.Color(0x7ea843) : new THREE.Color(0x3f6b2c);
-    base.offsetHSL(0, 0, (rnd() - 0.5) * 0.08);
-    geos.push({ g, color: base.getHex() });
-  }
-  return mergeGeos(geos);
+  return mergeGeos([{ g, color: kind === 'birch' ? 0x7ca640 : 0x3a6729 }]);
 }
 
 function trunkGeo(kind) {
   if (kind === 'birch') {
-    const g = new THREE.CylinderGeometry(0.09, 0.15, 6.4, 7);
+    const g = new THREE.CylinderGeometry(0.09, 0.15, 6.4, 5);
     g.translate(0, 3.2, 0);
     return g;
   }
   const h = kind === 'broad' ? 3.6 : 6.0;
-  const g = new THREE.CylinderGeometry(kind === 'broad' ? 0.16 : 0.14, kind === 'broad' ? 0.28 : 0.3, h, 7);
+  const g = new THREE.CylinderGeometry(kind === 'broad' ? 0.16 : 0.14, kind === 'broad' ? 0.28 : 0.30, h, 5);
   g.translate(0, h / 2, 0);
   return g;
 }
 
-function birchBarkTexture() {
-  return cached('birchBark', () => canvasTex(64, 128, (g, w, h) => {
-    g.fillStyle = '#e8e6de'; g.fillRect(0, 0, w, h);
-    const rnd = seededRandom(12);
-    for (let i = 0; i < 40; i++) {
-      g.fillStyle = 'rgba(40,36,32,0.75)';
-      g.fillRect(rnd() * w, rnd() * h, 4 + rnd() * 12, 1 + rnd() * 2);
-    }
-  }));
+function crossedCardGeo(kind) {
+  const w = kind === 'cedar' || kind === 'larch' ? 5.2 : 6.0;
+  const h = kind === 'broad' ? 9.5 : 13.0;
+  const p1 = new THREE.PlaneGeometry(w, h);
+  p1.translate(0, h * 0.48, 0);
+  const p2 = p1.clone();
+  p2.rotateY(Math.PI / 2);
+  const ng1 = p1.toNonIndexed(), ng2 = p2.toNonIndexed();
+  const pos = new Float32Array(ng1.attributes.position.array.length + ng2.attributes.position.array.length);
+  pos.set(ng1.attributes.position.array, 0);
+  pos.set(ng2.attributes.position.array, ng1.attributes.position.array.length);
+  const uv = new Float32Array(ng1.attributes.uv.array.length + ng2.attributes.uv.array.length);
+  uv.set(ng1.attributes.uv.array, 0);
+  uv.set(ng2.attributes.uv.array, ng1.attributes.uv.array.length);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  return geo;
 }
 
-export function addForest(group, track, info) {
-  const { heightAt, cfg, bounds: b, roadEdge, lake } = info;
-  const rnd = seededRandom(cfg.seed + 55);
-  const lists = { cedar: [], larch: [], broad: [], birch: [] };
-  // 稀疏的路旁樹林：只種在道路兩側 band 範圍內，間距加大，總數控制在數百到一兩千棵
-  const area = { x0: b.minX - 60, x1: b.maxX + 60, z0: b.minZ - 60, z1: b.maxZ + 60 };
-  const spacing = 13.0;
-  const band = 42;
-  for (let x = area.x0; x < area.x1; x += spacing) {
-    for (let z = area.z0; z < area.z1; z += spacing) {
-      const px = x + (rnd() - 0.5) * spacing * 0.9, pz = z + (rnd() - 0.5) * spacing * 0.9;
-      const n = track.nearest(px, pz);
-      if (n.dist < roadEdge + 2.4 || n.dist > roadEdge + band) continue;
-      if (lake && Math.hypot(px - lake.x, pz - lake.z) < lake.r * 1.22) continue;
-      let skip = 0.12;
-      // 濕原與湖畔草地：樹木稀疏
-      if (cfg.wetland) {
-        const wd = Math.hypot(px - cfg.wetland.x, pz - cfg.wetland.z);
-        skip = Math.max(skip, 1 - smoothstep(cfg.wetland.r * 0.55, cfg.wetland.r * 1.05, wd) * 0.9);
-      }
-      if (cfg.meadow) {
-        const md = Math.hypot(px - cfg.meadow.x, pz - cfg.meadow.z);
-        skip = Math.max(skip, 1 - smoothstep(cfg.meadow.r * 0.6, cfg.meadow.r * 1.1, md) * 0.82);
-      }
-      if (cfg.peak) {
-        const pd = Math.hypot(px - cfg.peak.x, pz - cfg.peak.z);
-        if (pd < cfg.peak.r * 0.3) continue; // 山頂附近不長樹
-      }
-      if (lake && n.dist < 40) {
-        // 從賽道望向湖的視線走廊不種樹，讓湖與山峰看得到
-        const vx = lake.x - px, vz = lake.z - pz;
-        const nn = track.nearest(px, pz);
-        const q = track.pointAtS(nn.s);
-        const wx = lake.x - q.x, wz = lake.z - q.z;
-        const wl = Math.hypot(wx, wz) || 1;
-        const ahead = ((px - q.x) * wx + (pz - q.z) * wz) / wl;
-        const side = Math.abs((px - q.x) * wz - (pz - q.z) * wx) / wl;
-        if (ahead > 0 && ahead < wl + (cfg.peak ? 30 : 0) && side < 16) continue;
-      }
-      if (rnd() < skip) continue;
-      const y = heightAt(px, pz);
-      const s = 0.8 + rnd() * 0.55;
-      const item = { x: px, y: y - 0.15, z: pz, s, rot: rnd() * Math.PI * 2, shade: 0.8 + rnd() * 0.35 };
-      const r = rnd();
-      const sp = cfg.species;
-      let kind = 'cedar';
-      if (r < sp.cedar) kind = 'cedar';
-      else if (r < sp.cedar + sp.larch) kind = 'larch';
-      else if (r < sp.cedar + sp.larch + sp.birch) kind = 'birch';
-      else kind = 'broad';
-      lists[kind].push(item);
-    }
+function buildForestLODs(group, data, cullGroups) {
+  const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 0.95 });
+  const birchBarkMat = new THREE.MeshStandardMaterial({ map: birchBarkTexture(), roughness: 0.85 });
+  const kinds = ['cedar', 'larch', 'broad', 'birch'];
+  const trunkGeos = Object.fromEntries(kinds.map((k) => [k, trunkGeo(k)]));
+  const crownGeos = Object.fromEntries(kinds.map((k) => [k, simpleCrown(k)]));
+  const cardGeos = Object.fromEntries(kinds.map((k) => [k, crossedCardGeo(k)]));
+  const crownMats = Object.fromEntries(kinds.map((k) => [
+    k, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: k !== 'broad' && k !== 'birch' }),
+  ]));
+  const cardMats = Object.fromEntries(kinds.map((k) => [
+    k, new THREE.MeshBasicMaterial({ map: treeCardTexture(k), alphaTest: 0.42, side: THREE.DoubleSide }),
+  ]));
+
+  const cellSize = 140;
+  const cells = new Map();
+  for (const t of data.trees) {
+    const cx = Math.floor(t.x / cellSize), cz = Math.floor(t.z / cellSize);
+    const key = `${cx},${cz}`;
+    if (!cells.has(key)) cells.set(key, { list: [], sumX: 0, sumY: 0, sumZ: 0 });
+    const c = cells.get(key);
+    c.list.push(t);
+    c.sumX += t.x; c.sumY += t.y; c.sumZ += t.z;
   }
 
-  const bark = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 0.95 });
-  const birchBark = new THREE.MeshStandardMaterial({ map: birchBarkTexture(), roughness: 0.8 });
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
-  for (const kind of Object.keys(lists)) {
-    const items = lists[kind];
-    if (!items.length) continue;
-    const crownGeo = simpleCrown(kind);
-    const crownMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: kind !== 'broad' && kind !== 'birch' });
-    const trunks = new THREE.InstancedMesh(trunkGeo(kind), kind === 'birch' ? birchBark : bark, items.length);
-    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, items.length);
-    items.forEach((c, i) => {
-      dummy.position.set(c.x, c.y, c.z);
-      dummy.rotation.set(0, c.rot, 0);
-      dummy.scale.set(c.s, c.s * (0.92 + rnd() * 0.2), c.s);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(i, dummy.matrix);
-      crowns.setMatrixAt(i, dummy.matrix);
-      col.setScalar(c.shade);
-      crowns.setColorAt(i, col);
-    });
-    // 觸控裝置不讓樹林投影，減少陰影貼圖的繪製量
-    crowns.castShadow = !(typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in globalThis));
-    trunks.castShadow = false;
-    group.add(trunks, crowns);
+  for (const cell of cells.values()) {
+    const n = cell.list.length;
+    const cx = cell.sumX / n, cy = cell.sumY / n, cz = cell.sumZ / n;
+    let maxR = 20;
+    const byKind = { cedar: [], larch: [], broad: [], birch: [] };
+    for (const t of cell.list) {
+      byKind[t.kind].push(t);
+      const d = Math.hypot(t.x - cx, t.z - cz) + 12;
+      if (d > maxR) maxR = d;
+    }
+
+    const nearGroup = new THREE.Group();
+    const farGroup = new THREE.Group();
+    for (const k of kinds) {
+      const items = byKind[k];
+      if (!items.length) continue;
+      const trunks = new THREE.InstancedMesh(trunkGeos[k], k === 'birch' ? birchBarkMat : barkMat, items.length);
+      const crowns = new THREE.InstancedMesh(crownGeos[k], crownMats[k], items.length);
+      const cards = new THREE.InstancedMesh(cardGeos[k], cardMats[k], items.length);
+      items.forEach((t, i) => {
+        dummy.position.set(t.x - cx, t.y - cy, t.z - cz);
+        dummy.rotation.set(0, t.rot, 0);
+        dummy.scale.set(t.s, t.sy, t.s);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(i, dummy.matrix);
+        crowns.setMatrixAt(i, dummy.matrix);
+        cards.setMatrixAt(i, dummy.matrix);
+        col.setScalar(t.shade);
+        crowns.setColorAt(i, col);
+        cards.setColorAt(i, col);
+      });
+      trunks.instanceMatrix.needsUpdate = true;
+      crowns.instanceMatrix.needsUpdate = true;
+      cards.instanceMatrix.needsUpdate = true;
+      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+      if (cards.instanceColor) cards.instanceColor.needsUpdate = true;
+      trunks.computeBoundingSphere();
+      crowns.computeBoundingSphere();
+      cards.computeBoundingSphere();
+      trunks.castShadow = false;
+      crowns.castShadow = false;
+      cards.castShadow = false;
+      nearGroup.add(trunks, crowns);
+      farGroup.add(cards);
+    }
+
+    const lod = new THREE.LOD();
+    lod.position.set(cx, cy, cz);
+    lod.addLevel(nearGroup, 0);
+    lod.addLevel(farGroup, 165);
+    group.add(lod);
+
+    cullGroups.push({ obj: lod, cx, cy, cz, maxDist: 560 + maxR });
+  }
+  return data.trees.length;
+}
+
+// ---------- 5. 分塊路旁設施（邊線、中線、碎石路肩、護欄、導標、髮夾彎箭頭牌） ----------
+function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups) {
+  const { stations } = data;
+  const chunkLen = 220;
+  const lineMat = new THREE.MeshStandardMaterial({ color: 0xe6e4da, roughness: 0.78 });
+  const dashMat = new THREE.MeshStandardMaterial({ color: 0xdca836, roughness: 0.78 });
+  const gravelMat = new THREE.MeshStandardMaterial({ map: gravelTexture(), roughness: 1.0 });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xe6e8e6, metalness: 0.35, roughness: 0.44 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xd4d6d4, metalness: 0.3, roughness: 0.52 });
+  const delBodyMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ec, roughness: 0.52 });
+  const delReflMat = new THREE.MeshStandardMaterial({ color: 0xe8741c, emissive: 0x6e2a04, roughness: 0.32 });
+  const chevMat = new THREE.MeshBasicMaterial({ map: chevronTexture(), side: THREE.DoubleSide });
+
+  const postGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.86, 5);
+  const dashGeo = new THREE.PlaneGeometry(0.15, 3.6);
+  dashGeo.rotateX(-Math.PI / 2);
+  const delGeo = new THREE.BoxGeometry(0.09, 0.8, 0.09);
+  const reflGeo = new THREE.BoxGeometry(0.10, 0.14, 0.10);
+  const chevGeo = new THREE.PlaneGeometry(0.85, 0.85);
+  const chevPostGeo = new THREE.BoxGeometry(0.07, 1.45, 0.07);
+
+  const dummy = new THREE.Object3D();
+  const trackLen = stations[stations.length - 1].s;
+
+  const makeChunkStrip = (slice, l0, l1, yOff, mat) => {
+    const pos = [], uv = [], idx = [];
+    for (let i = 0; i < slice.length; i++) {
+      const st = slice[i];
+      pos.push(
+        st.x + st.nx * l0, st.y + yOff, st.z + st.nz * l0,
+        st.x + st.nx * l1, st.y + yOff, st.z + st.nz * l1,
+      );
+      uv.push(0, st.s * 0.5, 1, st.s * 0.5);
+    }
+    for (let i = 0; i < slice.length - 1; i++) {
+      const a = i * 2;
+      addStripQuadIndices(idx, a, a + 1, a + 2, a + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    m.castShadow = false;
+    return m;
+  };
+
+  const makeChunkRail = (slice, lat, railY) => {
+    const pos = [], idx = [];
+    const h = 0.048;
+    const ring = [[-h, -h], [h, -h], [h, h], [-h, h]];
+    for (let i = 0; i < slice.length; i++) {
+      const st = slice[i];
+      for (const [ox, oy] of ring) {
+        pos.push(st.x + st.nx * (lat + ox), st.y + railY + oy, st.z + st.nz * (lat + ox));
+      }
+    }
+    for (let i = 0; i < slice.length - 1; i++) {
+      for (let e = 0; e < 4; e++) {
+        const a = i * 4 + e, b2 = i * 4 + (e + 1) % 4, c = a + 4, d = b2 + 4;
+        idx.push(a, c, b2, b2, c, d);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, railMat);
+    m.castShadow = false;
+    return m;
+  };
+
+  let startIdx = 0;
+  let lastDashS = -10, lastPostS = -10, lastDelS = -10, lastChevS = -20;
+  while (startIdx < stations.length - 1) {
+    const sStart = stations[startIdx].s;
+    let endIdx = startIdx + 1;
+    while (endIdx < stations.length - 1 && stations[endIdx].s - sStart < chunkLen) endIdx++;
+    const slice = stations.slice(startIdx, endIdx + 1);
+
+    const cg = new THREE.Group();
+    const postItems = [];
+    const dashItems = [];
+    const delItems = [];
+    const chevItems = [];
+
+    for (const s of [-1, 1]) {
+      cg.add(makeChunkStrip(slice, s * (hw - 0.05) - 0.075, s * (hw - 0.05) + 0.075, 0.022, lineMat));
+      const l0 = s * (hw + shoulder), l1 = s * (hw + shoulder + 0.55);
+      cg.add(makeChunkStrip(slice, Math.min(l0, l1), Math.max(l0, l1), 0.011, gravelMat));
+      const lat = s * (hw + shoulder + 0.5);
+      cg.add(makeChunkRail(slice, lat, 0.42));
+      cg.add(makeChunkRail(slice, lat, 0.74));
+    }
+
+    for (let i = 0; i < slice.length; i++) {
+      const st = slice[i];
+      if (st.s - lastDashS >= 8.0 && st.s < trackLen - 4) {
+        dashItems.push(st);
+        lastDashS = st.s;
+      }
+      if (st.s - lastPostS >= 3.6) {
+        for (const s of [-1, 1]) postItems.push({ st, lat: s * (hw + shoulder + 0.5) });
+        lastPostS = st.s;
+      }
+      if (st.s - lastDelS >= 14.0) {
+        for (const s of [-1, 1]) delItems.push({ st, lat: s * (hw + shoulder + 0.28) });
+        lastDelS = st.s;
+      }
+      if (Math.abs(st.curv) > 0.048 && st.s - lastChevS >= 14.0) {
+        const outsideSide = st.curv > 0 ? -1 : 1;
+        chevItems.push({ st, lat: outsideSide * (hw + shoulder + 0.92), dirSign: st.curv > 0 ? 1 : -1 });
+        lastChevS = st.s;
+      }
+    }
+
+    if (dashItems.length) {
+      const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashItems.length);
+      dashItems.forEach((st, i) => {
+        dummy.position.set(st.x, st.y + 0.022, st.z);
+        dummy.rotation.set(0, st.heading, 0);
+        if (Math.abs(st.grade) > 0.001) dummy.rotateX(Math.atan(st.grade));
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        dashes.setMatrixAt(i, dummy.matrix);
+      });
+      dashes.computeBoundingSphere();
+      cg.add(dashes);
+    }
+    if (postItems.length) {
+      const posts = new THREE.InstancedMesh(postGeo, postMat, postItems.length);
+      postItems.forEach(({ st, lat }, i) => {
+        dummy.position.set(st.x + st.nx * lat, st.y + 0.4, st.z + st.nz * lat);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        posts.setMatrixAt(i, dummy.matrix);
+      });
+      posts.computeBoundingSphere();
+      posts.castShadow = false;
+      cg.add(posts);
+    }
+    if (delItems.length) {
+      const dMesh = new THREE.InstancedMesh(delGeo, delBodyMat, delItems.length);
+      const rMesh = new THREE.InstancedMesh(reflGeo, delReflMat, delItems.length);
+      delItems.forEach(({ st, lat }, i) => {
+        const px = st.x + st.nx * lat, pz = st.z + st.nz * lat;
+        dummy.position.set(px, st.y + 0.4, pz);
+        dummy.rotation.set(0, st.heading, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        dMesh.setMatrixAt(i, dummy.matrix);
+        dummy.position.y = st.y + 0.66;
+        dummy.updateMatrix();
+        rMesh.setMatrixAt(i, dummy.matrix);
+      });
+      dMesh.computeBoundingSphere();
+      rMesh.computeBoundingSphere();
+      cg.add(dMesh, rMesh);
+    }
+    if (chevItems.length) {
+      const cPosts = new THREE.InstancedMesh(chevPostGeo, postMat, chevItems.length);
+      const cSigns = new THREE.InstancedMesh(chevGeo, chevMat, chevItems.length);
+      chevItems.forEach(({ st, lat, dirSign }, i) => {
+        const px = st.x + st.nx * lat, pz = st.z + st.nz * lat;
+        dummy.position.set(px, st.y + 0.72, pz);
+        dummy.rotation.set(0, st.heading + Math.PI, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cPosts.setMatrixAt(i, dummy.matrix);
+        dummy.position.set(px, st.y + 1.38, pz);
+        dummy.scale.set(dirSign, 1, 1);
+        dummy.updateMatrix();
+        cSigns.setMatrixAt(i, dummy.matrix);
+      });
+      cPosts.computeBoundingSphere();
+      cSigns.computeBoundingSphere();
+      cg.add(cPosts, cSigns);
+    }
+
+    const mid = slice[Math.floor(slice.length / 2)];
+    let maxR = 20;
+    for (const st of slice) {
+      const d = Math.hypot(st.x - mid.x, st.y - mid.y, st.z - mid.z);
+      if (d > maxR) maxR = d;
+    }
+    group.add(cg);
+    cullGroups.push({ obj: cg, cx: mid.x, cy: mid.y, cz: mid.z, maxDist: 560 + maxR });
+    startIdx = endIdx;
   }
 }
 
-// 天空圓頂：山道不使用 HDR 當背景（避免出現無關的建築），改用原創漸層天空
-export function addSkyDome(scene, env) {
-  const dusk = env === 'akina';
-  const geo = new THREE.SphereGeometry(760, 32, 16);
-  const pos = geo.attributes.position;
-  const col = [];
-  const zenith = new THREE.Color(dusk ? 0x3d4f7a : 0x4f86c6);
-  const mid = new THREE.Color(dusk ? 0xd98a62 : 0x9fc0e0);
-  const horizon = new THREE.Color(dusk ? 0xf6c58a : 0xdde8f0);
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const h = pos.getY(i) / 760;
-    if (h >= 0) {
-      const t = Math.pow(Math.min(1, h), 0.55);
-      c.copy(horizon).lerp(mid, Math.min(1, t * 1.6)).lerp(zenith, Math.max(0, t - 0.35) / 0.65);
-    } else c.copy(horizon);
-    col.push(c.r, c.g, c.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const dome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false }));
-  dome.renderOrder = -10;
+// ---------- 6. 跟隨鏡頭的天空圓頂與三層遠山剪影 ----------
+function buildAtmosphere(group, env, cfg) {
+  const atmoGroup = new THREE.Group();
+  const skyCanvas = makeSkyCanvas(cfg, 512, 256);
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+
+  const domeGeo = new THREE.SphereGeometry(1650, 32, 18);
+  const domeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false });
+  const dome = new THREE.Mesh(domeGeo, domeMat);
+  dome.renderOrder = -20;
   dome.frustumCulled = false;
-  scene.add(dome);
-  return dome;
-}
+  atmoGroup.add(dome);
 
-function mergePlanes(geos) {
-  // 小型合併：把多個非索引化面片合成一個 geometry
-  const pos = [], nor = [], uv = [];
-  for (const g of geos) {
-    const ng = g.index ? g.toNonIndexed() : g;
-    pos.push(...ng.attributes.position.array);
-    nor.push(...ng.attributes.normal.array);
-    uv.push(...ng.attributes.uv.array);
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  return out;
-}
-
-// 遠處山稜線：環狀山壁，用頂點色做出樹林與遠霧
-export function addDistantRidges(group, track, info) {
-  const { cfg, bounds: b } = info;
   const noise = makeNoise(cfg.seed + 300);
-  for (const [radius, baseH, amp, fade] of [[420, 20, 70, 0.0], [560, 40, 110, 0.35], [720, 60, 150, 0.6]]) {
-    const seg = 220;
+  const fogC = new THREE.Color(cfg.fogColor);
+  const sunLen = Math.hypot(cfg.sunDir[0], cfg.sunDir[2]) || 1;
+  const sunX = cfg.sunDir[0] / sunLen, sunZ = cfg.sunDir[2] / sunLen;
+
+  cfg.ridgeLayers.forEach((layer, li) => {
+    const seg = 160;
     const pos = [], col = [], idx = [];
-    const sky = new THREE.Color(cfg.dusk ? 0xd8a080 : 0xc8d6e4);
-    const hill = new THREE.Color().setRGB(...cfg.hillTint);
+    const baseTint = new THREE.Color(layer.tint).lerp(fogC, layer.fade);
+    const rimTint = new THREE.Color(layer.rim).lerp(fogC, layer.fade * 0.65);
+    const valleyTint = baseTint.clone().lerp(fogC, 0.35).multiplyScalar(0.72);
     for (let i = 0; i <= seg; i++) {
       const a = (i / seg) * Math.PI * 2;
-      const h = baseH + fbm(noise, Math.cos(a) * 2.2 + 5 + radius * 0.001, Math.sin(a) * 2.2 + 5, 4) * amp;
-      const x = b.cx + Math.cos(a) * radius, z = b.cz + Math.sin(a) * radius;
-      pos.push(x, -30, z, x, h, z);
-      const c = hill.clone().lerp(sky, fade);
-      col.push(c.r * 0.6, c.g * 0.6, c.b * 0.6, c.r, c.g, c.b);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const n1 = fbm(noise, ca * layer.freq + 5 + li * 3.1, sa * layer.freq + 5 + li * 1.7, 4);
+      const n2 = Math.pow(fbm(noise, ca * layer.freq * 2.1 + 11, sa * layer.freq * 2.1 + 9, 3), 1.4);
+      const h = layer.base + (n1 * 0.72 + n2 * 0.45) * layer.amp;
+      pos.push(ca * layer.r, -280, sa * layer.r, ca * layer.r, h, sa * layer.r);
+      const sunFace = Math.max(0, ca * sunX + sa * sunZ);
+      const topC = baseTint.clone().lerp(rimTint, sunFace * 0.55);
+      col.push(valleyTint.r, valleyTint.g, valleyTint.b, topC.r, topC.g, topC.b);
     }
     for (let i = 0; i < seg; i++) {
       const a = i * 2;
@@ -636,123 +1382,82 @@ export function addDistantRidges(group, track, info) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
-    g.computeVertexNormals();
     const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }));
-    group.add(m);
-  }
+    m.renderOrder = -15 + li;
+    m.frustumCulled = false;
+    atmoGroup.add(m);
+  });
+
+  group.add(atmoGroup);
+
+  const updateAtmosphere = (camPos) => {
+    atmoGroup.position.set(camPos.x, camPos.y - 25, camPos.z);
+  };
+  return updateAtmosphere;
 }
 
-// 山道護欄、白色邊線、反光導標
-export function addMountainRoadside(group, track, shoulder) {
+// ---------- 主入口：建置整條重製山道 ----------
+export function buildRemadeMountain(group, track, { shoulder }) {
+  const env = track.def.env;
+  const cfg = MOUNTAIN_CFG[env] || MOUNTAIN_CFG.akagi;
   const hw = track.halfWidth;
-  const n = track.n;
-  const strip = (l0, l1, y, mat) => {
-    const pos = [], uv = [], idx = [];
-    for (let i = 0; i <= (track.open ? n - 1 : n); i++) {
-      const k = i % n;
-      const nx = -track.tz[k], nz = track.tx[k];
-      const ey = track.hasElevation ? track.elev[k] : 0;
-      pos.push(track.x[k] + nx * l0, y + ey, track.z[k] + nz * l0, track.x[k] + nx * l1, y + ey, track.z[k] + nz * l1);
-      uv.push(0, track.s[i], 1, track.s[i]);
+  const cullGroups = [];
+
+  const data = getOrBakeMountainData(track, cfg, shoulder);
+  const tmat = createTerrainMaterial(cfg);
+
+  const terrainTris = buildTerrainChunks(group, data, cfg, tmat, cullGroups);
+  const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups);
+  const roadTris = buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups);
+  buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups);
+  const treeCount = buildForestLODs(group, data, cullGroups);
+
+  // 湖泊（秋名：榛名湖；赤城：大沼）
+  if (cfg.lake) {
+    const lake = cfg.lake;
+    const seg = 48;
+    const wGeo = new THREE.CircleGeometry(lake.r * 1.25, seg);
+    const wPos = wGeo.attributes.position;
+    const wCol = [];
+    const deep = new THREE.Color(cfg.waterColor);
+    const edge = new THREE.Color(cfg.dusk ? 0x3b4d5a : 0x396e84);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < wPos.count; i++) {
+      const d = Math.hypot(wPos.getX(i), wPos.getY(i)) / (lake.r * 1.25);
+      tmp.copy(deep).lerp(edge, smoothstep(0.65, 1.0, d) * 0.55);
+      wCol.push(tmp.r, tmp.g, tmp.b);
     }
-    for (let i = 0; i < n; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mat);
-    m.receiveShadow = true;
-    group.add(m);
+    wGeo.setAttribute('color', new THREE.Float32BufferAttribute(wCol, 3));
+    const water = new THREE.Mesh(
+      wGeo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.18,
+        metalness: 0.18,
+        envMapIntensity: 0.9,
+      }),
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(lake.x, -0.45 + data.lakeRoadY, lake.z);
+    group.add(water);
+  }
+
+  const updateAtmosphere = buildAtmosphere(group, env, cfg);
+  const fog = new THREE.FogExp2(cfg.fogColor, cfg.fogDensity);
+
+  return {
+    cfg,
+    fog,
+    cameraFar: 2400,
+    updateAtmosphere,
+    cullGroups,
+    stats: {
+      terrainTris: Math.round(terrainTris),
+      bankTris: Math.round(bankTris),
+      roadTris: Math.round(roadTris),
+      treeCount,
+      stations: data.stations.length,
+      cullChunks: cullGroups.length,
+    },
   };
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xe6e4da, roughness: 0.75 });
-  for (const s of [-1, 1]) strip(s * (hw - 0.05) - 0.075, s * (hw - 0.05) + 0.075, 0.017, lineMat);
-
-  // 中央虛線（黃色，日本山道常見的中央線）
-  {
-    const dashMat = new THREE.MeshStandardMaterial({ color: 0xd9a93a, roughness: 0.75 });
-    const count = Math.floor(track.length / 8);
-    const geo = new THREE.PlaneGeometry(0.15, 4.0);
-    geo.rotateX(-Math.PI / 2);
-    const dashes = new THREE.InstancedMesh(geo, dashMat, count);
-    const d = new THREE.Object3D();
-    for (let i = 0; i < count; i++) {
-      const p = track.pointAtS(i * 8 + 2);
-      d.position.set(p.x, 0.017 + track.heightAtS(i * 8 + 2), p.z);
-      d.rotation.set(0, p.heading, 0);
-      if (track.hasElevation) d.rotateX(Math.atan(track.gradeAtS(i * 8 + 2)));
-      d.updateMatrix();
-      dashes.setMatrixAt(i, d.matrix);
-    }
-    group.add(dashes);
-  }
-
-  // 路肩碎石
-  const gravel = forestFloorTexture(77, { moss: [110, 104, 94], grass: [128, 122, 110], dirt: [96, 90, 80] });
-  gravel.repeat.set(1, 1);
-  const gravelMat = new THREE.MeshStandardMaterial({ map: gravel, roughness: 1 });
-  for (const s of [-1, 1]) {
-    const l0 = s * (hw + shoulder), l1 = s * (hw + shoulder + 0.55);
-    strip(Math.min(l0, l1), Math.max(l0, l1), 0.008, gravelMat);
-  }
-
-  // 白色鋼管護欄（山道常見的雙橫桿護欄）
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xe4e6e4, metalness: 0.35, roughness: 0.45 });
-  const postMat = new THREE.MeshStandardMaterial({ color: 0xd8dad8, metalness: 0.3, roughness: 0.5 });
-  for (const s of [-1, 1]) {
-    const lat = s * (hw + shoulder + 0.5);
-    for (const y of [0.42, 0.74]) {
-      const pos = [], idx = [];
-      const h = 0.045;
-      // 方形管：用四面
-      const ring = [[-h, -h], [h, -h], [h, h], [-h, h]];
-      for (let i = 0; i <= (track.open ? n - 1 : n); i++) {
-        const k = i % n;
-        const nx = -track.tz[k], nz = track.tx[k];
-        const ey = track.hasElevation ? track.elev[k] : 0;
-        for (const [ox, oy] of ring) pos.push(track.x[k] + nx * (lat + ox), y + oy + ey, track.z[k] + nz * (lat + ox));
-      }
-      for (let i = 0; i < n; i++) {
-        for (let e = 0; e < 4; e++) {
-          const a = i * 4 + e, b2 = i * 4 + (e + 1) % 4, c = a + 4, d = b2 + 4;
-          idx.push(a, c, b2, b2, c, d);
-        }
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      g.setIndex(idx);
-      g.computeVertexNormals();
-      const m = new THREE.Mesh(g, railMat);
-      m.castShadow = true;
-      group.add(m);
-    }
-    const count = Math.floor(track.length / 2.2);
-    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.86, 8), postMat, count);
-    const d = new THREE.Object3D();
-    for (let i = 0; i < count; i++) {
-      const p = track.pointAtS((i / count) * track.length, lat);
-      d.position.set(p.x, 0.4 + track.heightAtS((i / count) * track.length), p.z);
-      d.rotation.set(0, 0, 0);
-      d.updateMatrix();
-      posts.setMatrixAt(i, d.matrix);
-    }
-    posts.castShadow = true;
-    group.add(posts);
-
-    // 導標：白色柱身 + 橙色反光
-    const del = Math.floor(track.length / 12);
-    const dGeo = new THREE.BoxGeometry(0.09, 0.8, 0.09);
-    const dMesh = new THREE.InstancedMesh(dGeo, new THREE.MeshStandardMaterial({ color: 0xf0f0ea, roughness: 0.5 }), del);
-    const rGeo = new THREE.BoxGeometry(0.095, 0.12, 0.095);
-    const rMesh = new THREE.InstancedMesh(rGeo, new THREE.MeshStandardMaterial({ color: 0xe0701a, emissive: 0x5a2404, roughness: 0.35 }), del);
-    for (let i = 0; i < del; i++) {
-      const p = track.pointAtS((i / del) * track.length + 5, s * (hw + shoulder + 0.25));
-      const dey = track.heightAtS((i / del) * track.length + 5);
-      d.position.set(p.x, 0.4 + dey, p.z); d.rotation.set(0, p.heading, 0); d.updateMatrix();
-      dMesh.setMatrixAt(i, d.matrix);
-      d.position.y = 0.66 + dey; d.updateMatrix();
-      rMesh.setMatrixAt(i, d.matrix);
-    }
-    group.add(dMesh, rMesh);
-  }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pass, screenUV, uniform, vec2, float, int, Loop, length, smoothstep, clamp } from 'three/tsl';
 import { buildChair, disposeObject } from './chairModel.js';
 import { buildEnvironment } from './trackMesh.js';
 import { radialShadowTexture } from './assets.js';
@@ -75,6 +76,53 @@ export class RaceRenderer {
     this.envTrackId = null;
     this.localPlayerId = 'player';
     this.getRenderOffset = null;
+    this.updateAtmosphere = null;
+    this.cullGroups = null;
+    this.envStats = null;
+    this.envFog = null;
+    this.envCameraFar = 800;
+    this.postProcessing = null;
+    this.blurStrength = uniform(0);
+    this.blurActive = 0;
+    this.postFailed = false;
+  }
+
+  setRenderer(renderer) {
+    this.renderer = renderer;
+    this.postProcessing = null;
+    this.postFailed = false;
+  }
+
+  ensurePostProcessing() {
+    if (this.postProcessing || this.postFailed) return this.postProcessing;
+    if (!this.renderer || !THREE.PostProcessing) return null;
+    try {
+      const pp = new THREE.PostProcessing(this.renderer);
+      const scenePass = pass(this.scene, this.camera);
+      const sceneTex = scenePass.getTextureNode('output');
+      const uBlur = this.blurStrength;
+      const center = vec2(0.5, 0.48);
+      const dir = screenUV.sub(center);
+      const dist = length(dir);
+      const mask = smoothstep(0.16, 0.72, dist);
+      const stepVec = dir.mul(mask).mul(uBlur);
+      const samples = int(6);
+      const fSamples = float(6);
+      const acc = sceneTex.uv(screenUV).toVar();
+      Loop({ start: int(1), end: int(5), type: 'int', condition: '<=' }, ({ i }) => {
+        const t = float(i).div(fSamples.sub(1));
+        const uvOff = clamp(screenUV.add(stepVec.mul(t)), vec2(0.001), vec2(0.999));
+        acc.addAssign(sceneTex.uv(uvOff));
+      });
+      pp.outputNode = acc.div(fSamples);
+      pp.outputColorTransform = true;
+      this.postProcessing = pp;
+      return pp;
+    } catch (e) {
+      console.warn('動態模糊後處理啟用失敗，改用直接繪製', e);
+      this.postFailed = true;
+      return null;
+    }
   }
 
   hasEnv(trackId) {
@@ -90,9 +138,13 @@ export class RaceRenderer {
       group: this.envGroup, cfg: this.cfg, sun: this.sun, hemi: this.hemi,
       environment: this.scene.environment, background: this.scene.background,
       backgroundBlurriness: this.scene.backgroundBlurriness, backgroundIntensity: this.scene.backgroundIntensity,
+      fog: this.scene.fog, cameraFar: this.envCameraFar,
+      updateAtmosphere: this.updateAtmosphere, cullGroups: this.cullGroups, stats: this.envStats,
       exposure: this.renderer.toneMappingExposure,
     });
     this.envGroup = null; this.sun = null; this.hemi = null; this.envTrackId = null;
+    this.scene.fog = null;
+    this.updateAtmosphere = null; this.cullGroups = null; this.envStats = null; this.envCameraFar = 800;
   }
 
   restoreEnv(trackId) {
@@ -107,6 +159,13 @@ export class RaceRenderer {
     this.scene.background = c.background;
     this.scene.backgroundBlurriness = c.backgroundBlurriness;
     this.scene.backgroundIntensity = c.backgroundIntensity;
+    this.scene.fog = c.fog || null;
+    this.envCameraFar = c.cameraFar || 800;
+    this.camera.far = this.envCameraFar;
+    this.camera.updateProjectionMatrix();
+    this.updateAtmosphere = c.updateAtmosphere || null;
+    this.cullGroups = c.cullGroups || null;
+    this.envStats = c.stats || null;
     this.renderer.toneMappingExposure = c.exposure;
     this.envTrackId = trackId;
     return true;
@@ -134,9 +193,18 @@ export class RaceRenderer {
   }
 
   async buildEnv(world, shadows) {
-    const { group, cfg } = await buildEnvironment(this.scene, this.world.track, this.renderer);
+    const res = await buildEnvironment(this.scene, this.world.track, this.renderer);
+    const { group, cfg } = res;
     this.envGroup = group;
     this.cfg = cfg;
+    this.envFog = res.fog || null;
+    this.scene.fog = this.envFog;
+    this.envCameraFar = res.cameraFar || 800;
+    this.camera.far = this.envCameraFar;
+    this.camera.updateProjectionMatrix();
+    this.updateAtmosphere = res.updateAtmosphere || null;
+    this.cullGroups = res.cullGroups || null;
+    this.envStats = res.stats || null;
 
     const sun = new THREE.DirectionalLight(cfg.sun.color, cfg.sun.intensity);
     sun.position.set(...cfg.sun.dir).multiplyScalar(30);
@@ -400,6 +468,29 @@ export class RaceRenderer {
       this.sun.position.y += sunY;
       this.sun.target.position.set(ps.x, sunY, ps.z);
     }
+
+    // 速度感動態模糊：低速與非比賽畫面完全停用，避免增加無謂繪製
+    if (mode === 'race' && speed > 9) {
+      const norm = Math.min(1, (speed - 9) / 24);
+      const driftBoost = (r.driftAmount || 0) * 0.005;
+      const targetBlur = Math.min(0.028, norm * norm * 0.023 + driftBoost);
+      this.blurActive = lerp(this.blurActive, targetBlur, 1 - Math.exp(-dt * 8));
+    } else {
+      this.blurActive = lerp(this.blurActive, 0, 1 - Math.exp(-dt * 12));
+      if (this.blurActive < 0.0008) this.blurActive = 0;
+    }
+    this.blurStrength.value = this.blurActive;
+
+    // 遠景天空與三層遠山跟隨鏡頭，並對超出霧距的山道區塊進行距離剔除
+    if (this.updateAtmosphere) this.updateAtmosphere(this.camera.position);
+    if (this.cullGroups) {
+      const cx = this.camera.position.x, cy = this.camera.position.y, cz = this.camera.position.z;
+      for (let i = 0; i < this.cullGroups.length; i++) {
+        const cg = this.cullGroups[i];
+        const dx = cg.cx - cx, dy = cg.cy - cy, dz = cg.cz - cz;
+        cg.obj.visible = (dx * dx + dy * dy + dz * dz) <= (cg.maxDist * cg.maxDist);
+      }
+    }
   }
 
   smoothLegPose(v, r, dt) {
@@ -443,6 +534,18 @@ export class RaceRenderer {
   }
 
   render() {
+    if (this.blurActive > 0.001) {
+      const pp = this.ensurePostProcessing();
+      if (pp) {
+        try {
+          pp.render();
+          return;
+        } catch (e) {
+          console.warn('動態模糊繪製失敗，退回直接繪製', e);
+          this.postFailed = true;
+        }
+      }
+    }
     this.renderer.render(this.scene, this.camera);
   }
 }
