@@ -100,7 +100,6 @@ export const MP_OVERLAY_HTML = `
 
     <div class="lobby-stage-labels">
       <div class="lobby-notice-pill hidden" id="lobbyNotice"></div>
-      <div class="orbit-hint" style="margin-top:0;">${ICONS.users}<span>預覽所有選手的椅子與裝扮</span></div>
     </div>
 
     <div class="lobby-panel">

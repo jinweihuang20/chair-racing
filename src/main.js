@@ -1257,6 +1257,7 @@ async function ensureEnvironment(trackId) {
 
 // ---------- 流程 ----------
 function clearLobbyLineup() {
+  resetLobbyViewShift();
   if (lobbyGroup) {
     scene.remove(lobbyGroup);
     disposeObject(lobbyGroup);
@@ -1315,8 +1316,89 @@ function buildLobbyLineup(room) {
   scene.add(grp);
 }
 
+// 直向手機的等候大廳：房間面板疊在下方，把 3D 排隊畫面（含頭頂名字）框進面板上方的可見區域。
+let lobbyViewShifted = false;
+function resetLobbyViewShift() {
+  if (!lobbyViewShifted) return;
+  lobbyViewShifted = false;
+  camera.updateProjectionMatrix();
+}
+
+function lobbyPortraitVisibleBand() {
+  // 與 CSS「@media (max-width: 760px) and (orientation: portrait)」一致
+  if (!(innerWidth <= 760 && innerHeight >= innerWidth)) return null;
+  const lobby = document.getElementById('mpLobby');
+  if (!lobby || lobby.classList.contains('hidden')) return null;
+  const topbar = lobby.querySelector('.lobby-topbar');
+  const panel = lobby.querySelector('.lobby-panel');
+  if (!topbar || !panel) return null;
+  const top = topbar.getBoundingClientRect().bottom + 6;
+  let bottom = panel.getBoundingClientRect().top - 6;
+  const notice = document.getElementById('lobbyNotice');
+  if (notice && !notice.classList.contains('hidden')) {
+    bottom = Math.min(bottom, notice.getBoundingClientRect().top - 4);
+  }
+  if (!(bottom - top > 40)) return null;
+  return { top, bottom };
+}
+
+const _lobbyBox = new THREE.Box3();
+const _lobbyCorner = new THREE.Vector3();
+const LOBBY_SWAY = 0.28; // poseLobbyScene 的左右擺動幅度
+function fitLobbyLineupToBand(band, camAngle, dist) {
+  lobbyGroup.updateMatrixWorld(true);
+  _lobbyBox.setFromObject(lobbyGroup);
+  if (_lobbyBox.isEmpty()) return;
+  const h = innerHeight, w = innerWidth;
+  const c = lobbyGroup.userData.center;
+  const cy = camera.position.y;
+  const measure = () => {
+    camera.updateMatrixWorld(true);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      _lobbyCorner.set(
+        i & 1 ? _lobbyBox.max.x : _lobbyBox.min.x,
+        i & 2 ? _lobbyBox.max.y : _lobbyBox.min.y,
+        i & 4 ? _lobbyBox.max.z : _lobbyBox.min.z,
+      ).project(camera);
+      const sx = (_lobbyCorner.x + 1) / 2 * w;
+      const sy = (1 - _lobbyCorner.y) / 2 * h;
+      minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+      minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+    }
+    return { minX, maxX, minY, maxY };
+  };
+  const place = (angle, d) => {
+    camera.position.set(c.x + Math.sin(angle) * d, cy, c.z + Math.cos(angle) * d);
+    camera.lookAt(c.x, 0.15, c.z);
+  };
+  const bandH = band.bottom - band.top;
+  const availW = w - 24;
+  // 取整個擺動範圍內最需要的距離，避免鏡頭左右擺時遠近跟著跳動
+  const baseAngle = (lobbyGroup.userData.baseHeading || 0) + Math.PI;
+  let fitDist = dist;
+  for (const off of [-LOBBY_SWAY, 0, LOBBY_SWAY]) {
+    let d = dist;
+    for (let iter = 0; iter < 4; iter++) {
+      place(baseAngle + off, d);
+      const m = measure();
+      const need = Math.max((m.maxY - m.minY) / bandH, (m.maxX - m.minX) / availW);
+      if (!(need > 1.001)) break;
+      d *= need * 1.03;
+    }
+    fitDist = Math.max(fitDist, d);
+  }
+  place(camAngle, fitDist);
+  const m = measure();
+  const shiftPx = (band.top + band.bottom) / 2 - (m.minY + m.maxY) / 2;
+  // 投影矩陣偏移：整個畫面垂直平移 shiftPx（負值＝往上）
+  camera.projectionMatrix.elements[9] += (2 * shiftPx) / h;
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  lobbyViewShifted = true;
+}
 function poseLobbyScene() {
   if (!lobbyGroup) return;
+  resetLobbyViewShift();
   const c = lobbyGroup.userData.center;
   const bh = lobbyGroup.userData.baseHeading || 0;
   const n = lobbyGroup.userData.count || 1;
@@ -1339,6 +1421,10 @@ function poseLobbyScene() {
     tz += rz * shift;
   }
   camera.lookAt(tx, ty, tz);
+  if (portrait) {
+    const band = lobbyPortraitVisibleBand();
+    if (band) fitLobbyLineupToBand(band, camAngle, dist);
+  }
   if (raceRenderer.sun) {
     const d = raceRenderer.cfg.sun.dir;
     raceRenderer.sun.position.set(c.x + d[0] * 30, d[1] * 30, c.z + d[2] * 30);
