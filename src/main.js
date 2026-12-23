@@ -640,9 +640,22 @@ function renderDirectionChoice() {
       const v = b.dataset.dir === 'reverse' ? 'reverse' : 'forward';
       if (v === localDirection()) return;
       save.direction = v; persist(); renderTrackSelect();
+      if (envKey === envIdFor(save.trackId, v)) return;
       foregroundWaiting++;
-      try { await withEnvLock(async () => { await ensureEnvironment(save.trackId); }); } catch (e) { console.warn(e); }
-      finally { foregroundWaiting--; }
+      foregroundTrack = save.trackId;
+      showLoading();
+      const token = loadingToken;
+      try {
+        await withEnvLock(async () => {
+          await ensureEnvironment(save.trackId, v);
+          await finishShowScreen();
+        });
+      } catch (e) {
+        console.warn(e);
+        if (token === loadingToken) hideLoading();
+      } finally {
+        foregroundWaiting--;
+      }
     };
   });
 }
@@ -677,11 +690,15 @@ function renderTrackSelect() {
       foregroundWaiting++;
       foregroundTrack = t.id;
       showLoading();
+      const token = loadingToken;
       try {
         await withEnvLock(async () => {
           await ensureEnvironment(t.id);
           await finishShowScreen();
         });
+      } catch (e) {
+        console.warn(e);
+        if (token === loadingToken) hideLoading();
       } finally { foregroundWaiting--; }
     };
     box.appendChild(b);

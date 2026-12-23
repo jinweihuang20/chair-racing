@@ -766,11 +766,13 @@ function addStripQuadIndices(idx, a, b, c, d) {
 }
 
 // ---------- 1. 分塊外圍地形（LOD 0: 16m, LOD 1: 32m） ----------
-function buildTerrainChunks(group, data, cfg, tmat, cullGroups) {
+function buildTerrainChunks(group, data, cfg, tmat, cullGroups, track) {
   const { x0, x1, z0, z1, sampleH, sampleDist, sampleRoadY, roadEdge } = data;
   const chunkSize = 160;
   const tmpCol = new THREE.Color();
   let totalTris = 0;
+
+  const roadYAt = (n) => (track.hasElevation ? track.heightAtS(n.s) : 0);
 
   const makeGridGeo = (cx0, cz0, cx1, cz1, step) => {
     const nx = Math.max(1, Math.round((cx1 - cx0) / step));
@@ -779,6 +781,7 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups) {
     const pos = new Float32Array(cols * rows * 3);
     const nor = new Float32Array(cols * rows * 3);
     const col = new Float32Array(cols * rows * 3);
+    const vDist = new Float32Array(cols * rows);
     const idx = [];
 
     for (let j = 0; j < rows; j++) {
@@ -786,23 +789,49 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups) {
       for (let i = 0; i < cols; i++) {
         const x = cx0 + (i / nx) * (cx1 - cx0);
         let y = sampleH(x, z);
-        const d = sampleDist(x, z);
-        if (d < roadEdge + 16) {
-          const sink = (1 - smoothstep(roadEdge + 2, roadEdge + 16, d)) * 2.8;
-          const ry = sampleRoadY(x, z);
-          y = Math.min(y - sink, ry - 0.85 - sink * 0.65);
+        let d = sampleDist(x, z);
+        if (d < roadEdge + 34) {
+          const n = track.nearest(x, z);
+          d = n.dist;
+          if (d < roadEdge + 22) {
+            const sink = (1 - smoothstep(roadEdge + 4, roadEdge + 22, d)) * 4.2;
+            const ry = roadYAt(n);
+            y = Math.min(y - sink, ry - 1.25 - sink * 0.65);
+          }
         }
         const k = j * cols + i;
+        vDist[k] = d;
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
       }
     }
+    const pushTri = (a, b, c) => {
+      if (vDist[a] < roadEdge - 0.6 && vDist[b] < roadEdge - 0.6 && vDist[c] < roadEdge - 0.6) return;
+      if (Math.min(vDist[a], vDist[b], vDist[c]) < roadEdge + 28) {
+        const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
+        const bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2];
+        const cx = pos[c * 3], cy = pos[c * 3 + 1], cz = pos[c * 3 + 2];
+        const pts = [
+          [(ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3],
+          [(ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5],
+          [(bx + cx) * 0.5, (by + cy) * 0.5, (bz + cz) * 0.5],
+          [(cx + ax) * 0.5, (cy + ay) * 0.5, (cz + az) * 0.5],
+        ];
+        for (let p = 0; p < pts.length; p++) {
+          const [px, py, pz] = pts[p];
+          const n = track.nearest(px, pz);
+          if (n.dist < roadEdge + 0.15 && py > roadYAt(n) - 0.12) return;
+        }
+      }
+      idx.push(a, b, c);
+    };
     for (let j = 0; j < nz; j++) {
       for (let i = 0; i < nx; i++) {
         const a = j * cols + i;
         const b = a + 1;
         const c = a + cols;
         const d = c + 1;
-        idx.push(a, c, b, b, c, d);
+        pushTri(a, c, b);
+        pushTri(b, c, d);
       }
     }
 
@@ -859,13 +888,14 @@ function buildTerrainChunks(group, data, cfg, tmat, cullGroups) {
 }
 
 // ---------- 2. 貼路高精細山壁與谷坡（分塊視錐剔除） ----------
-function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups) {
+function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track) {
   const { stations, sampleH, mountainSide, noise2 } = data;
   const roadEdge = hw + shoulder;
   const chunkLen = 220;
   const offsets = [0, 2.0, 6.2, 13.5, 25.0, 38.0];
   const cols = offsets.length;
   const tmpCol = new THREE.Color();
+  const roadYAt = (n) => (track.hasElevation ? track.heightAtS(n.s) : 0);
   let totalTris = 0;
 
   let startIdx = 0;
@@ -880,6 +910,7 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups) {
       const pos = [];
       const col = [];
       const idx = [];
+      const blocked = new Uint8Array(m * cols);
       for (let i = 0; i < m; i++) {
         const st = slice[i];
         const edgeX = st.x + st.nx * side * (roadEdge + 0.15);
@@ -888,14 +919,47 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups) {
         const up = smoothstep(0.05, 0.55, mSide);
         const down = smoothstep(0.05, 0.55, -mSide);
         const wob = 0.8 + fbm(noise2, edgeX * 0.05, edgeZ * 0.05, 2) * 0.45;
+        let stopped = false;
+        let prevOff = 0;
+        let prevDist = track.nearest(edgeX, edgeZ).dist;
         for (let j = 0; j < cols; j++) {
-          const off = offsets[j];
-          const px = st.x + st.nx * side * (roadEdge + 0.15 + off);
-          const pz = st.z + st.nz * side * (roadEdge + 0.15 + off);
+          let off = offsets[j];
+          let px = st.x + st.nx * side * (roadEdge + 0.15 + off);
+          let pz = st.z + st.nz * side * (roadEdge + 0.15 + off);
           let py;
           if (j === 0) {
             py = st.y - 0.04;
+            if (prevDist < roadEdge - 0.15) {
+              py = Math.min(py, roadYAt(track.nearest(edgeX, edgeZ)) - 0.25);
+              blocked[i * cols] = 1;
+            }
           } else {
+            let n = track.nearest(px, pz);
+            // 沿法線向外延伸時，若進入髮夾彎內側或逼近另一段道路，立刻停在分界線前，避免草坡跨過路面
+            if (stopped || n.dist < roadEdge + 0.45 || n.dist < prevDist - 0.15) {
+              if (!stopped) {
+                let lo = prevOff, hi = off;
+                for (let it = 0; it < 5; it++) {
+                  const mid = (lo + hi) * 0.5;
+                  const mx = st.x + st.nx * side * (roadEdge + 0.15 + mid);
+                  const mz = st.z + st.nz * side * (roadEdge + 0.15 + mid);
+                  const mn = track.nearest(mx, mz);
+                  if (mn.dist >= roadEdge + 0.45 && mn.dist >= prevDist - 0.15) lo = mid;
+                  else hi = mid;
+                }
+                off = lo;
+                px = st.x + st.nx * side * (roadEdge + 0.15 + off);
+                pz = st.z + st.nz * side * (roadEdge + 0.15 + off);
+                n = track.nearest(px, pz);
+                stopped = true;
+              } else {
+                off = prevOff;
+                px = st.x + st.nx * side * (roadEdge + 0.15 + off);
+                pz = st.z + st.nz * side * (roadEdge + 0.15 + off);
+                n = track.nearest(px, pz);
+              }
+              blocked[i * cols + j] = 1;
+            }
             const targetH = sampleH(px, pz);
             const cutH = up * cfg.cut * wob * smoothstep(0.4, 9.0, off);
             const dropD = down * cfg.drop * smoothstep(0.4, 14.0, off);
@@ -903,18 +967,51 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups) {
             const blend = smoothstep(5.5, 26.0, off);
             py = localH * (1 - blend) + targetH * blend;
             if (j === cols - 1) py -= 1.2;
+            if (n.dist < roadEdge + 2.2) {
+              const nry = roadYAt(n);
+              const k = 1 - smoothstep(roadEdge + 0.2, roadEdge + 2.2, n.dist);
+              py = Math.min(py, nry - 0.18 - k * 0.45);
+            }
+            prevOff = off;
+            prevDist = n.dist;
           }
           pos.push(px, py, pz);
         }
       }
+      const pushBankTri = (a, b, c) => {
+        // 避免任何跨過路面或位於路面之上的草坡三角形
+        if (blocked[a] && blocked[b] && blocked[c]) return;
+        const ax = pos[a * 3], ay = pos[a * 3 + 1], az = pos[a * 3 + 2];
+        const bx = pos[b * 3], by = pos[b * 3 + 1], bz = pos[b * 3 + 2];
+        const cx = pos[c * 3], cy = pos[c * 3 + 1], cz = pos[c * 3 + 2];
+        const isEdgeOnly = (a % cols === 0) || (b % cols === 0) || (c % cols === 0);
+        const pts = [
+          [(ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3],
+          [(ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5],
+          [(bx + cx) * 0.5, (by + cy) * 0.5, (bz + cz) * 0.5],
+          [(cx + ax) * 0.5, (cy + ay) * 0.5, (cz + az) * 0.5],
+        ];
+        const margin = isEdgeOnly ? roadEdge - 0.08 : roadEdge + 0.12;
+        for (let p = 0; p < pts.length; p++) {
+          const [px, py, pz] = pts[p];
+          const n = track.nearest(px, pz);
+          if (n.dist < margin && py > roadYAt(n) - 0.06) return;
+        }
+        idx.push(a, b, c);
+      };
       for (let i = 0; i < m - 1; i++) {
         for (let j = 0; j < cols - 1; j++) {
           const a = i * cols + j;
           const b = a + 1;
           const c = a + cols;
           const d = c + 1;
-          if (side === 1) addStripQuadIndices(idx, a, b, c, d);
-          else addStripQuadIndices(idx, b, a, d, c);
+          if (side === 1) {
+            pushBankTri(a, b, c);
+            pushBankTri(b, d, c);
+          } else {
+            pushBankTri(b, a, d);
+            pushBankTri(a, c, d);
+          }
         }
       }
       const geo = new THREE.BufferGeometry();
@@ -1452,8 +1549,8 @@ export function buildRemadeMountain(group, track, { shoulder }) {
   const data = getOrBakeMountainData(track, cfg, shoulder);
   const tmat = createTerrainMaterial(cfg);
 
-  const terrainTris = buildTerrainChunks(group, data, cfg, tmat, cullGroups);
-  const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups);
+  const terrainTris = buildTerrainChunks(group, data, cfg, tmat, cullGroups, track);
+  const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track);
   const roadTris = buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups);
   buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups);
   const treeCount = buildForestLODs(group, data, cullGroups);
