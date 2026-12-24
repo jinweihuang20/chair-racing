@@ -32,3 +32,27 @@
 ## 其他既有授權說明
 
 - 騎士模型：見 `public/models/LICENSE-Microsoft-Rocketbox.txt`。
+
+## 辦公室賽道改版新增資產（Poly Haven CC0）
+
+| 資產名稱 | 用途 | 來源網址 | 授權 |
+| --- | --- | --- | --- |
+| `public/models/office/metal_office_desk.glb` | 辦公桌 | https://polyhaven.com/a/metal_office_desk | CC0 1.0 |
+| `public/models/office/drawer_cabinet.glb` | 抽屜櫃 | https://polyhaven.com/a/drawer_cabinet | CC0 1.0 |
+| `public/models/office/modern_wooden_cabinet.glb` | 木櫃 | https://polyhaven.com/a/modern_wooden_cabinet | CC0 1.0 |
+| `public/models/office/wooden_display_shelves_01.glb` | 木層架 | https://polyhaven.com/a/wooden_display_shelves_01 | CC0 1.0 |
+| `public/models/office/potted_plant_02.glb` | 盆栽 | https://polyhaven.com/a/potted_plant_02 | CC0 1.0 |
+| `public/models/office/pachira_aquatica_01.glb` | 大型盆栽 | https://polyhaven.com/a/pachira_aquatica_01 | CC0 1.0 |
+| `public/models/office/wall_clock.glb` | 掛鐘 | https://polyhaven.com/a/wall_clock | CC0 1.0 |
+| `public/models/office/korean_fire_extinguisher_01.glb` | 滅火器 | https://polyhaven.com/a/korean_fire_extinguisher_01 | CC0 1.0 |
+| `public/models/office/WetFloorSign_01.glb` | 小心地滑牌 | https://polyhaven.com/a/WetFloorSign_01 | CC0 1.0 |
+| `public/models/office/CoffeeCart_01.glb` | 咖啡推車 | https://polyhaven.com/a/CoffeeCart_01 | CC0 1.0 |
+| `public/models/office/modern_arm_chair_01.glb` | 辦公椅 | https://polyhaven.com/a/modern_arm_chair_01 | CC0 1.0 |
+| `public/models/office/fire_alarm.glb` | 火警鈴 | https://polyhaven.com/a/fire_alarm | CC0 1.0 |
+| `public/models/office/hanging_picture_frame_01.glb` | 掛畫 | https://polyhaven.com/a/hanging_picture_frame_01 | CC0 1.0 |
+| `public/tex/office_carpet_*_512.webp` | 辦公室地毯 | Poly Haven `dirty_carpet`，https://polyhaven.com/a/dirty_carpet | CC0 1.0 |
+| `public/tex/office_ceiling_*_512.webp` | 方格天花板 | Poly Haven `ceiling_interior`，https://polyhaven.com/a/ceiling_interior | CC0 1.0 |
+| `public/tex/office_wall_*_512.webp` | 牆面 | Poly Haven `beige_wall_001`，https://polyhaven.com/a/beige_wall_001 | CC0 1.0 |
+| `public/tex/office_cubicle_fabric_*_512.webp` | 隔間布面 | Poly Haven 布料貼圖，縮小為 512px | CC0 1.0 |
+
+- 模型經 Draco 壓縮，解碼器放在 `public/draco/`（Three.js 隨附的 Draco 解碼器）。

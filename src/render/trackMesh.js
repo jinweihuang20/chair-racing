@@ -3,6 +3,7 @@ import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUti
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, loadTex as loadTex2, checkerTexture, textTexture, loadHDR, clothTexture } from './assets.js';
 import { buildRemadeMountain, getMountainEnvRT } from './mountainEnv.js';
+import { buildOfficeEnvironment } from './officeEnv.js';
 
 const pmremCache = new Map();
 
@@ -630,8 +631,40 @@ function makeBuilding(w, h, d, rnd) {
   return g;
 }
 
+// 辦公室用的低矮起跑拱門：布條底部約 2.3m，位於 3.1m 天花板下方
+function makeLowStartGate(track, atS, label, hs) {
+  const g = new THREE.Group();
+  const p = track.pointAtS(atS);
+  const hw = track.halfWidth + 1.2;
+  const metal = new THREE.MeshStandardMaterial({ color: 0x2a2c30, metalness: 0.8, roughness: 0.4 });
+  const top = 2.95;
+  for (const s of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, top, 0.14), metal);
+    post.position.set(p.x + p.nx * s * hw, top / 2, p.z + p.nz * s * hw);
+    post.rotation.y = p.heading;
+    post.castShadow = true;
+    g.add(post);
+  }
+  const bw = hw * 2 + 0.2, bh = 0.62;
+  const by = top - bh / 2;
+  const bannerTex = bannerTexture(bw / bh, label);
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.08), new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.7 }));
+  banner.position.set(p.x, by, p.z);
+  banner.rotation.y = p.heading;
+  g.add(banner);
+  const faceMat = new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.75 });
+  for (const sgn of [-1, 1]) {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), faceMat);
+    face.position.set(p.x + p.tx * sgn * 0.045, by, p.z + p.tz * sgn * 0.045);
+    face.rotation.y = p.heading + (sgn < 0 ? Math.PI : 0);
+    g.add(face);
+  }
+  return g;
+}
+
 // 起跑拱門
-function makeStartGate(track, atS = 0, label = 'START') {
+function makeStartGate(track, atS = 0, label = 'START', hs = 1) {
+  if (hs !== 1) return makeLowStartGate(track, atS, label, hs);
   const g = new THREE.Group();
   const p = track.pointAtS(atS);
   const hw = track.halfWidth + 1.2;
@@ -752,7 +785,10 @@ export async function buildEnvironment(scene, track, renderer) {
   const shoulder = 0.9;
   let mountainMeta = null;
 
+  let officeCtx = null;
   if (env === 'office') {
+    officeCtx = await buildOfficeEnvironment(scene, group, track, { makeDesk });
+  } else if (false) {
     const floor = surfaceMaterial('dirty_carpet', { repeatMeters: 1.5, color: 0xb9bcc4 });
     group.add(groundPlane(260, floor, 0));
     const road = surfaceMaterial('laminate_floor_02', { repeatMeters: 1.6, color: 0xffffff, roughMul: 0.8, envIntensity: 1.2 });
@@ -945,7 +981,8 @@ export async function buildEnvironment(scene, track, renderer) {
 
   // 路緣（紅白）；山道改用自己的路肩、邊線與護欄
   const curb = curbMaterial();
-  for (const s of (cfg.mountain ? [] : [-1, 1])) {
+  // 辦公室：邊界改由走道牆／隔間板呈現，不再放紅白路緣與金屬護欄
+  for (const s of (cfg.mountain || env === 'office' ? [] : [-1, 1])) {
     const cg = ribbon(track, s * (hw + shoulder), s * (hw + shoulder + 0.35), 0.02);
     const uv = cg.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) / 1.2);
@@ -993,7 +1030,8 @@ export async function buildEnvironment(scene, track, renderer) {
   }
   startLine.receiveShadow = true;
   group.add(startLine);
-  group.add(makeStartGate(track));
+  // 辦公室天花板高 3.1m，起跑拱門改低，避免穿過天花板
+  group.add(makeStartGate(track, 0, 'START', env === 'office' ? 0 : 1));
   // 單程賽道：終點線與終點拱門放在賽道末端
   if (track.open) {
     const pe = track.pointAtS(track.length);
@@ -1009,6 +1047,8 @@ export async function buildEnvironment(scene, track, renderer) {
     group.add(finishLine);
     group.add(makeStartGate(track, track.length, 'FINISH'));
   }
+
+  if (officeCtx) officeCtx.flush();
 
   // 輪胎痕：賽道上一些深色痕跡（裝飾）
   return {
