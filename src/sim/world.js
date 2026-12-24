@@ -297,12 +297,16 @@ export class RaceWorld {
 
   // 自動油門角色（例如「阿殘」）：依玩家的方向輸入自動產生與實際按腳一致的踩地脈衝。
   // - 煞車或倒退時不自動推進，雙腳維持煞車動作。
+  // - 漂移中（按住漂移鍵）：完全交回玩家實際的左右腳輸入，與一般角色一致（不自動連踩、不自動交替踩）。
+  //   避免連踩單腳把滑移角瞬間拉到上限，也避免側滑時自動推進把椅子往彎外拋；
+  //   按住左/右腳決定起漂方向，放開再按同側腳加深、另一側反打，放開漂移後立即恢復自動油門。
   // - 單按左腳（左轉）：左腳持續自動踩地（畫面左轉，僅左腳出腳）。
   // - 單按右腳（右轉）：右腳持續自動踩地（畫面右轉，僅右腳出腳）。
   // - 未按或雙腳同時按（直線）：依固定節奏（每 0.25 秒一次，同側腳 0.50 秒一次）左右交替踩地，
   //   並標記 autoStraight 讓 updateFeet 取消單腳轉向衝量、保持直行。
   resolveFootInput(r, inp, dt, vf) {
     if (!r.stats.autoThrottle || r.isAI || this.phase !== 'racing' || r.finished) return inp;
+    if (inp.drift) return inp;
     if (inp.brake > 0 || vf < -0.5) {
       return { leftFoot: 0, rightFoot: 0, brake: inp.brake, drift: inp.drift };
     }
