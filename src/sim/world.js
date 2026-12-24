@@ -54,6 +54,15 @@ PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
 // 碰撞/撞牆時加到晃動彈簧的速度上限（彈簧 k=60，衝量 1.3 約造成 0.15 弧度的擺幅）
 export const WOBBLE_HIT_MAX = 1.3;
 
+// 阿殘（自動油門）直線交替踩地參數：
+// 每 15 步（0.25 秒，每秒 4 下、同側腳每 0.50 秒一次）交替踩左右腳。
+// 單腳週期 0.50 秒略長於完整出腳動畫（pushVisual 0.42 秒），每次出腳以自然速度完整播放，不顯急促。
+// 直線交替不施加單腳轉向衝量（避免椅子左右扭動），單下推力乘以 powerMul 以維持接近 8 成極速上限的巡航速度。
+export const AUTO_STRAIGHT = {
+  intervalTicks: 15,
+  powerMul: 2.2,
+};
+
 const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
 const AI_PRESETS = [
   { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', backStyle: 'number', seatPad: 'racingTrim', riderColor: '#222226', pantsColor: '#1f2328', shoesColor: '#8a2c2c', helmet: 'fullFace', helmetColor: '#8f2424', victoryPose: 'driftShow' },
@@ -259,14 +268,20 @@ export class RaceWorld {
         // 速度越快，腳相對地面的速度差越小，每次踩地的效果越弱
         let power = PUSH.baseDv * st.pushMul * (1 - 0.72 * speedRatio * speedRatio) * surfaceGrip;
         if (same) power *= PUSH.sameFootPenalty;
-        // 轉向：heading 增加時，追尾相機畫面上看起來是往左（相機看向 +Z 時畫面右邊是世界 -X）。
-        // 所以左腳給 +1（畫面上往玩家左邊）、右腳給 -1（畫面上往玩家右邊）。
-        const side = f.key === 'L' ? 1 : -1;
-        const turnScale = clamp(st.turnRate / 2.3, 0.7, 1.3);
-        r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * turnScale * (same ? PUSH.turnSameFoot : 1);
-        r.footTurn = side;
-        // 記錄這一步的踩地方向（雙腳同時踩則互相抵銷）
-        r.stepKick = (r.stepKick || 0) + side;
+        if (inp.autoStraight) {
+          // 自動油門直線交替：只產生自然交替的推進與腿部動作，不施加左右轉向衝量也不觸發起漂方向，避免椅子左右扭動
+          power *= AUTO_STRAIGHT.powerMul;
+          r.footTurn = 0;
+        } else {
+          // 轉向：heading 增加時，追尾相機畫面上看起來是往左（相機看向 +Z 時畫面右邊是世界 -X）。
+          // 所以左腳給 +1（畫面上往玩家左邊）、右腳給 -1（畫面上往玩家右邊）。
+          const side = f.key === 'L' ? 1 : -1;
+          const turnScale = clamp(st.turnRate / 2.3, 0.7, 1.3);
+          r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * turnScale * (same ? PUSH.turnSameFoot : 1);
+          r.footTurn = side;
+          // 記錄這一步的踩地方向（雙腳同時踩則互相抵銷）
+          r.stepKick = (r.stepKick || 0) + side;
+        }
         // 雙腳同時踩：每隻腳的力道略減（總和仍比單腳大，但不如交替有效率）
         r['pushPow' + f.key] = Math.max(0.2, power);
         r.pushCount++;
@@ -284,7 +299,8 @@ export class RaceWorld {
   // - 煞車或倒退時不自動推進，雙腳維持煞車動作。
   // - 單按左腳（左轉）：左腳持續自動踩地（畫面左轉，僅左腳出腳）。
   // - 單按右腳（右轉）：右腳持續自動踩地（畫面右轉，僅右腳出腳）。
-  // - 未按或雙腳同時按（直線）：等兩腳都可踩時同時踩下左右腳（直線不偏，腿部動作如同同時按下左右腳）。
+  // - 未按或雙腳同時按（直線）：依固定節奏（每 0.25 秒一次，同側腳 0.50 秒一次）左右交替踩地，
+  //   並標記 autoStraight 讓 updateFeet 取消單腳轉向衝量、保持直行。
   resolveFootInput(r, inp, dt, vf) {
     if (!r.stats.autoThrottle || r.isAI || this.phase !== 'racing' || r.finished) return inp;
     if (inp.brake > 0 || vf < -0.5) {
@@ -296,17 +312,21 @@ export class RaceWorld {
     const readyR = r.pushR < 0 && r.pushRCd - dt <= 1e-6;
     let leftFoot = 0;
     let rightFoot = 0;
+    let autoStraight = false;
     if (wantL) {
       if (readyL && !r.prevLeftFoot) leftFoot = 1;
     } else if (wantR) {
       if (readyR && !r.prevRightFoot) rightFoot = 1;
     } else {
-      if (readyL && readyR && !r.prevLeftFoot && !r.prevRightFoot) {
-        leftFoot = 1;
-        rightFoot = 1;
+      autoStraight = true;
+      const stepIdx = Math.round(this.time / FIXED_DT);
+      if (stepIdx >= 1 && (stepIdx - 1) % AUTO_STRAIGHT.intervalTicks === 0) {
+        const nextFoot = r.lastFoot === 1 ? 2 : 1;
+        if (nextFoot === 1 && readyL && !r.prevLeftFoot) leftFoot = 1;
+        else if (nextFoot === 2 && readyR && !r.prevRightFoot) rightFoot = 1;
       }
     }
-    return { leftFoot, rightFoot, brake: inp.brake, drift: inp.drift };
+    return { leftFoot, rightFoot, brake: inp.brake, drift: inp.drift, autoStraight };
   }
 
   integrate(r, dt) {
