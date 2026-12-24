@@ -48,6 +48,8 @@ export const DRIFT = {
   slideKeep: 0.85,     // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
   exitGrip: 4.5,
+  releaseRate: 1.2,    // 漂移中兩腳都沒按（或兩腳同時按住）時，目標滑移角每秒收回的弧度（0.56 → 0.10 約 0.38 秒）
+  counterHoldRate: 0.8, // 漂移中只持續按住反打腳時，目標滑移角每秒收回的弧度
 };
 PUSH.baseDv = 1.3;     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
@@ -467,6 +469,26 @@ export class RaceWorld {
         // 漂移中：同側腳加大滑移角，反打腳縮小滑移角
         if (kick === r.driftSide) r.driftTarget = Math.min(DRIFT.maxAngle, r.driftTarget + DRIFT.kickAngle);
         else r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - DRIFT.counterAngle);
+      }
+      // 漂移中看左右腳「目前是否按住」（所有玩家角色，含阿殘；阿殘漂移時 resolveFootInput 已交回玩家實際輸入）：
+      // - 只按住同側（內側）腳：維持目前目標滑移角。
+      // - 只按住反打腳：除了按下瞬間的反打，持續按住也逐漸收回滑移角（保留漂移方向，作為反打）。
+      // - 兩腳都沒按或兩腳同時按住：逐漸收回滑移角；收回到接近最小後清掉漂移方向，側向抓地逐漸恢復。
+      //   漂移鍵仍按住時，之後再按單腳即可重新起漂。
+      if (r.driftSide) {
+        const sameHeld = r.driftSide > 0 ? heldL : heldR;
+        const counterHeld = r.driftSide > 0 ? heldR : heldL;
+        if (!(sameHeld && !counterHeld)) {
+          const rate = sameHeld === counterHeld ? DRIFT.releaseRate : DRIFT.counterHoldRate;
+          r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - rate * dt);
+          if (sameHeld === counterHeld && r.driftTarget <= DRIFT.minAngle + 1e-6) {
+            r.driftSide = 0;
+            r.driftTarget = 0;
+            r.driftRecover = DRIFT.exitTime;
+            // 清掉最近踩腳的紀錄，避免剛放開的腳在 kickWindow 內又被當成起漂方向
+            r.kickSide = 0;
+          }
+        }
       }
     } else if (r.driftActive) {
       // 放開漂移：結束側滑，抓地在 exitTime 內逐漸恢復
