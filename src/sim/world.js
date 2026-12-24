@@ -77,7 +77,7 @@ export class RaceWorld {
     this.open = this.track.open;
     this.laps = this.open ? 1 : (config.laps || def.laps);
     this.multiplayer = !!config.multiplayer;
-    this.finishGrace = config.finishGrace ?? (this.multiplayer ? 15 : 4);
+    this.finishGrace = config.finishGrace ?? 15; // 第一名抵達終點後，最多再等這麼多秒就強制結算
     this.seed = config.seed ?? 12345;
     this.rng = mulberry32(this.seed);
     this.tick = 0;
@@ -182,23 +182,13 @@ export class RaceWorld {
 
     if (this.phase === 'racing') {
       const allDone = this.racers.every((r) => r.finished);
-      if (this.multiplayer) {
-        const humans = this.racers.filter((r) => !r.isAI);
-        const anyHumanFinished = humans.some((r) => r.finished);
-        const allHumansFinished = humans.length > 0 && humans.every((r) => r.finished);
-        if (anyHumanFinished) this.finishTimer += dt;
-        if (allDone || allHumansFinished || (anyHumanFinished && this.finishTimer >= this.finishGrace) || (humans.length === 0 && allDone)) {
-          this.phase = 'finished';
-          this.events.push({ type: 'raceEnd' });
-        }
-      } else {
-        const player = this.racers.find((r) => !r.isAI);
-        if (player && player.finished) this.finishTimer += dt;
-        if (allDone || (player && player.finished && this.finishTimer > this.finishGrace)) {
-          this.phase = 'finished';
-          this.events.push({ type: 'raceEnd' });
-        }
-        if (!player && allDone) this.phase = 'finished';
+      // 第一名（不論是玩家或 AI）抵達終點就開始結算倒數；時間到仍未完賽者維持未完賽並強制結算。
+      // 單機與多人都一樣，多人由伺服器的模擬判定，所有客戶端同時進入結算。
+      const anyFinished = this.racers.some((r) => r.finished);
+      if (anyFinished) this.finishTimer += dt;
+      if (allDone || (anyFinished && this.finishTimer >= this.finishGrace)) {
+        this.phase = 'finished';
+        this.events.push({ type: 'raceEnd' });
       }
     }
     return this.events;

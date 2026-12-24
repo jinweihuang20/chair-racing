@@ -1935,3 +1935,25 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
   .lap-banner-title { font-size: 22px; }
   .lap-banner-time { font-size: 12px; }
 }
+
+/* 第一名抵達終點後的結算倒數：畫面上方中央，避開腳踏板與時速錶 */
+.finish-countdown {
+  position: absolute; left: 50%; top: calc(var(--safe-t) + 140px); transform: translateX(-50%);
+  padding: 4px 18px 5px; text-align: center; white-space: nowrap;
+  background: rgba(8,10,14,0.78); border: 1px solid rgba(255,90,74,0.75); border-radius: 6px;
+  pointer-events: none; z-index: 4;
+}
+.finish-countdown-title { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: #ffd9d4; }
+.finish-countdown-sub { font-size: 15px; font-weight: 900; color: #fff; font-variant-numeric: tabular-nums; }
+.finish-countdown-sub b { font-size: 22px; font-style: italic; color: #ff5a4a; margin-right: 2px; }
+@media (max-width: 760px) and (orientation: portrait) {
+  .finish-countdown { top: calc(var(--safe-t) + 236px); padding: 3px 14px 4px; }
+  .finish-countdown-title { font-size: 11px; }
+  .finish-countdown-sub b { font-size: 19px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .finish-countdown { top: calc(var(--safe-t) + 140px); padding: 2px 14px 3px; }
+  .finish-countdown-title { font-size: 10.5px; }
+  .finish-countdown-sub { font-size: 13px; }
+  .finish-countdown-sub b { font-size: 18px; }
+}

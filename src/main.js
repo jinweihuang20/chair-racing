@@ -222,6 +222,10 @@ app.innerHTML = `
     </div>
 
     <div class="center-msg hidden" id="centerMsg"></div>
+    <div class="finish-countdown hidden" id="finishCountdown" aria-live="polite">
+      <div class="finish-countdown-title">第一名已抵達終點</div>
+      <div class="finish-countdown-sub"><b id="finishCountdownNum">15</b> 秒後結算</div>
+    </div>
     <div class="lap-banner hidden" id="lapBanner" aria-live="polite">
       <div class="lap-banner-title" id="lapBannerTitle"></div>
       <div class="lap-banner-sub"><span class="lap-banner-time" id="lapBannerTime"></span><span class="lap-banner-best hidden" id="lapBannerBest">最佳單圈</span></div>
@@ -2313,6 +2317,19 @@ function trackLapBanner(world) {
   }
 }
 
+// 第一名抵達終點後的結算倒數：所有玩家（包含仍在比賽中的人）都看得到
+function updateFinishCountdown(world) {
+  const el = $('finishCountdown');
+  if (!el) return;
+  const active = world.phase === 'racing' && world.racers.some((r) => r.finished);
+  el.classList.toggle('hidden', !active);
+  if (!active) return;
+  const left = Math.max(0, Math.ceil((world.finishGrace || 15) - (world.finishTimer || 0)));
+  const num = $('finishCountdownNum');
+  const txt = String(left);
+  if (num.textContent !== txt) num.textContent = txt;
+}
+
 function updateHUD(world) {
   const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
   if (!p) return;
@@ -2349,12 +2366,9 @@ function updateHUD(world) {
     const n = Math.ceil(world.countdown - 0.6);
     setCenter(String(Math.max(1, n)));
   } else if (world.time < 1.0 && world.phase === 'racing') setCenter('出發！');
-  else if (p.finished) {
-    if (isMultiplayerRace && world.phase === 'racing') {
-      const left = Math.max(0, Math.ceil((world.finishGrace || 15) - world.finishTimer));
-      setCenter(`完賽！(${left}s)`);
-    } else setCenter('完賽！');
-  } else setCenter('');
+  else if (p.finished) setCenter('完賽！');
+  else setCenter('');
+  updateFinishCountdown(world);
 
   if (isMultiplayerRace) {
     const code = mpUI.currentRoom?.code || mpClient.roomCode || '';
