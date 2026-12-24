@@ -18,7 +18,7 @@ const MAX_INTERP_DELAY = 0.22;
 const ERR_POS_DECAY = 12;
 const ERR_POSE_DECAY = 14;
 const MAX_POSE_ERR = 0.25;
-const REMOTE_SEP_RELEASE = 10;  // 畫面防穿透推開量收回速度（1/s）
+const LOCAL_SEP_RELEASE = 10; // 本地椅子畫面推開量收回速度（1/s）
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -169,9 +169,9 @@ export class NetworkSession {
     this.localErrPitch = 0;
     this.localErrWobble = 0;
     this.localErrSeatSpin = 0;
-
-    // 其他選手（含 AI）的純畫面推開量：避免畫面上的其他椅子與本地玩家重疊或穿過
-    this.remoteVisOffsets = new Map();
+    // 本地椅子的畫面推開量（只影響本地椅子的顯示）
+    this.localSepX = 0;
+    this.localSepZ = 0;
 
     if (initialState) {
       this.world.applyNetState(initialState);
@@ -208,6 +208,8 @@ export class NetworkSession {
 
     r.input = sanitizeInput(inp);
     w.integrate(r, FIXED_DT);
+    // 本地預測也計算與其他椅子的碰撞（只移動本地椅子，其他椅子維持伺服器快照內插的位置）
+    this.resolveLocalChairCollisions(r);
     w.resolveTrackBounds(r);
 
     // 同步更新進度與逆向提示（不提前觸發跨圈／完賽）
@@ -223,6 +225,37 @@ export class NetworkSession {
     w.updateVisualDynamics(r, FIXED_DT);
     restoreAuthoritativeProgress(r, savedProg);
     w.events = savedEvents;
+  }
+
+  // 本地預測中的椅子互撞：
+  // 成熟的物理多人遊戲（如 Rocket League 的 predict everything）讓本地玩家與其他物體在同一條時間軸上模擬，
+  // 碰撞才會在本地立即發生，之後再由伺服器權威狀態校正。
+  // 這裡其他選手（含 AI）仍照舊以伺服器快照內插顯示，所有玩家看到的位置一致；
+  // 本地預測的椅子則對「畫面上實際顯示的其他椅子位置」做碰撞，重疊時只把本地椅子推開並套用同樣的反彈規則。
+  // 其他椅子不被移動，伺服器仍是唯一權威。
+  resolveLocalChairCollisions(r) {
+    const w = this.world;
+    for (const o of w.racers) {
+      if (o === r) continue;
+      const dx = o.x - r.x, dz = o.z - r.z;
+      const minD = r.stats.radius + o.stats.radius;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minD * minD) continue;
+      let nx, nz, d;
+      if (d2 === 0) { nx = Math.sin(r.heading); nz = Math.cos(r.heading); d = 0; }
+      else { d = Math.sqrt(d2); nx = dx / d; nz = dz / d; }
+      const overlap = minD - d;
+      r.x -= nx * overlap; r.z -= nz * overlap;
+      const rvx = o.vx - r.vx, rvz = o.vz - r.vz;
+      const vn = rvx * nx + rvz * nz;
+      if (vn < 0) {
+        const e = 0.35;
+        const ma = r.stats.mass, mb = o.stats.mass;
+        const rawImp = (-(1 + e) * vn) / (1 / ma + 1 / mb);
+        const jImp = Math.min(rawImp, 5.5);
+        r.vx -= (jImp / ma) * nx; r.vz -= (jImp / ma) * nz;
+      }
+    }
   }
 
   recordSnapshot(s) {
@@ -575,8 +608,71 @@ export class NetworkSession {
     if (Math.abs(this.localErrWobble) < 0.0005) this.localErrWobble = 0;
     if (Math.abs(this.localErrSeatSpin) < 0.0005) this.localErrSeatSpin = 0;
 
-    // 畫面防穿透：把與本地玩家畫面位置重疊的其他椅子推開（只影響畫面）
-    this.updateRemoteVisualSeparation(dt);
+    // 伺服器校正的平滑會把校正量慢慢消除，期間本地椅子的畫面位置可能又與其他椅子重疊；
+    // 這裡只調整本地椅子的畫面位置，把它推開到剛好接觸，其他椅子仍顯示伺服器快照內插的位置。
+    this.updateLocalDisplaySeparation(dt);
+  }
+
+  localDisplayBase() {
+    const r = this.world.racers.find((x) => x.id === this.localPlayerId);
+    if (!r) return null;
+    const k = 1 - this.getAlpha();
+    const prev = this.localPrev;
+    return {
+      r,
+      x: r.x + (prev ? (prev.x - r.x) * k : 0) + this.localErrX,
+      z: r.z + (prev ? (prev.z - r.z) * k : 0) + this.localErrZ,
+    };
+  }
+
+  updateLocalDisplaySeparation(dt) {
+    const w = this.world;
+    if (!this.isPredicting || w.phase !== 'racing') {
+      this.localSepX = 0; this.localSepZ = 0;
+      return;
+    }
+    const base = this.localDisplayBase();
+    if (!base) return;
+    const L = base.r;
+    let px = base.x, pz = base.z;
+    // 以目前畫面位置（含上一幀的推開量）為起點，逐一對其他椅子推出重疊
+    px += this.localSepX; pz += this.localSepZ;
+    let moved = false;
+    for (let iter = 0; iter < 3; iter++) {
+      let any = false;
+      for (const o of w.racers) {
+        if (o === L) continue;
+        const minD = L.stats.radius + o.stats.radius;
+        let dx = px - o.x, dz = pz - o.z;
+        const d = Math.hypot(dx, dz);
+        if (d >= minD - 1e-6) continue;
+        let nx, nz;
+        if (d > 1e-4) { nx = dx / d; nz = dz / d; }
+        else { nx = -Math.sin(L.heading); nz = -Math.cos(L.heading); }
+        px = o.x + nx * minD; pz = o.z + nz * minD;
+        any = true; moved = true;
+      }
+      if (!any) break;
+    }
+    const tx = px - base.x, tz = pz - base.z;
+    if (moved) {
+      this.localSepX = tx; this.localSepZ = tz;
+    } else {
+      // 不再需要推開：平滑收回
+      const release = Math.exp(-dt * LOCAL_SEP_RELEASE);
+      this.localSepX *= release; this.localSepZ *= release;
+      if (Math.hypot(this.localSepX, this.localSepZ) < 0.002) { this.localSepX = 0; this.localSepZ = 0; }
+      // 收回過程中不可重新穿入其他椅子
+      const cx = base.x + this.localSepX, cz = base.z + this.localSepZ;
+      for (const o of w.racers) {
+        if (o === L) continue;
+        const minD = L.stats.radius + o.stats.radius;
+        if (Math.hypot(cx - o.x, cz - o.z) < minD - 1e-4) {
+          this.localSepX = tx; this.localSepZ = tz;
+          break;
+        }
+      }
+    }
   }
 
   // 回傳真實固定步間內插係數（0..1）
@@ -584,96 +680,16 @@ export class NetworkSession {
     return clamp(this.accumulator / FIXED_DT, 0, 1);
   }
 
-  // 本地玩家畫面位置（模擬位置 + 渲染修正量）
-  localDisplayPose(local) {
-    const off = this.getRenderOffset(this.localPlayerId);
-    return off ? { x: local.x + off.x, z: local.z + off.z } : { x: local.x, z: local.z };
-  }
-
-  // 多人畫面防穿透：
-  // 本地玩家是即時預測的位置，其他選手（含 AI）是延遲約 0.1～0.2 秒的快照內插位置；
-  // 而且本地預測不計算椅子互撞，伺服器因碰撞修正本地位置時，畫面又會平滑地把校正量慢慢消除。
-  // 因此伺服器上已經分開的椅子，在畫面上仍可能重疊或穿過。
-  // 這裡只在畫面上把重疊的其他椅子沿連線方向推開到剛好接觸，不改模擬狀態、不改本地玩家位置，
-  // 伺服器仍是唯一權威。推開量變大時立即套用，變小或不再需要時平滑收回，避免其他椅子跳動。
-  updateRemoteVisualSeparation(dt) {
-    const w = this.world;
-    const offs = this.remoteVisOffsets;
-    const local = this.localPlayerId ? w.racers.find((x) => x.id === this.localPlayerId) : null;
-    if (!local || !this.isPredicting || w.phase !== 'racing') {
-      offs.clear();
-      return;
-    }
-    const lp = this.localDisplayPose(local);
-    const release = Math.exp(-dt * REMOTE_SEP_RELEASE);
-    const seen = new Set();
-    for (const r of w.racers) {
-      if (r === local) continue;
-      seen.add(r.id);
-      const prev = offs.get(r.id) || { x: 0, z: 0 };
-      const minD = local.stats.radius + r.stats.radius;
-      const dx = r.x - lp.x, dz = r.z - lp.z;
-      const d = Math.hypot(dx, dz);
-      let tx = 0, tz = 0;
-      if (d < minD) {
-        let nx, nz;
-        if (d > 1e-4) { nx = dx / d; nz = dz / d; }
-        else {
-          // 幾乎完全重疊時沒有可靠方向：沿用上一次推開方向，否則往本地椅子側邊推
-          const pd = Math.hypot(prev.x, prev.z);
-          if (pd > 1e-4) { nx = prev.x / pd; nz = prev.z / pd; }
-          else { nx = Math.cos(local.heading); nz = -Math.sin(local.heading); }
-        }
-        tx = nx * (minD - d);
-        tz = nz * (minD - d);
-      }
-      let ox, oz;
-      if (Math.hypot(tx, tz) >= Math.hypot(prev.x, prev.z)) {
-        ox = tx; oz = tz; // 需要推得更多：立即套用，不讓椅子穿入
-      } else {
-        ox = tx + (prev.x - tx) * release;
-        oz = tz + (prev.z - tz) * release;
-        if (Math.hypot(ox - tx, oz - tz) < 0.002) { ox = tx; oz = tz; }
-        // 收回過程中方向改變時，仍不可讓畫面重疊
-        if (d < minD) {
-          const fd = Math.hypot(r.x + ox - lp.x, r.z + oz - lp.z);
-          if (fd < minD - 1e-4) { ox = tx; oz = tz; }
-        }
-      }
-      // 最後檢查：推開後的畫面位置仍不可與本地玩家重疊（例如收回時方向改變）
-      {
-        const fx = r.x + ox - lp.x, fz = r.z + oz - lp.z;
-        const fd = Math.hypot(fx, fz);
-        if (fd < minD - 1e-4) {
-          let nx, nz;
-          if (fd > 1e-4) { nx = fx / fd; nz = fz / fd; }
-          else if (d > 1e-4) { nx = dx / d; nz = dz / d; }
-          else { nx = Math.cos(local.heading); nz = -Math.sin(local.heading); }
-          ox = lp.x + nx * minD - r.x;
-          oz = lp.z + nz * minD - r.z;
-        }
-      }
-      if (ox === 0 && oz === 0) offs.delete(r.id);
-      else offs.set(r.id, { x: ox, z: oz });
-    }
-    for (const id of [...offs.keys()]) if (!seen.has(id)) offs.delete(id);
-  }
-
-  // 提供渲染修正量：本地玩家 =（固定步間內插偏移）+（平滑衰減的伺服器校正誤差）；
-  // 其他選手 = 畫面防穿透推開量（若有）
+  // 提供本地玩家的渲染修正量 =（固定步間內插偏移）+（平滑衰減的伺服器校正誤差）
   getRenderOffset(racerId) {
-    if (racerId !== this.localPlayerId) {
-      const o = this.remoteVisOffsets.get(racerId);
-      return o ? { x: o.x, z: o.z, h: 0, lean: 0, pitch: 0, wobble: 0, seatSpin: 0 } : null;
-    }
-    if (!this.isPredicting) return null;
+    if (racerId !== this.localPlayerId || !this.isPredicting) return null;
     const r = this.world.racers.find((x) => x.id === this.localPlayerId);
     if (!r) return null;
 
     const k = 1 - this.getAlpha();
     const prev = this.localPrev;
-    const x = (prev ? (prev.x - r.x) * k : 0) + this.localErrX;
-    const z = (prev ? (prev.z - r.z) * k : 0) + this.localErrZ;
+    const x = (prev ? (prev.x - r.x) * k : 0) + this.localErrX + this.localSepX;
+    const z = (prev ? (prev.z - r.z) * k : 0) + this.localErrZ + this.localSepZ;
     const h = (prev ? wrapAngle(prev.heading - r.heading) * k : 0) + this.localErrH;
     const lean = (prev ? (prev.lean - r.lean) * k : 0) + this.localErrLean;
     const pitch = (prev ? (prev.pitch - r.pitch) * k : 0) + this.localErrPitch;
