@@ -15,7 +15,6 @@ const VOL = {
 };
 const OTHER_GAIN = 0.45;       // 其他選手（AI／其他玩家）的聲音
 const OTHER_MAX_DIST = 30;     // 其他選手超過此距離（公尺）就不播
-const STRONG_PUSH_POWER = 0.7; // 踩地力道 power ≥ 此值播「重踩地」，否則播「輕踩地」
 const PUSH_MIN_GAP = 0.07;     // 同一位選手兩次踩地聲的最短間隔（秒）
 const HIT_COOLDOWN = 0.12;     // 同一位選手連續碰撞聲的最短間隔（秒）
 
@@ -270,8 +269,7 @@ export function createGameAudio() {
         if (t - st.last < PUSH_MIN_GAP) continue;
         st.last = t;
         const g = r.id === localId ? 1 : otherGain(r, me);
-        const power = r['pushPow' + f] || 0;
-        play(power >= STRONG_PUSH_POWER ? 'strong_push' : 'light_push', g);
+        play('strong_push', g); // 每次踩地都用同一個聲音（重踩地）
       }
     }
 
