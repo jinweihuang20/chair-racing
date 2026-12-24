@@ -28,9 +28,9 @@ export function isOriginAllowed(origin) {
 }
 
 export const PROTOCOL_VERSION = 1;
-export const SERVER_VERSION = '0.1.3-beta';
+export const SERVER_VERSION = '0.1.4-beta';
 // 伺服器能力宣告（新版客戶端用來判斷聊天是否可用；舊版客戶端會忽略）
-export const SERVER_FEATURES = ['chat'];
+export const SERVER_FEATURES = ['chat', 'records'];
 
 export const TICK_RATE = 60;
 export const SNAPSHOT_EVERY_TICKS = 3; // 20 Hz

@@ -19,6 +19,7 @@ import {
   isOriginAllowed,
 } from './config.js';
 import { GameRoom, generateRoomCode } from './room.js';
+import { loadRecords, submitRecord, recordsSummary, courseLeaderboard } from './records.js';
 
 const rooms = new Map(); // code -> GameRoom
 const clients = new Set(); // active ws connections
@@ -29,7 +30,7 @@ let lastRoomListPush = 0;
 function corsHeaders(origin) {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Cache-Control': 'no-store',
   };
@@ -144,7 +145,36 @@ function totalPlayers() {
   return n;
 }
 
-const server = http.createServer((req, res) => {
+
+// ---------- 全伺服器最佳紀錄 HTTP API ----------
+const recordPostTimes = new Map(); // ip -> timestamps
+const RECORD_POST_LIMIT = 30;       // 每個 IP 每分鐘最多上傳次數
+function recordRateLimited(ip) {
+  const now = Date.now();
+  const arr = (recordPostTimes.get(ip) || []).filter((t) => now - t < 60000);
+  if (arr.length >= RECORD_POST_LIMIT) { recordPostTimes.set(ip, arr); return true; }
+  arr.push(now);
+  recordPostTimes.set(ip, arr);
+  if (recordPostTimes.size > 5000) recordPostTimes.clear();
+  return false;
+}
+function readJsonBody(req, maxBytes = 4096) {
+  return new Promise((resolve) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > maxBytes) { resolve(null); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve(null); }
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   const headers = corsHeaders(origin);
   if (req.method === 'OPTIONS') {
@@ -191,6 +221,43 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(200, headers);
     res.end(JSON.stringify({ ok: true, room: room.toSummary() }));
+    return;
+  }
+
+
+  if (url.pathname === '/records' && req.method === 'GET') {
+    const trackId = url.searchParams.get('track');
+    if (trackId) {
+      const out = courseLeaderboard(trackId, url.searchParams.get('direction') || 'forward', url.searchParams.get('laps'), url.searchParams.get('name') || '');
+      res.writeHead(out.status || 200, headers);
+      res.end(JSON.stringify(out));
+      return;
+    }
+    res.writeHead(200, headers);
+    res.end(JSON.stringify(recordsSummary()));
+    return;
+  }
+
+  if (url.pathname === '/records' && req.method === 'POST') {
+    const ip = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (recordRateLimited(ip)) {
+      res.writeHead(429, headers);
+      res.end(JSON.stringify({ ok: false, error: '上傳太頻繁，請稍後再試' }));
+      return;
+    }
+    const body = await readJsonBody(req);
+    if (!body) {
+      res.writeHead(400, headers);
+      res.end(JSON.stringify({ ok: false, error: '格式錯誤' }));
+      return;
+    }
+    let out;
+    try { out = submitRecord(body); } catch (e) {
+      console.error('[紀錄] 處理上傳失敗：', e);
+      out = { ok: false, status: 500, error: '伺服器錯誤' };
+    }
+    res.writeHead(out.status || 200, headers);
+    res.end(JSON.stringify(out));
     return;
   }
 
@@ -509,6 +576,7 @@ const hbInterval = setInterval(() => {
   }
 }, HEARTBEAT_MS);
 
+loadRecords();
 server.listen(PORT, HOST, () => {
   console.log(`[椅子賽車多人伺服器] v${SERVER_VERSION} 啟動於 http://${HOST}:${PORT} (WebSocket: /ws)`);
   console.log(`[椅子賽車多人伺服器] 健康檢查: http://localhost:${PORT}/health`);

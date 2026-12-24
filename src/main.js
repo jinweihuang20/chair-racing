@@ -25,6 +25,10 @@ import { validatePlayerId } from './sim/playerId.js';
 import { MultiplayerClient } from './net/MultiplayerClient.js';
 import { MP_OVERLAY_HTML, createMultiplayerUI, esc } from './ui/multiplayerUI.js';
 import { RACE_CHAT_HTML, createChatUI, isTypingTarget } from './ui/chatUI.js';
+import {
+  recordKey, courseLabel, RECORD_COURSES, migrateBestRecords, localRecord, legacyMountainRecord,
+  fetchRecordsSummary, fetchLeaderboard, submitServerRecord, loadPendingRecords, savePendingRecords,
+} from './net/records.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -42,7 +46,7 @@ function loadSave() {
         custom,
         trackId: TRACKS[d.trackId] ? d.trackId : 'office',
         direction: d.direction === 'reverse' ? 'reverse' : 'forward',
-        best: d.best && typeof d.best === 'object' ? d.best : {},
+        best: migrateBestRecords(d.best),
         progress,
       };
     }
@@ -110,7 +114,10 @@ app.innerHTML = `
     <div class="menu-bottom">
       <div class="track-deck">
         <div class="deck-head">
-          <div class="eyebrow">選擇賽道</div>
+          <div class="deck-head-left">
+            <div class="eyebrow">選擇賽道</div>
+            <button class="records-open-btn" id="btnRecords" type="button">${ICONS.trophy}<span>最佳紀錄</span></button>
+          </div>
           <div class="deck-desc" id="trackDesc"></div>
         </div>
         <div class="track-grid" id="trackSelect"></div>
@@ -255,6 +262,7 @@ app.innerHTML = `
         <div class="reward-badge">${ICONS.parts}<span id="resultsReward">+0</span></div>
       </div>
       <div class="reward-chips" id="resultsRewardBreakdown"></div>
+      <div class="res-records" id="resultsRecords"></div>
       <div class="table-wrap">
         <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
       </div>
@@ -264,6 +272,18 @@ app.innerHTML = `
         <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
         <button class="btn primary" id="btnAgain" type="button">${ICONS.restart}<span>再來一場</span></button>
       </div>
+    </div>
+  </div>
+
+  <div id="recordsModal" class="records-modal hidden" role="dialog" aria-modal="true" aria-label="最佳紀錄">
+    <div class="records-card">
+      <div class="records-head">
+        <div class="records-title">${ICONS.trophy}<span>最佳紀錄</span></div>
+        <button class="records-close" id="btnRecordsClose" type="button" aria-label="關閉">${ICONS.close}</button>
+      </div>
+      <div class="records-tabs" id="recordsTabs"></div>
+      <div class="records-mine" id="recordsMine"></div>
+      <div class="records-body" id="recordsBody"></div>
     </div>
   </div>
 
@@ -745,12 +765,248 @@ function renderDirectionChoice() {
   });
 }
 
+
+// ---------- 每個賽道的最佳紀錄（本機個人紀錄 + 全伺服器紀錄） ----------
+let serverRecords = null;        // GET /records 摘要：courses[key]
+let serverRecordsState = 'idle'; // idle | loading | ok | offline | unsupported
+let lastResultsRecord = null;    // 最近一場結算的紀錄資訊（排行榜用來標示本次成績）
+
+function stdLaps(trackId) { return TRACKS[trackId].laps; }
+
+// 賽道卡片顯示的方向：山道依目前選擇的方向，繞圈賽道不分方向
+function cardDirection(trackId) { return isOpenTrack(trackId) ? localDirection() : 'forward'; }
+
+function cardRecordHtml(trackId) {
+  const dir = cardDirection(trackId);
+  const key = recordKey(trackId, dir);
+  const loc = localRecord(save.best, key);
+  const srv = serverRecords && serverRecords[key];
+  const open = isOpenTrack(trackId);
+  const mine = open ? (loc.finish['1'] || null) : (loc.lap || null);
+  const world = srv ? (open ? (srv.finish && srv.finish['1'] ? srv.finish['1'].time : null) : (srv.lap ? srv.lap.time : null)) : null;
+  const parts = [];
+  if (mine) parts.push(`<span>我 ${fmtTime(mine)}</span>`);
+  if (world) parts.push(`<span>全服 ${fmtTime(world)}</span>`);
+  if (parts.length) return parts.join('');
+  const legacy = legacyMountainRecord(save.best, trackId);
+  if (legacy) return `<span>舊 ${fmtTime(legacy)}</span>`;
+  return '<span>尚無紀錄</span>';
+}
+
+async function refreshServerRecords() {
+  if (serverRecordsState === 'loading') return;
+  serverRecordsState = 'loading';
+  const res = await fetchRecordsSummary();
+  if (res.ok) { serverRecords = res.courses; serverRecordsState = 'ok'; }
+  else serverRecordsState = res.unsupported ? 'unsupported' : 'offline';
+  if (state === 'menu') renderTrackSelect();
+  flushPendingRecords();
+}
+
+function pendingKeyOf(p) { return `${recordKey(p.trackId, p.direction)}|${p.laps}|${p.name}`.toLowerCase(); }
+
+function queuePendingRecord(payload) {
+  const list = loadPendingRecords();
+  const k = pendingKeyOf(payload);
+  const i = list.findIndex((x) => pendingKeyOf(x) === k);
+  if (i >= 0) {
+    const old = list[i];
+    list[i] = {
+      ...old, ...payload,
+      finishTime: Math.min(old.finishTime, payload.finishTime),
+      bestLap: old.bestLap && payload.bestLap ? Math.min(old.bestLap, payload.bestLap) : (payload.bestLap || old.bestLap || null),
+    };
+  } else list.push(payload);
+  savePendingRecords(list);
+}
+
+let flushingPending = false;
+async function flushPendingRecords() {
+  if (flushingPending) return;
+  const list = loadPendingRecords();
+  if (!list.length) return;
+  flushingPending = true;
+  try {
+    const keep = [];
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const res = await submitServerRecord(p);
+      if (res.ok || res.rejected) continue; // 成功或被伺服器判定不合理：移除
+      keep.push(p); // 離線或伺服器尚未支援：保留
+      if (res.offline || res.unsupported) { keep.push(...list.slice(i + 1)); break; }
+    }
+    savePendingRecords(keep);
+  } finally { flushingPending = false; }
+}
+
+function recordLine(label, value, extra = '') {
+  return `<div class="rr-line"><span class="rr-lbl">${label}</span><b>${value}</b>${extra}</div>`;
+}
+function newBadge(text = '新紀錄') { return `<span class="rr-new">${text}</span>`; }
+
+function renderResultsRecords(info) {
+  const box = $('resultsRecords');
+  if (!box) return;
+  if (!info) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const { trackId, direction, open, laps, finished, finishTime, bestLap, local, legacy } = info;
+  let html = `<div class="rr-head"><span>${esc(courseLabel(trackId, direction))}・最佳紀錄</span><button type="button" class="rr-board-btn" id="btnResultsRecords">全伺服器排行榜</button></div>`;
+  if (!finished) {
+    html += '<div class="rr-note">未完賽，本次不列入紀錄</div>';
+  } else {
+    if (open) {
+      html += recordLine('本次完賽', fmtTime(finishTime), local.newFinish ? newBadge('個人新紀錄') : '');
+      html += recordLine('個人最佳完賽', local.bestFinish ? fmtTime(local.bestFinish) : '--');
+    } else {
+      html += recordLine('本次最佳單圈', bestLap ? fmtTime(bestLap) : '--', local.newLap ? newBadge('個人新紀錄') : '');
+      html += recordLine('本次完賽時間', fmtTime(finishTime) + `<small>（${laps} 圈）</small>`, local.newFinish ? newBadge('個人新紀錄') : '');
+      html += recordLine('個人最佳', `單圈 ${local.bestLap ? fmtTime(local.bestLap) : '--'}・完賽 ${local.bestFinish ? fmtTime(local.bestFinish) : '--'}`);
+    }
+    if (legacy) html += `<div class="rr-note">舊紀錄（未分方向）${fmtTime(legacy)}</div>`;
+    html += `<div class="rr-server" id="resultsServerRecord">${serverRecordHtml(info)}</div>`;
+  }
+  box.innerHTML = html;
+  const btn = $('btnResultsRecords');
+  if (btn) btn.onclick = () => openRecordsModal(trackId, direction, laps);
+}
+
+function serverRecordHtml(info) {
+  const s = info.server;
+  const open = info.open;
+  if (!s) return '<span class="rr-muted">全伺服器紀錄：上傳中…</span>';
+  if (s.state === 'noid') return '<span class="rr-muted">全伺服器紀錄：設定遊戲 ID 後，完賽成績才會列入全伺服器排行榜</span>';
+  if (s.state === 'pending') return `<span class="rr-muted">全伺服器紀錄：${esc(s.error || '暫時無法上傳')}，已保留，稍後自動補傳</span>`;
+  if (s.state === 'rejected') return `<span class="rr-muted">全伺服器紀錄：未列入（${esc(s.error || '成績未通過驗證')}）</span>`;
+  const r = s.res;
+  const lines = [];
+  const one = (label, part) => {
+    if (!part) return;
+    const best = part.serverBest;
+    let txt = part.rank ? `第 ${part.rank} 名／${part.total} 人` : '未列入前段';
+    if (best) txt += `・最快 ${fmtTime(best.time)}（${esc(best.name)}）`;
+    const badge = part.newServerBest ? newBadge('全伺服器新紀錄') : (part.improved && part.previous ? newBadge('刷新個人上傳') : '');
+    lines.push(recordLine(label, txt, badge));
+  };
+  if (open) one('全伺服器完賽', r.finish);
+  else { one('全伺服器單圈', r.lap); one(`全伺服器完賽（${info.laps} 圈）`, r.finish); }
+  return lines.join('');
+}
+
+async function uploadRaceRecord(info, payload) {
+  if (!payload.name) { info.server = { state: 'noid' }; if (lastResultsRecord === info) renderResultsRecords(info); return; }
+  const res = await submitServerRecord(payload);
+  if (res.ok) {
+    info.server = { state: 'ok', res };
+    refreshServerRecords();
+  } else if (res.rejected) {
+    info.server = { state: 'rejected', error: res.error };
+  } else {
+    queuePendingRecord(payload);
+    info.server = { state: 'pending', error: res.unsupported ? '伺服器尚未更新' : res.error };
+  }
+  if (lastResultsRecord === info && state === 'results') renderResultsRecords(info);
+}
+
+// ---------- 最佳紀錄排行榜 ----------
+const recordsView = { trackId: 'office', direction: 'forward', laps: 3, board: 'lap', token: 0 };
+
+function openRecordsModal(trackId, direction, laps) {
+  const t = TRACKS[trackId] ? trackId : save.trackId;
+  recordsView.trackId = t;
+  recordsView.direction = isOpenTrack(t) ? normalizeDirection(t, direction ?? localDirection()) : 'forward';
+  recordsView.laps = isOpenTrack(t) ? 1 : ([2, 3, 5].includes(Number(laps)) ? Number(laps) : stdLaps(t));
+  recordsView.board = isOpenTrack(t) ? 'finish' : 'lap';
+  $('recordsModal').classList.remove('hidden');
+  renderRecordsModal();
+}
+function closeRecordsModal() { $('recordsModal').classList.add('hidden'); }
+
+function renderRecordsTabs() {
+  const tabs = $('recordsTabs');
+  tabs.innerHTML = RECORD_COURSES.map((c) => {
+    const active = c.trackId === recordsView.trackId && (!c.open || c.direction === recordsView.direction);
+    return `<button type="button" class="records-tab${active ? ' active' : ''}" data-track="${c.trackId}" data-dir="${c.direction}">${esc(courseLabel(c.trackId, c.direction))}</button>`;
+  }).join('');
+  tabs.querySelectorAll('.records-tab').forEach((b) => {
+    b.onclick = () => {
+      recordsView.trackId = b.dataset.track;
+      recordsView.direction = b.dataset.dir;
+      const open = isOpenTrack(recordsView.trackId);
+      recordsView.laps = open ? 1 : stdLaps(recordsView.trackId);
+      recordsView.board = open ? 'finish' : 'lap';
+      renderRecordsModal();
+    };
+  });
+  const act = tabs.querySelector('.records-tab.active');
+  if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+function myLocalSummaryHtml() {
+  const { trackId, direction, laps } = recordsView;
+  const open = isOpenTrack(trackId);
+  const loc = localRecord(save.best, recordKey(trackId, direction));
+  const bits = [];
+  if (open) bits.push(`完賽 ${loc.finish['1'] ? fmtTime(loc.finish['1']) : '尚無紀錄'}`);
+  else {
+    bits.push(`最佳單圈 ${loc.lap ? fmtTime(loc.lap) : '尚無紀錄'}`);
+    bits.push(`完賽（${laps} 圈）${loc.finish[String(laps)] ? fmtTime(loc.finish[String(laps)]) : '尚無紀錄'}`);
+  }
+  let html = `<div class="records-mine-line"><span>我的本機紀錄</span><b>${bits.join('・')}</b></div>`;
+  const legacy = legacyMountainRecord(save.best, trackId);
+  if (legacy) html += `<div class="records-mine-line legacy"><span>舊紀錄（未分方向）</span><b>${fmtTime(legacy)}</b></div>`;
+  return html;
+}
+
+function boardTableHtml(list, myName) {
+  if (!list || !list.length) return '<div class="records-empty">還沒有人留下紀錄，完賽後就會出現在這裡</div>';
+  const myKey = (myName || '').toLowerCase();
+  return `<table class="records-table"><thead><tr><th>名次</th><th>玩家</th><th>時間</th><th>模式</th></tr></thead><tbody>${list.map((e) => {
+    const me = myKey && String(e.name).toLowerCase() === myKey;
+    const rc = e.rank <= 3 ? ` r${e.rank}` : '';
+    return `<tr class="${me ? 'me' : ''}"><td><span class="rank-num${rc}">${e.rank}</span></td><td>${esc(e.name)}${me ? '<span class="st-tag me-tag">我</span>' : ''}</td><td class="rt-time">${fmtTime(e.time)}</td><td>${e.mode === 'multi' ? '多人' : '單人'}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+async function renderRecordsModal() {
+  renderRecordsTabs();
+  $('recordsMine').innerHTML = myLocalSummaryHtml();
+  const body = $('recordsBody');
+  const { trackId, direction, laps } = recordsView;
+  const open = isOpenTrack(trackId);
+  const token = ++recordsView.token;
+  const switchHtml = open ? '' : `<div class="records-switch">
+      <button type="button" class="records-sw${recordsView.board === 'lap' ? ' active' : ''}" data-board="lap">最佳單圈</button>
+      <button type="button" class="records-sw${recordsView.board === 'finish' ? ' active' : ''}" data-board="finish">完賽時間（${laps} 圈）</button>
+    </div>`;
+  body.innerHTML = switchHtml + '<div class="records-empty">載入全伺服器紀錄中…</div>';
+  const res = await fetchLeaderboard({ trackId, direction, laps, name: save.playerName });
+  if (token !== recordsView.token) return;
+  let content = '';
+  if (!res.ok) {
+    content = `<div class="records-empty">${res.unsupported ? '伺服器尚未更新，暫時無法顯示全伺服器紀錄' : '目前無法連線到紀錄伺服器，請稍後再試'}</div>`;
+  } else {
+    const list = recordsView.board === 'lap' && !open ? res.lap : res.finish;
+    content = boardTableHtml(list, save.playerName);
+    const me = res.me && (recordsView.board === 'lap' && !open ? res.me.lap : res.me.finish);
+    if (save.playerName) {
+      content += me
+        ? `<div class="records-me-rank">我的排名：第 ${me.rank} 名／${me.total} 人・${fmtTime(me.time)}</div>`
+        : '<div class="records-me-rank muted">我還沒有列入這個排行榜</div>';
+    } else {
+      content += '<div class="records-me-rank muted">設定遊戲 ID 後，完賽成績才會列入全伺服器排行榜</div>';
+    }
+  }
+  body.innerHTML = switchHtml + content;
+  body.querySelectorAll('.records-sw').forEach((b) => {
+    b.onclick = () => { recordsView.board = b.dataset.board; renderRecordsModal(); };
+  });
+}
+
 function renderTrackSelect() {
   const box = $('trackSelect');
   box.innerHTML = '';
   for (const t of Object.values(TRACKS)) {
     const selected = t.id === save.trackId;
-    const best = save.best[t.id];
     const cleared = save.progress.clearedTracks.includes(t.id);
     const b = document.createElement('button');
     b.type = 'button';
@@ -766,8 +1022,9 @@ function renderTrackSelect() {
       </div>
       <div class="track-sub">
         <span class="track-env">${TRACK_ENV_LABEL[t.id] || ''}</span>
-        <span class="track-best">${best ? fmtTime(best) : '尚無紀錄'}</span>
+        <span class="track-best">${cardRecordHtml(t.id)}</span>
       </div>
+      <div class="track-rec-m">${cardRecordHtml(t.id)}</div>
     `;
     b.onclick = async () => {
       const targetDir = normalizeDirection(t.id, save.direction);
@@ -1767,6 +2024,7 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   rebuildShowChair();
   showChair.visible = true;
   renderTrackSelect();
+  refreshServerRecords();
   show('menu');
   await finishShowScreen(token, { hideLoader });
   $('touch').classList.remove('show');
@@ -1940,6 +2198,10 @@ $('btnPause').onclick = () => togglePause();
 $('btnResume').onclick = () => togglePause(false);
 $('btnRestart').onclick = () => { if (!isMultiplayerRace) startRace(); };
 $('btnQuit').onclick = handleQuitFromRace;
+$('btnRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
+$('btnRecordsClose').onclick = closeRecordsModal;
+$('recordsModal').addEventListener('click', (e) => { if (e.target === $('recordsModal')) closeRecordsModal(); });
+window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && !$('recordsModal').classList.contains('hidden')) closeRecordsModal(); });
 $('btnAgain').onclick = handleResultsAgain;
 $('btnResultsMenu').onclick = handleResultsMenu;
 $('btnResultsGarage').onclick = handleResultsGarage;
@@ -2136,9 +2398,28 @@ function showResults(world) {
   panel.classList.remove('rank-1', 'rank-2', 'rank-3');
   if (p.position <= 3) panel.classList.add(`rank-${p.position}`);
 
-  const best = save.best[trackKey];
-  const isNewBest = !!(p.bestLap && (!best || p.bestLap < best));
-  if (isNewBest) save.best[trackKey] = p.bestLap;
+  // 紀錄鍵：山道分正反向；舊版以 lastRaceTrackId（不分方向）為鍵
+  const raceDirection = isOpenTrack(trackKey) ? normalizeDirection(trackKey, world.direction) : 'forward';
+  const recKey = recordKey(trackKey, raceDirection);
+  const open = isOpenTrack(trackKey);
+  const laps = open ? 1 : world.laps;
+  const lapsKey = String(laps);
+  const completed = !!p.finished && p.finishTime > 0;
+
+  const entry = (save.best[recKey] && typeof save.best[recKey] === 'object') ? save.best[recKey] : { lap: null, finish: {} };
+  if (!entry.finish || typeof entry.finish !== 'object') entry.finish = {};
+  const prevLap = entry.lap || null;
+  const prevFinish = entry.finish[lapsKey] || null;
+  // 獎勵沿用原本規則：刷新最佳單圈（山道即完賽時間）
+  const isNewBest = !!(completed && p.bestLap && (!prevLap || p.bestLap < prevLap));
+  const local = { newLap: false, newFinish: false, bestLap: prevLap, bestFinish: prevFinish };
+  if (completed) {
+    if (p.bestLap && (!entry.lap || p.bestLap < entry.lap)) { entry.lap = p.bestLap; local.newLap = !open; }
+    if (!entry.finish[lapsKey] || p.finishTime < entry.finish[lapsKey]) { entry.finish[lapsKey] = p.finishTime; local.newFinish = true; }
+    save.best[recKey] = entry;
+    local.bestLap = entry.lap || null;
+    local.bestFinish = entry.finish[lapsKey] || null;
+  }
 
   const isFirstClear = !save.progress.clearedTracks.includes(trackKey);
   if (isFirstClear) save.progress.clearedTracks.push(trackKey);
@@ -2173,6 +2454,26 @@ function showResults(world) {
     const rCls = r.position <= 3 ? ` r${r.position}` : '';
     return `<tr class="${isMe ? 'me' : ''}"><td><span class="rank-num${rCls}">${r.position}</span></td><td>${label}</td><td><span class="dot" style="background:${esc(r.custom.color)}"></span>${esc((CHAIR_TYPES[r.custom.chairType] || CHAIR_TYPES.office).name)}</td><td>${r.finished ? fmtTime(r.finishTime) : '未完賽'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
   }).join('');
+
+  const recInfo = {
+    trackId: trackKey, direction: raceDirection, open, laps, finished: completed,
+    finishTime: p.finishTime, bestLap: p.bestLap, local,
+    legacy: legacyMountainRecord(save.best, trackKey), server: null,
+  };
+  lastResultsRecord = recInfo;
+  renderResultsRecords(recInfo);
+  if (completed) {
+    uploadRaceRecord(recInfo, {
+      name: save.playerName || '',
+      trackId: trackKey,
+      direction: raceDirection,
+      laps,
+      finishTime: Math.round(p.finishTime * 1000) / 1000,
+      bestLap: !open && p.bestLap ? Math.round(p.bestLap * 1000) / 1000 : null,
+      mode: isMultiplayerRace ? 'multi' : 'single',
+      chair: p.custom?.chairType || null,
+    });
+  }
 
   updateResultsButtons();
   show('results');
