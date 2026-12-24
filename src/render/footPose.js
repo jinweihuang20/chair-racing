@@ -1,6 +1,6 @@
-// 依模擬中的踩地狀態，算出騎士腿部形態鍵的權重（純視覺，不影響模擬）。
+// 依出腳動畫的視覺狀態，算出騎士腿部形態鍵的權重（純視覺，不影響模擬）。
 // 動畫時間來自 pushVisual.js 的視覺時間，不再跟著模擬的短分段（約 0.083 秒）。
-import { VISUAL_PUSH } from './pushVisual.js';
+import { VISUAL_PUSH, footAnim, rememberOut } from './pushVisual.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -21,17 +21,10 @@ function sample(seq, t, out, side) {
   add(out, side, b, k);
 }
 
-// t：這一腳的視覺動畫時間（秒），< 0 表示沒有出腳
-export function footWeights(side, t, speed, brake, out) {
-  if (t < 0) {
-    if (brake > 0) { add(out, side, 'brake', 1); return; }
-    const coast = clamp((speed - 1.5) / 6, 0, 1);
-    add(out, side, 'coast', coast);
-    return;
-  }
+function kickSeq() {
   const { reach, stroke, duration } = VISUAL_PUSH;
   const rec = duration - reach - stroke;
-  const seq = [
+  return [
     [0, null],
     [reach * 0.5, 'lift'],
     [reach, 'plant'],
@@ -40,7 +33,28 @@ export function footWeights(side, t, speed, brake, out) {
     [reach + stroke + rec * 0.45, 'back'],
     [duration, null],
   ];
-  sample(seq, Math.min(t, duration), out, side);
+}
+
+function idleWeights(side, speed, brake, out) {
+  if (brake > 0) { add(out, side, 'brake', 1); return; }
+  const coast = clamp((speed - 1.5) / 6, 0, 1);
+  add(out, side, 'coast', coast);
+}
+
+// anim：footAnim() 的結果
+export function footWeights(side, anim, speed, brake, out) {
+  if (anim.idle) { idleWeights(side, speed, brake, out); return; }
+  if (anim.chain !== undefined) {
+    // 銜接：從目前姿勢平順收回坐姿（坐姿／滑行姿勢）
+    const k = smooth(anim.chain);
+    const from = anim.from || {};
+    for (const key in from) if (key.startsWith(side + '_')) out[key] = (out[key] || 0) + from[key] * (1 - k);
+    const idle = {};
+    idleWeights(side, speed, brake, idle);
+    for (const key in idle) out[key] = (out[key] || 0) + idle[key] * k;
+    return;
+  }
+  sample(kickSeq(), Math.min(anim.t, VISUAL_PUSH.duration), out, side);
 }
 
 // vis：updatePushVis 更新後的左右腳視覺狀態
@@ -48,7 +62,14 @@ export function legPoseFor(r, vis) {
   const speed = Math.hypot(r.vx, r.vz);
   const brake = r.input ? r.input.brake || 0 : 0;
   const out = {};
-  footWeights('L', vis ? vis.L.vt : -1, speed, brake, out);
-  footWeights('R', vis ? vis.R.vt : -1, speed, brake, out);
+  if (!vis) {
+    idleWeights('L', speed, brake, out);
+    idleWeights('R', speed, brake, out);
+    return out;
+  }
+  footWeights('L', footAnim(vis.L), speed, brake, out);
+  footWeights('R', footAnim(vis.R), speed, brake, out);
+  rememberOut(vis.L, out, 'L');
+  rememberOut(vis.R, out, 'R');
   return out;
 }

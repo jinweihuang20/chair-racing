@@ -518,7 +518,10 @@ export class RaceRenderer {
     const target = legPoseFor(r, v.pushVis);
     if (!v.legShown || dt <= 0) { v.legShown = { ...target }; return v.legShown; }
     const shown = v.legShown;
-    const a = 1 - Math.exp(-dt / 0.06);
+    // 出腳中用較短的平滑時間，避免快速的出腳被抹掉；其餘時候維持 0.06 秒
+    const kicking = [v.pushVis.L, v.pushVis.R].some((f) => f.active || f.chaining);
+    const fast = kicking && Math.min(v.pushVis.L.scale, v.pushVis.R.scale) < 0.8;
+    const a = 1 - Math.exp(-dt / (kicking ? (fast ? 0.018 : 0.035) : 0.06));
     for (const name in target) if (!(name in shown)) shown[name] = 0;
     for (const name in shown) {
       const t = target[name] || 0;
@@ -534,7 +537,7 @@ export class RaceRenderer {
       updatePushVis(v.pushVis, r, dt);
       v.pushVisUpdatedAt = this.time;
     }
-    return Math.max(leanAmount(v.pushVis.L.vt), leanAmount(v.pushVis.R.vt)) * 0.16;
+    return Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) * 0.16;
   }
 
   hideNearCamera(mode) {
