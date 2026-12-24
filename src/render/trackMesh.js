@@ -542,7 +542,7 @@ function make_bannerTexture(aspect, label = 'START') {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const font = (px) => `bold ${px}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
   g.font = font(150);
-  const t1 = '椅子賽車', t2 = label;
+  const t1 = '椅上拉力賽', t2 = label;
   const w1 = g.measureText(t1).width, w2 = g.measureText(t2).width;
   const gap = 70;
   const total = w1 + gap + w2;

@@ -141,7 +141,7 @@ export function showInAppBrowserGate(info) {
   gate.innerHTML = `
     <div class="iab-card">
       <h1 class="iab-title">請用手機預設瀏覽器開啟</h1>
-      <p class="iab-lead">目前是在 ${esc(where)}中開啟椅子賽車。請改用手機的預設瀏覽器（Safari、Chrome 等）開啟，才能正常遊玩。</p>
+      <p class="iab-lead">目前是在 ${esc(where)}中開啟椅上拉力賽。請改用手機的預設瀏覽器（Safari、Chrome 等）開啟，才能正常遊玩。</p>
       <p class="iab-label">方法一：使用 ${esc(info.app === 'webview' ? '這個 App' : info.appName)} 的選單</p>
       <ol class="iab-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
       <p class="iab-label">方法二：複製連結，貼到預設瀏覽器開啟</p>

@@ -74,7 +74,7 @@ app.innerHTML = `
   <div id="loading">
     <div class="loading-card">
       <div class="loading-emblem">${ICONS.emblem}</div>
-      <h1 class="loading-title">椅子<span>賽車</span></h1>
+      <h1 class="loading-title">椅上<span>拉力賽</span></h1>
       <div class="loading-progress-head">
         <div class="loading-status" id="loadingStatus">準備載入遊戲資源…</div>
         <div class="loading-pct" id="loadingPct">0%</div>
@@ -89,7 +89,7 @@ app.innerHTML = `
       <div class="brand-lockup">
         <div class="brand-mark">${ICONS.emblem}</div>
         <div class="brand-text">
-          <h1>椅子<span>賽車</span></h1>
+          <h1>椅上<span>拉力賽</span></h1>
           <p class="brand-sub">椅背朝前，雙腳踩地往前衝・左腳左轉、右腳右轉</p>
         </div>
       </div>
