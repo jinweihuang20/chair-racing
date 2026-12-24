@@ -5,6 +5,7 @@ import { radialShadowTexture } from './assets.js';
 import { newPushVis, updatePushVis, leanAmount } from './pushVisual.js';
 import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
+import { SkidMarks } from './skidMarks.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 // 等速移動目標的連續時間指數追蹤：在變動幀長 dt 下保持穩態落後距離恆定（避免 33ms/50ms 幀時相機與椅子前後拉扯）
@@ -102,6 +103,7 @@ export class RaceRenderer {
     this.envCameraFar = 800;
     this.blurActive = 0;
     this.speedFxEl = null;
+    this.skidMarks = new SkidMarks(scene);
   }
 
   setRenderer(renderer) {
@@ -213,6 +215,8 @@ export class RaceRenderer {
       }
     }
     this.addRacers(world);
+    // 新的一場比賽：清掉上一場留下的甩尾胎痕
+    this.skidMarks.reset(world.track);
     this.camInit = false;
     this.camFollowInit = false;
   }
@@ -294,6 +298,7 @@ export class RaceRenderer {
       }
     }
     this.views = [];
+    this.skidMarks.clear();
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -451,6 +456,9 @@ export class RaceRenderer {
       v.blob.rotation.x = -Math.PI / 2 + slopePitch;
       v.blob.visible = v.hiddenNear !== true;
     });
+
+    // 甩尾胎痕：比賽進行中依各椅漂移狀態記錄；結算畫面只保留既有胎痕
+    this.skidMarks.update(this.views, states, mode === 'race' && this.world.phase === 'racing');
 
     // 相機
     const pv = this.views[localIdx];
