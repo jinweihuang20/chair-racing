@@ -43,11 +43,11 @@ export const DRIFT = {
   maxAngle: 0.92,      // 目標滑移角上限（約 53°）
   fullSpeed: 7,        // 達到此速度（m/s）時可維持完整滑移角；更低時依速度比例縮小（連續變化，不是門檻）
   kickWindow: 0.22,    // 先踩腳、隨後在這段時間內按下漂移，也算入彎起漂（秒）
-  yawGain: 6.0,        // 椅子朝向追向「行進方向＋目標滑移角」的速度
+  yawGain: 14.0,       // 椅子朝向追向「行進方向＋目標滑移角」的速度（提高後實際滑移角更貼近目標，車頭更貼向彎內側）
   maxYaw: 4.2,
-  grip: 1.5,           // 漂移中的側向抓地（越小，行進方向越不跟著椅子朝向，側滑越明顯；太小則路徑轉不進彎、容易往彎外拋）
+  grip: 3.6,           // 漂移中的側向抓地（玩家漂移直接使用此值；越大行進方向越跟著朝向彎內側的車頭轉，路徑半徑越小、越不往彎外拋）
   drag: 0.0,           // 漂移中額外的速度損耗
-  slideKeep: 0.85,     // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
+  slideKeep: 1.0,      // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
   exitGrip: 4.5,
   releaseRate: 1.2,    // 漂移中兩腳都沒按（或兩腳同時按住）時，目標滑移角每秒收回的弧度（0.56 → 0.10 約 0.38 秒）
@@ -388,6 +388,8 @@ export class RaceWorld {
     const downhillBoost = this.track.hasElevation ? 1.18 : 1;
 
     // 滾動阻力 + 空氣阻力：不踩的時候椅子會滑行並逐漸變慢
+    // 漂移保留速度用：記錄阻力作用前的總速度（坡度重力已計算在內）
+    const spKeep = Math.hypot(vf, vl);
     const coasting = r.pushL < 0 && r.pushR < 0;
     const roll = st.rollResist * (r.offTrack ? 2.4 : 1) * (inp.brake > 0 ? 1.6 : 1);
     const drag = 0.16 + (r.offTrack ? 1.4 : 0);
@@ -524,7 +526,7 @@ export class RaceWorld {
     // 側向抓地（漂移時降低；放開漂移後逐漸恢復）
     let grip;
     if (drifting) {
-      grip = Math.min(st.driftGrip, DRIFT.grip);
+      grip = DRIFT.grip;
     } else if ((r.driftRecover || 0) > 0) {
       r.driftRecover = Math.max(0, r.driftRecover - dt);
       const u = r.driftRecover / DRIFT.exitTime; // 1 → 0
@@ -555,6 +557,16 @@ export class RaceWorld {
       vl *= 1 - k;
     }
 
+    // 側滑中（未踩煞車、未離開賽道）：補回這一步被空氣阻力、滾動阻力與側向抓地消耗的速度，
+    // 讓漂移期間總速度維持在進入側滑時的速度；不會加速，也不會補到超過速度上限。
+    if (drifting && inp.brake <= 0 && !r.offTrack && spKeep > 0.05) {
+      const spNow = Math.hypot(vf, vl);
+      const target = Math.min(spKeep, Math.max(maxS, 0));
+      if (spNow > 0.05 && spNow < target) {
+        const k = target / spNow;
+        vf *= k; vl *= k;
+      }
+    }
     r.vx = nfx * vf + nrx * vl;
     r.vz = nfz * vf + nrz * vl;
     r.x += r.vx * dt;
