@@ -26,8 +26,28 @@ export const PUSH = {
   turnMax: 3.4,         // 角速度上限（rad/s）
   turnSameFoot: 1.15,   // 連續同一隻腳時轉向稍強
   yawFollow: 2.2,       // 滑行時速度方向逐漸跟上椅子朝向（1/s），放開腳後大致沿新方向前進
-  baseDv: 3.1,     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 };
+// ---- 漂移（賽車遊戲式甩尾，配合雙腳轉向）----
+// 按住漂移（手機「漂移」鍵、空白鍵或 Shift）時踩彎內側的腳：椅尾甩出，進入側滑，椅子朝向比行進方向轉得更多。
+// 漂移中踩同一側（內側）的腳會加大滑移角，踩另一側的腳是反打，縮小滑移角。
+// 放開漂移後恢復抓地，行進方向跟上椅子朝向，沿新方向駛出。
+// 沒有最低速度限制；速度越低，能維持的滑移角自然越小。
+export const DRIFT = {
+  initAngle: 0.36,     // 起漂時的目標滑移角（rad，約 21°）
+  kickAngle: 0.10,     // 漂移中每踩一次內側腳增加的目標滑移角
+  counterAngle: 0.12,  // 每踩一次反打腳減少的目標滑移角
+  minAngle: 0.04,
+  maxAngle: 0.66,      // 目標滑移角上限（約 38°）
+  fullSpeed: 12,       // 達到此速度（m/s）時可維持完整滑移角；更低時依速度比例縮小（連續變化，不是門檻）
+  kickWindow: 0.22,    // 先踩腳、隨後在這段時間內按下漂移，也算入彎起漂（秒）
+  yawGain: 7.0,        // 椅子朝向追向「行進方向＋目標滑移角」的速度
+  maxYaw: 4.2,
+  grip: 1.7,           // 漂移中的側向抓地
+  drag: 0.10,          // 漂移中額外的速度損耗
+  exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
+  exitGrip: 4.5,
+};
+PUSH.baseDv = 3.1;     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
 // 碰撞/撞牆時加到晃動彈簧的速度上限（彈簧 k=60，衝量 1.3 約造成 0.15 弧度的擺幅）
 export const WOBBLE_HIT_MAX = 1.3;
@@ -115,6 +135,9 @@ export class RaceWorld {
       // 踩地狀態（每隻腳：-1 表示閒置，否則為這次踩地經過的秒數）
       pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0, pushPowL: 0, pushPowR: 0,
       prevLeftFoot: 0, prevRightFoot: 0, lastFoot: 0, pushCount: 0, lastPushPower: 0,
+      // 漂移狀態：driftActive 是否正在側滑、driftSide 側滑方向（1 左、-1 右）、driftTarget 目標滑移角
+      driftActive: 0, driftSide: 0, driftTarget: 0, driftRecover: 0, prevDrift: 0,
+      kickSide: 0, kickAge: 99, // 最近一次踩地的方向與經過時間（起漂判定用）
       footTurn: 0, // 最近一次踩地加的角速度方向：1 左腳（畫面往左）、-1 右腳（畫面往右）、0 無
       aiFoot: 0, aiHold: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
@@ -240,6 +263,8 @@ export class RaceWorld {
         const turnScale = clamp(st.turnRate / 2.3, 0.7, 1.3);
         r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * turnScale * (same ? PUSH.turnSameFoot : 1);
         r.footTurn = side;
+        // 記錄這一步的踩地方向（雙腳同時踩則互相抵銷）
+        r.stepKick = (r.stepKick || 0) + side;
         // 雙腳同時踩：每隻腳的力道略減（總和仍比單腳大，但不如交替有效率）
         r['pushPow' + f.key] = Math.max(0.2, power);
         r.pushCount++;
@@ -312,17 +337,106 @@ export class RaceWorld {
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
 
     // 轉向：只由雙腳踩地決定（見 updateFeet 的轉向衝量），沒有另外的方向鍵。
-    // 角速度隨時間衰減；漂移時衰減較慢、轉得更多。倒退時左右相反（像倒車）。
-    const drifting = inp.drift && speed > 6;
-    const turnMul = drifting ? 1.3 : 1;
+    // 角速度隨時間衰減。倒退時左右相反（像倒車）。
     const dir = vf >= -0.2 ? 1 : -1;
-    r.yawRate = (r.yawRate || 0) * Math.exp(-(drifting ? PUSH.turnDriftDamp : PUSH.turnDamp) * dt);
-    r.yawRate = clamp(r.yawRate, -PUSH.turnMax, PUSH.turnMax);
-    if (Math.abs(r.yawRate) < 0.01) r.yawRate = 0;
-    r.heading += r.yawRate * dir * turnMul * dt;
+    // 漂移：按住漂移且往前移動就能側滑，沒有最低速度限制。
+    // AI 不使用新的甩尾模型，維持原本的漂移判定（速度 > 6 m/s 時降低側向抓地、轉向倍率 1.3），AI 行為不變。
+    if (r.isAI) {
+      const drifting = inp.drift && speed > 6;
+      const turnMul = drifting ? 1.3 : 1;
+      r.yawRate = (r.yawRate || 0) * Math.exp(-(drifting ? PUSH.turnDriftDamp : PUSH.turnDamp) * dt);
+      r.yawRate = clamp(r.yawRate, -PUSH.turnMax, PUSH.turnMax);
+      if (Math.abs(r.yawRate) < 0.01) r.yawRate = 0;
+      r.heading += r.yawRate * dir * turnMul * dt;
+      let grip = drifting ? st.driftGrip : st.grip;
+      grip *= surfaceGrip;
+      const nfx = Math.sin(r.heading), nfz = Math.cos(r.heading);
+      const nrx = nfz, nrz = -nfx;
+      const wvx = fx * vf + rx * vl, wvz = fz * vf + rz * vl;
+      vf = wvx * nfx + wvz * nfz;
+      vl = wvx * nrx + wvz * nrz;
+      vl *= Math.exp(-grip * dt);
+      if (coasting && inp.brake <= 0 && vf > 0.5 && !drifting) {
+        const k = 1 - Math.exp(-PUSH.yawFollow * dt);
+        vl *= 1 - k;
+      }
+      r.vx = nfx * vf + nrx * vl;
+      r.vz = nfz * vf + nrz * vl;
+      r.x += r.vx * dt;
+      r.z += r.vz * dt;
+      r.vf = vf; r.vl = vl;
+      r.driftAmount = clamp(Math.abs(vl) / 4, 0, 1);
+      r.steerVis += (clamp((r.yawRate || 0) / 2, -1, 1) - r.steerVis) * Math.min(1, 10 * dt);
+      r.wheelSpin += vf * dt * 8;
+      r.ax = (vf - (r.prevVf || 0)) / dt;
+      r.prevVf = vf;
+      r.stepKick = 0;
+      return;
+    }
+    const driftHeld = !!inp.drift;
+    const driftPressed = driftHeld && !r.prevDrift;
+    r.prevDrift = driftHeld ? 1 : 0;
+    let kick = r.stepKick || 0;
+    r.stepKick = 0;
+    kick = kick > 0 ? 1 : kick < 0 ? -1 : 0;
+    r.kickAge = (r.kickAge ?? 99) + dt;
+    if (kick !== 0) { r.kickSide = kick; r.kickAge = 0; }
+    const movingForward = vf > 0.05;
+    if (!r.driftActive && driftHeld && movingForward) {
+      // 起漂：按住漂移時踩腳，或先踩腳再於短時間內按下漂移
+      let side = kick;
+      if (side === 0 && driftPressed && r.kickSide && r.kickAge <= DRIFT.kickWindow) side = r.kickSide;
+      if (side !== 0) {
+        r.driftActive = 1;
+        r.driftSide = side;
+        r.driftTarget = DRIFT.initAngle;
+        r.driftRecover = 0;
+        r.kickSide = 0;
+      }
+    } else if (r.driftActive && driftHeld && kick !== 0) {
+      // 漂移中：同側腳加大滑移角，反打腳縮小滑移角
+      if (kick === r.driftSide) r.driftTarget = Math.min(DRIFT.maxAngle, r.driftTarget + DRIFT.kickAngle);
+      else r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - DRIFT.counterAngle);
+    }
+    if (r.driftActive && (!driftHeld || !movingForward)) {
+      // 放開漂移（或不再前進）：結束側滑，抓地在 exitTime 內逐漸恢復
+      r.driftActive = 0;
+      r.driftSide = 0;
+      r.driftTarget = 0;
+      r.driftRecover = DRIFT.exitTime;
+    }
+    const drifting = !!r.driftActive;
 
-    // 側向抓地（漂移時降低）
-    let grip = drifting ? st.driftGrip : st.grip;
+    if (drifting) {
+      // 側滑中：讓椅子朝向追向「行進方向 + 側滑方向 × 目標滑移角」，
+      // 所以朝向會比行進方向多轉一個滑移角，反打則把朝向拉回行進方向。
+      const speedNow = Math.hypot(vf, vl);
+      const velH = speedNow > 0.05 ? Math.atan2(r.vx, r.vz) : r.heading;
+      const slip = angDiff(r.heading, velH); // 正值 = 朝向偏在行進方向的左側
+      const scale = clamp(speedNow / DRIFT.fullSpeed, 0, 1);
+      const desired = r.driftSide * r.driftTarget * scale;
+      const yawCmd = clamp((desired - slip) * DRIFT.yawGain, -DRIFT.maxYaw, DRIFT.maxYaw) * dir;
+      r.yawRate = (r.yawRate || 0) * Math.exp(-8 * dt);
+      r.heading += (yawCmd + (r.yawRate || 0) * 0.35 * dir) * dt;
+      vf -= vf * DRIFT.drag * dt;
+    } else {
+      r.yawRate = (r.yawRate || 0) * Math.exp(-PUSH.turnDamp * dt);
+      r.yawRate = clamp(r.yawRate, -PUSH.turnMax, PUSH.turnMax);
+      if (Math.abs(r.yawRate) < 0.01) r.yawRate = 0;
+      r.heading += r.yawRate * dir * dt;
+    }
+
+    // 側向抓地（漂移時降低；放開漂移後逐漸恢復）
+    let grip;
+    if (drifting) {
+      grip = Math.min(st.driftGrip, DRIFT.grip);
+    } else if ((r.driftRecover || 0) > 0) {
+      r.driftRecover = Math.max(0, r.driftRecover - dt);
+      const u = r.driftRecover / DRIFT.exitTime; // 1 → 0
+      grip = st.grip + (Math.min(st.driftGrip, DRIFT.exitGrip) - st.grip) * u;
+    } else {
+      grip = st.grip;
+    }
     grip *= surfaceGrip;
     // 重新以新朝向計算側向速度（轉向會把前進速度轉成側滑）
     const nfx = Math.sin(r.heading), nfz = Math.cos(r.heading);
@@ -599,6 +713,9 @@ export class RaceWorld {
         r.input.leftFoot ? 1 : 0, r.input.rightFoot ? 1 : 0, r2(r.input.brake), r.input.drift ? 1 : 0,
         // 向下相容擴充欄位（供客戶端重播與視覺動態精確對齊）
         r3(r.wobbleV), r3(r.ax), r3(r.prevVf), r.footTurn || 0, r.pushCount || 0,
+        // 漂移狀態（向下相容擴充欄位 51..57，客戶端預測重播需要）
+        r.driftActive ? 1 : 0, r.driftSide || 0, r3(r.driftTarget), r3(r.driftRecover), r.prevDrift ? 1 : 0,
+        r.kickSide || 0, r3(Math.min(r.kickAge ?? 99, 99)),
       ]),
     };
   }
@@ -623,6 +740,15 @@ export class RaceWorld {
       r.prevVf = a[48] || 0;
       r.footTurn = a[49] || 0;
       r.pushCount = a[50] || 0;
+    }
+    if (a.length > 51) {
+      r.driftActive = a[51] ? 1 : 0;
+      r.driftSide = a[52] || 0;
+      r.driftTarget = a[53] || 0;
+      r.driftRecover = a[54] || 0;
+      r.prevDrift = a[55] ? 1 : 0;
+      r.kickSide = a[56] || 0;
+      r.kickAge = a[57] ?? 99;
     }
   }
 
