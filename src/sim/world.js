@@ -383,9 +383,14 @@ export class RaceWorld {
     if (kick !== 0) { r.kickSide = kick; r.kickAge = 0; }
     const movingForward = vf > 0.05;
     if (!r.driftActive && driftHeld && movingForward) {
-      // 起漂：按住漂移時踩腳，或先踩腳再於短時間內按下漂移
+      // 起漂：按住漂移時踩腳；或按下漂移的那一刻左腳／右腳正按住（不論已按住多久），以按住的那隻腳決定方向；
+      // 兩腳同時按住時互相抵銷、不起漂。腳已放開但剛踩過不到 kickWindow 秒，按下漂移仍可起漂。
       let side = kick;
-      if (side === 0 && driftPressed && r.kickSide && r.kickAge <= DRIFT.kickWindow) side = r.kickSide;
+      if (side === 0 && driftPressed) {
+        const heldL = !!inp.leftFoot, heldR = !!inp.rightFoot;
+        if (heldL !== heldR) side = heldL ? 1 : -1;
+        else if (!heldL && !heldR && r.kickSide && r.kickAge <= DRIFT.kickWindow) side = r.kickSide;
+      }
       if (side !== 0) {
         r.driftActive = 1;
         r.driftSide = side;
