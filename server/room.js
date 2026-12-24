@@ -13,6 +13,11 @@ import {
   ROOM_NAME_MAX,
   RECONNECT_GRACE_MS,
   FINISH_GRACE_SEC,
+  CHAT_TEXT_MAX,
+  CHAT_HISTORY_MAX,
+  CHAT_MIN_INTERVAL_MS,
+  CHAT_BURST_MAX,
+  CHAT_BURST_WINDOW_MS,
 } from './config.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -28,6 +33,27 @@ function decodeInput(raw) {
 function isNewerSeq(seq, prev) {
   return seq > prev || (prev - seq > 10000);
 }
+// 快速短句／表情（客戶端只送 id，內容由伺服器決定）
+export const CHAT_QUICK = {
+  cheer: { text: '加油！', emoji: '💪' },
+  nice: { text: '好車！', emoji: '🏎️' },
+  wait: { text: '等等我', emoji: '✋' },
+  gg: { text: '謝謝大家，下次再來！', emoji: '🙏' },
+  wave: { text: '揮手', emoji: '👋' },
+  like: { text: '比讚', emoji: '👍' },
+};
+
+export function sanitizeChatText(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(CONTROL_RE, '')
+    .replace(/[\r\n\t\u2028\u2029]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return [...cleaned].slice(0, CHAT_TEXT_MAX).join('');
+}
+
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu;
 
 export function generateRoomCode(existingCodes) {
@@ -68,6 +94,9 @@ export class GameRoom {
     this.createdAt = Date.now();
     this.tickCounter = 0;
     this.lastStandings = null;
+    // 房間聊天紀錄（玩家訊息＋系統通知），保留最近 CHAT_HISTORY_MAX 則
+    this.chatLog = [];
+    this.chatSeq = 0;
     this.onChange = onChange;
     this.onEmpty = onEmpty;
 
@@ -134,7 +163,7 @@ export class GameRoom {
       return { ok: false, code: 'DUPLICATE_NAME', message: `此房間已有相同遊戲 ID「${info.name}」，請更換後再加入` };
     }
     const slot = this.addPlayerInternal(info, false);
-    this.broadcast({ type: 'player_notice', code: 'JOIN', text: `${slot.name} 加入了房間` }, slot.id);
+    this.broadcastNotice('JOIN', `${slot.name} 加入了房間`, slot.id);
     this.broadcastRoomState();
     this.onChange?.();
     return { ok: true, player: slot };
@@ -163,7 +192,7 @@ export class GameRoom {
       }
     }
 
-    this.broadcast({ type: 'player_notice', code: 'RECONNECT', text: `${slot.name} 已重新連線` }, slot.id);
+    this.broadcastNotice('RECONNECT', `${slot.name} 已重新連線`, slot.id);
     this.sendTo(slot, {
       type: 'room_joined',
       code: this.code,
@@ -172,6 +201,7 @@ export class GameRoom {
       reconnected: true,
       room: this.toPublicState(),
     });
+    this.sendChatHistory(slot);
     if (this.phase === 'racing' && this.world && this.raceConfig) {
       this.sendTo(slot, {
         type: 'race_start',
@@ -210,9 +240,9 @@ export class GameRoom {
         r.isAI = true;
         r.disconnected = true;
       }
-      this.broadcast({ type: 'player_notice', code: 'DISCONNECT', text: `${slot.name} 暫時離線，由 AI 暫代駕駛` });
+      this.broadcastNotice('DISCONNECT', `${slot.name} 暫時離線，由 AI 暫代駕駛`);
     } else {
-      this.broadcast({ type: 'player_notice', code: 'DISCONNECT', text: `${slot.name} 暫時斷線` });
+      this.broadcastNotice('DISCONNECT', `${slot.name} 暫時斷線`);
     }
 
     // 全部斷線且在非比賽中，等寬限時間後再移除（或立即讓位檢查在 sweep 中處理）
@@ -249,7 +279,7 @@ export class GameRoom {
     }
 
     if (reason === 'LEAVE') {
-      this.broadcast({ type: 'player_notice', code: 'LEAVE', text: `${removed.name} 離開了房間` });
+      this.broadcastNotice('LEAVE', `${removed.name} 離開了房間`);
     }
     this.broadcastRoomState();
     this.onChange?.();
@@ -261,7 +291,7 @@ export class GameRoom {
     if (!candidate) return;
     candidate.isHost = true;
     candidate.ready = true;
-    this.broadcast({ type: 'player_notice', code: 'HOST_CHANGE', text: `房主已移交給 ${candidate.name}` });
+    this.broadcastNotice('HOST_CHANGE', `房主已移交給 ${candidate.name}`);
   }
 
   sweepDisconnected(now) {
@@ -310,7 +340,7 @@ export class GameRoom {
         const old = slot.name;
         slot.name = name;
         slot.nameKey = key;
-        this.broadcast({ type: 'player_notice', code: 'RENAME', text: `${old} 更名為 ${name}` });
+        this.broadcastNotice('RENAME', `${old} 更名為 ${name}`);
         changed = true;
       }
     }
@@ -570,6 +600,61 @@ export class GameRoom {
     this.pendingEvents = [];
     this.touch();
     this.onChange?.();
+  }
+
+  // ---------- 房間聊天 ----------
+  pushChatEntry(entry) {
+    entry.id = ++this.chatSeq;
+    entry.ts = Date.now();
+    this.chatLog.push(entry);
+    if (this.chatLog.length > CHAT_HISTORY_MAX) this.chatLog.splice(0, this.chatLog.length - CHAT_HISTORY_MAX);
+    return entry;
+  }
+
+  // 系統通知：照舊送 player_notice（舊版客戶端相容），同時寫入聊天紀錄並以 chat_message 廣播給房內所有人
+  broadcastNotice(code, text, excludePlayerId = null) {
+    this.broadcast({ type: 'player_notice', code, text }, excludePlayerId);
+    const entry = this.pushChatEntry({ kind: 'system', code, text });
+    this.broadcast({ type: 'chat_message', message: entry });
+  }
+
+  sendChatHistory(slot) {
+    this.sendTo(slot, { type: 'chat_history', code: this.code, messages: this.chatLog.slice() });
+  }
+
+  handleChat(playerId, msg) {
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot) return { ok: false, code: 'NOT_IN_ROOM', message: '你不在任何房間中' };
+    let text = '';
+    let quick = null;
+    if (typeof msg.quick === 'string' && msg.quick) {
+      quick = CHAT_QUICK[msg.quick];
+      if (!quick) return { ok: false, code: 'CHAT_INVALID', message: '不支援的快速訊息' };
+      text = quick.text;
+    } else {
+      if (typeof msg.text !== 'string') return { ok: false, code: 'CHAT_EMPTY', message: '訊息不可為空白' };
+      text = sanitizeChatText(msg.text);
+      if (!text) return { ok: false, code: 'CHAT_EMPTY', message: '訊息不可為空白' };
+    }
+    const now = Date.now();
+    if (!slot.chatTimes) slot.chatTimes = [];
+    slot.chatTimes = slot.chatTimes.filter((t) => now - t < CHAT_BURST_WINDOW_MS);
+    const last = slot.chatTimes[slot.chatTimes.length - 1] || 0;
+    if (now - last < CHAT_MIN_INTERVAL_MS || slot.chatTimes.length >= CHAT_BURST_MAX) {
+      return { ok: false, code: 'CHAT_RATE_LIMIT', message: '發言太快了，請稍候再送' };
+    }
+    slot.chatTimes.push(now);
+    const entry = this.pushChatEntry({
+      kind: quick ? 'quick' : 'text',
+      playerId: slot.id,
+      name: slot.name,
+      text,
+      ...(quick ? { quick: msg.quick, emoji: quick.emoji || '' } : {}),
+    });
+    this.touch();
+    // 只轉給同一個房間的玩家（含發送者本人，作為送達確認）
+    this.broadcast({ type: 'chat_message', message: entry });
+    return { ok: true, entry };
   }
 
   toSummary() {

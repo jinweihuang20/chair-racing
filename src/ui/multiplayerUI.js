@@ -4,6 +4,7 @@ import { CHAIR_TYPES, RIDERS, TITLES } from '../sim/chairs.js';
 import { validatePlayerId, suggestPlayerId, PLAYER_ID_MIN, PLAYER_ID_MAX } from '../sim/playerId.js';
 import { DEFAULT_SERVER_URL, getServerUrl, setServerUrlOverride } from '../net/serverConfig.js';
 import { ICONS, TRACK_ENV_LABEL } from './icons.js';
+import { LOBBY_CHAT_HTML } from './chatUI.js';
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => (
@@ -140,6 +141,7 @@ export const MP_OVERLAY_HTML = `
           </div>
         </div>
       </div>
+      ${LOBBY_CHAT_HTML}
       <div class="lobby-actions">
         <button class="btn primary main-cta" id="btnLobbyMain" type="button">${ICONS.play}<span>開始比賽</span></button>
         <div class="lobby-actions-row">

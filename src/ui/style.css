@@ -1611,3 +1611,182 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
   -webkit-mask-image: radial-gradient(ellipse 42% 40% at 50% 48%, transparent 45%, rgba(0, 0, 0, 0.35) 72%, #000 100%);
   mask-image: radial-gradient(ellipse 42% 40% at 50% 48%, transparent 45%, rgba(0, 0, 0, 0.35) 72%, #000 100%);
 }
+
+/* ========== 多人房間聊天 ========== */
+:root { --kb: 0px; }
+body.chat-typing #app { bottom: auto; height: var(--app-h, 100%); }
+body.chat-typing canvas { height: var(--app-h, 100%) !important; }
+
+.chat-head {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 900; color: #e2e8f0;
+}
+.chat-head-title { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); letter-spacing: 0.04em; }
+.chat-head-title svg { width: 14px; height: 14px; }
+.chat-hint { margin-left: auto; font-size: 10.5px; font-weight: 700; color: var(--muted); }
+.chat-close {
+  width: 26px; height: 26px; border-radius: 5px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,0.08); border: 1px solid var(--line); color: #e2e8f0;
+}
+.chat-close svg { width: 13px; height: 13px; }
+
+.chat-log {
+  display: flex; flex-direction: column; gap: 4px;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 8px;
+  background: rgba(6,9,14,0.55); border: 1px solid var(--line); border-radius: 6px;
+  font-size: 12.5px; line-height: 1.4;
+}
+.chat-empty { color: var(--muted); font-size: 11.5px; text-align: center; padding: 8px 4px; }
+.chat-msg { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; word-break: break-word; overflow-wrap: anywhere; }
+.chat-name { flex-shrink: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 900; color: #9fd3ff; }
+.chat-name::after { content: '：'; color: var(--muted); font-weight: 700; }
+.chat-msg.me .chat-name { color: #fde68a; }
+.chat-text { flex: 1 1 auto; min-width: 0; color: #eef2f7; white-space: pre-wrap; }
+.chat-msg.quick .chat-text {
+  flex: 0 1 auto; padding: 0 7px; border-radius: 9px;
+  background: rgba(103,212,255,0.14); border: 1px solid rgba(103,212,255,0.35); color: #d8f3ff; font-weight: 800;
+}
+.chat-msg.system { justify-content: center; }
+.chat-sys-text {
+  padding: 1px 8px; border-radius: 9px; font-size: 11px; font-weight: 700;
+  color: #b9c3d1; background: rgba(148,163,184,0.12); border: 1px dashed rgba(148,163,184,0.35);
+  text-align: center;
+}
+
+.chat-quick { display: flex; flex-wrap: wrap; gap: 5px; padding: 1px 0 2px; }
+.chat-quick::-webkit-scrollbar { display: none; }
+.chat-quick-btn {
+  flex: 0 0 auto; padding: 4px 9px; border-radius: 12px; min-height: 28px;
+  font-size: 12px; font-weight: 800; white-space: nowrap;
+  background: rgba(255,255,255,0.07); border: 1px solid var(--line); color: #e2e8f0;
+}
+.chat-quick-btn:active { background: rgba(240,184,64,0.22); border-color: var(--accent-line); }
+.chat-quick-btn:disabled, .chat-send:disabled { opacity: 0.45; }
+
+.chat-form { display: flex; gap: 6px; align-items: center; }
+.chat-input {
+  flex: 1 1 auto; min-width: 0; min-height: 36px;
+  padding: 6px 10px; border-radius: 6px;
+  font: inherit; font-size: 16px; /* 16px 避免 iPhone 聚焦時自動放大 */
+  color: var(--text); background: rgba(255,255,255,0.07); border: 1px solid var(--line-bright);
+  outline: none;
+}
+.chat-input:focus { border-color: var(--accent); }
+.chat-input:disabled { opacity: 0.6; }
+.chat-send {
+  flex: 0 0 auto; width: 40px; height: 36px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #f8cc5c, #d48e1a); color: #161004;
+}
+.chat-send svg { width: 18px; height: 18px; }
+
+/* 等候室聊天區 */
+#lobbyChat { flex: 0 0 auto; }
+.lobby-chat {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 0 10px 2px; padding: 8px 9px 9px;
+  border-top: 1px solid var(--line);
+  background: rgba(255,255,255,0.035); border: 1px solid var(--line); border-radius: 7px;
+}
+.lobby-chat .chat-log { height: 118px; }
+.lobby-chat.chat-disabled { opacity: 0.8; }
+
+/* 比賽中／結算畫面聊天浮窗（放在左上名次卡下方，不遮住左右腳踏板） */
+.race-chat {
+  position: fixed; z-index: 11;
+  left: var(--safe-l); top: auto; bottom: calc(var(--safe-b) + 146px);
+  width: min(280px, 40vw);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  pointer-events: none;
+}
+.race-chat > * { pointer-events: auto; }
+.race-chat-feed {
+  display: flex; flex-direction: column; gap: 3px; width: 100%;
+  pointer-events: none !important;
+}
+.race-chat-feed .feed-line {
+  align-self: flex-start; max-width: 100%;
+  padding: 3px 8px; border-radius: 6px;
+  background: rgba(8,11,16,0.66); border: 1px solid rgba(255,255,255,0.08);
+  font-size: 12px; line-height: 1.35;
+  transition: opacity .4s ease;
+}
+.race-chat-feed .feed-line.system { align-self: flex-start; }
+.race-chat-feed .feed-line.fade { opacity: 0; }
+.race-chat-toggle {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; min-height: 30px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--line-bright);
+  font-size: 12px; font-weight: 900; color: #e2e8f0;
+}
+.race-chat-toggle svg { width: 14px; height: 14px; color: var(--accent); }
+.race-chat-badge {
+  position: absolute; top: -6px; right: -7px; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: 9px; background: #e84545; color: #fff; font-size: 10px; font-style: normal; font-weight: 900;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.race-chat-panel {
+  width: min(320px, 46vw);
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 9px 9px;
+  background: rgba(10,13,19,0.92); border: 1px solid var(--line-bright); border-top: 3px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 14px 36px rgba(0,0,0,0.5);
+}
+.race-chat-panel .chat-log { height: 150px; }
+.race-chat[data-mode="results"] { top: calc(var(--safe-t) + 8px); }
+.race-chat[data-mode="results"] .race-chat-panel .chat-log { height: 120px; }
+
+/* 比賽中允許聊天紀錄捲動、輸入框操作（其餘區域仍關閉手勢） */
+body.playing .race-chat .chat-log, body.playing .lobby-chat .chat-log { touch-action: pan-y; }
+body.playing .race-chat .chat-quick, body.playing .lobby-chat .chat-quick { touch-action: pan-x; }
+body.playing .race-chat button, body.playing .race-chat input { touch-action: manipulation; }
+
+/* 手機直向 */
+@media (max-width: 760px) and (orientation: portrait) {
+  /* 直向手機：房間面板加高，讓選手列表與聊天區同時看得到 */
+  #mpLobby .lobby-panel { max-height: 76dvh; }
+  .lobby-chat { gap: 5px; padding: 6px 8px 7px; }
+  .lobby-chat .chat-log { height: 76px; }
+  .lobby-chat .chat-quick { gap: 4px; }
+  .lobby-chat .chat-quick-btn { padding: 3px 8px; min-height: 26px; font-size: 11.5px; }
+  .race-chat { top: calc(var(--safe-t) + 70px); width: min(250px, 66vw); }
+  .race-chat-panel { width: min(300px, calc(100vw - 24px)); }
+  .race-chat-panel .chat-log { height: 120px; }
+  /* 鍵盤彈出時，展開的聊天面板貼在鍵盤上方 */
+  body.kb-open .race-chat.open { top: auto; bottom: calc(var(--kb) + 8px); }
+  body.kb-open #mpLobby .lobby-panel { transform: translateY(calc(-1 * var(--kb))); }
+}
+/* 手機橫向（矮螢幕） */
+@media (max-height: 520px) and (orientation: landscape) {
+  .lobby-chat .chat-log { height: 44px; padding: 4px 8px; }
+  .lobby-chat { gap: 4px; padding: 5px 8px 6px; }
+  .lobby-chat .chat-quick { gap: 4px; }
+  .lobby-chat .chat-quick-btn { padding: 2px 8px; min-height: 24px; font-size: 11.5px; }
+  .lobby-chat .chat-input { min-height: 32px; }
+  .lobby-chat .chat-send { height: 32px; }
+  .race-chat { top: calc(var(--safe-t) + 62px); left: calc(var(--safe-l) + 0px); width: min(250px, 36vw); }
+  .race-chat-panel { width: min(300px, 44vw); }
+  .race-chat-panel .chat-log { height: 72px; }
+  .race-chat[data-mode="results"] { top: calc(var(--safe-t) + 6px); }
+  body.kb-open .race-chat.open { top: calc(var(--safe-t) + 4px); }
+  body.kb-open .race-chat.open .chat-log { height: 52px; }
+  body.kb-open #mpLobby .lobby-chat .chat-log { height: 48px; }
+}
+
+/* 手機橫向等候室：聊天區放在左側預覽區下方，右側面板保留選手列表與設定 */
+@media (max-height: 520px) and (orientation: landscape) {
+  #mpLobby > #lobbyChat {
+    position: absolute; z-index: 3;
+    left: var(--safe-l); bottom: var(--safe-b);
+    width: min(380px, calc(54vw - 20px));
+    margin: 0; border-top: 1px solid var(--line);
+    background: rgba(10,13,19,0.86);
+    border-radius: 8px;
+  }
+  #mpLobby > #lobbyChat .chat-log { height: 62px; }
+}

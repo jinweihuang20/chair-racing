@@ -24,6 +24,7 @@ import {
 import { validatePlayerId } from './sim/playerId.js';
 import { MultiplayerClient } from './net/MultiplayerClient.js';
 import { MP_OVERLAY_HTML, createMultiplayerUI, esc } from './ui/multiplayerUI.js';
+import { RACE_CHAT_HTML, createChatUI, isTypingTarget } from './ui/chatUI.js';
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -238,6 +239,7 @@ app.innerHTML = `
   </div>
 
   ${MP_OVERLAY_HTML}
+  ${RACE_CHAT_HTML}
   <div class="toast hidden" id="toast">${ICONS.check}<span id="toastText"></span></div>
 `;
 
@@ -298,14 +300,21 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
 const raceRenderer = new RaceRenderer(renderer, scene, camera);
 raceRenderer.baseFov = 62;
 
+let lastResizeW = 0;
+let lastResizeH = 0;
 function resize() {
   const w = innerWidth, h = innerHeight;
+  // 手機聊天打字時若瀏覽器因鍵盤縮小視窗，維持原本畫面尺寸，避免版面跟著跳動
+  if (document.body.classList.contains('chat-typing') && w === lastResizeW && h < lastResizeH - 80) return;
   const maxPR = isTouch ? 1.5 : 2;
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, maxPR));
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   raceRenderer.portrait = w / h < 1;
+  lastResizeW = w;
+  lastResizeH = h;
+  document.documentElement.style.setProperty('--app-h', h + 'px');
 }
 addEventListener('resize', resize);
 resize();
@@ -371,6 +380,18 @@ function showToast(text) {
   el.style.animation = '';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+}
+
+// 多人房間聊天（單人模式不會顯示）
+const chatUI = createChatUI({ $, client: mpClient, showToast, getAppState: () => state });
+function syncChatMode(id) {
+  if (!chatUI) return;
+  if (!mpClient.roomCode) { chatUI.setMode('none'); return; }
+  if (id === 'mpLobby') chatUI.setMode('lobby');
+  else if (id === 'race' && isMultiplayerRace) chatUI.setMode('race');
+  else if (id === 'results' && isMultiplayerRace) chatUI.setMode('results');
+  else if (id === 'pause' && isMultiplayerRace) { /* 暫停面板時維持比賽聊天顯示狀態 */ }
+  else chatUI.setMode('none');
 }
 
 const mpUI = createMultiplayerUI({
@@ -593,6 +614,7 @@ function show(id) {
     $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
   }
   if (id !== 'race' && raceRenderer.speedFxEl) raceRenderer.speedFxEl.style.opacity = '0';
+  syncChatMode(id);
 }
 
 // ---------- 鏡頭角度按鈕 ----------
@@ -1830,6 +1852,7 @@ function togglePause(force) {
   $('touch').classList.toggle('show', isTouch && !paused);
 }
 controls.onAnyKey = (code) => {
+  if (isTypingTarget(document.activeElement)) return;
   if (code === 'Escape' || code === 'KeyP') togglePause();
   if (code === 'Enter' && state === 'results') handleResultsAgain();
 };

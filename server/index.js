@@ -10,6 +10,7 @@ import {
   HOST,
   PROTOCOL_VERSION,
   SERVER_VERSION,
+  SERVER_FEATURES,
   TICK_RATE,
   HEARTBEAT_MS,
   HEARTBEAT_TIMEOUT_MS,
@@ -119,6 +120,7 @@ function createNewRoom({ ws, name, custom, trackId, direction, laps, maxPlayers,
     token: slot.token,
     room: room.toPublicState(),
   });
+  room.sendChatHistory(slot);
   return { ok: true, room, player: slot };
 }
 
@@ -225,6 +227,7 @@ wss.on('connection', (ws) => {
     type: 'welcome',
     serverVersion: SERVER_VERSION,
     protocolVersion: PROTOCOL_VERSION,
+    features: SERVER_FEATURES,
     serverTime: Date.now(),
   });
 
@@ -308,6 +311,7 @@ wss.on('connection', (ws) => {
           token: res.player.token,
           room: room.toPublicState(),
         });
+        room.sendChatHistory(res.player);
         break;
       }
 
@@ -339,6 +343,7 @@ wss.on('connection', (ws) => {
               quickJoined: true,
               room: target.toPublicState(),
             });
+            target.sendChatHistory(res.player);
             break;
           }
         }
@@ -427,6 +432,14 @@ wss.on('connection', (ws) => {
         if (!room) return;
         const res = room.returnToLobby(ws.playerId);
         if (!res.ok) return sendError(ws, res.code, res.message);
+        break;
+      }
+
+      case 'chat': {
+        const room = rooms.get(ws.roomCode);
+        if (!room || !ws.playerId) return sendError(ws, 'NOT_IN_ROOM', '你不在任何房間中');
+        const res = room.handleChat(ws.playerId, msg);
+        if (!res.ok && res.code !== 'CHAT_EMPTY') sendError(ws, res.code, res.message);
         break;
       }
 

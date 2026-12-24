@@ -4,6 +4,12 @@ import { emptyInput } from '../sim/inputs.js';
 //       一下踩一次，左右交替踩大致直走並加速；重複同一隻腳就往那邊轉。
 //       ↓ / S 煞車，空白鍵 / Shift 漂移。方向鍵與 A/D 不再轉向。
 // 觸控：左下「左腳」、右下「右腳」，另有「煞車」「漂移」。
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+}
+
 export class Controls {
   constructor(touchRoot) {
     this.keys = new Set();
@@ -12,11 +18,15 @@ export class Controls {
     this.enabled = true;
     this.onAnyKey = null;
     window.addEventListener('keydown', (e) => {
+      // 聊天輸入框打字時不記錄按鍵，避免打字觸發踩腳、煞車或漂移
+      if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       this.keys.add(e.code);
       if (this.onAnyKey) this.onAnyKey(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    // 開始在輸入框打字時清掉已按下的遊戲按鍵
+    window.addEventListener('focusin', (e) => { if (isTypingTarget(e.target)) this.keys.clear(); });
     window.addEventListener('blur', () => { this.keys.clear(); for (const k in this.touch) this.touch[k] = false; });
     if (touchRoot) this.bindTouch(touchRoot);
   }
@@ -37,6 +47,7 @@ export class Controls {
 
   getInput() {
     if (!this.enabled) return emptyInput();
+    if (isTypingTarget(document.activeElement)) return emptyInput();
     const k = this.keys, t = this.touch;
     const inp = emptyInput();
     inp.leftFoot = (k.has('KeyQ') || k.has('KeyZ') || t.leftFoot) ? 1 : 0;
