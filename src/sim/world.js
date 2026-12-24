@@ -25,6 +25,7 @@ export const PUSH = {
   turnDriftDamp: 2.3,   // 漂移時衰減較慢，轉得更多
   turnMax: 3.4,         // 角速度上限（rad/s）
   turnSameFoot: 1.15,   // 連續同一隻腳時轉向稍強
+  playerTurnMul: 0.5,   // 玩家（含阿殘）每次踩地的轉向衝量倍率：turnKick 1.3 × 0.5，單踩一腳約由 30 度降為 15 度；AI 不套用
   yawFollow: 2.2,       // 滑行時速度方向逐漸跟上椅子朝向（1/s），放開腳後大致沿新方向前進
 };
 // ---- 漂移（賽車遊戲式甩尾，配合雙腳轉向）----
@@ -279,7 +280,7 @@ export class RaceWorld {
           // 所以左腳給 +1（畫面上往玩家左邊）、右腳給 -1（畫面上往玩家右邊）。
           const side = f.key === 'L' ? 1 : -1;
           const turnScale = clamp(st.turnRate / 2.3, 0.7, 1.3);
-          r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * turnScale * (same ? PUSH.turnSameFoot : 1);
+          r.yawRate = (r.yawRate || 0) + side * PUSH.turnKick * (r.isAI ? 1 : PUSH.playerTurnMul) * turnScale * (same ? PUSH.turnSameFoot : 1);
           r.footTurn = side;
           // 記錄這一步的踩地方向（雙腳同時踩則互相抵銷）
           r.stepKick = (r.stepKick || 0) + side;
