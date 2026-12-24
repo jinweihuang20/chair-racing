@@ -388,6 +388,14 @@ let envPrepared = false;
 let showChair = null;
 let lobbyGroup = null;
 let lobbyLineupKey = '';
+// 等候室排隊展示的世代：每次離開等候室（開始比賽、回選單、進車庫等）就加一。
+// 非同步的等候室流程若在等待期間被較新的流程取代，醒來後不可再把 state 改回 mpLobby、也不可重建排隊展示，
+// 否則比賽開始後場景裡會留下一個面向鏡頭、不會動、掛著自己名字的等候室展示模型。
+let lobbyEpoch = 0;
+function invalidateLobbyLineup() {
+  lobbyEpoch++;
+  clearLobbyLineup();
+}
 let isMultiplayerRace = false;
 let activeLocalPlayerId = 'player';
 let garageReturnTo = 'menu';
@@ -520,7 +528,7 @@ const mpUI = createMultiplayerUI({
   },
   onLeftToHub() {
     isMultiplayerRace = false;
-    clearLobbyLineup();
+    invalidateLobbyLineup();
     cancelRaceEntry();
     endRace();
     goMpHub();
@@ -1817,6 +1825,7 @@ function clearLobbyLineup() {
 
 function buildLobbyLineup(room) {
   if (!room || !showTrack) return;
+  if (state !== 'mpLobby') return; // 不在等候室就不建立排隊展示
   const key = room.players.map((p) => `${p.id}:${p.name}:${JSON.stringify(p.custom)}:${p.connected ? 1 : 0}`).join('|');
   if (lobbyLineupKey === key && lobbyGroup) return;
   clearLobbyLineup();
@@ -1989,8 +1998,11 @@ async function syncLobbyEnvironmentAndLineup(room) {
     foregroundTrack = room.trackId;
     let showedLoader = false;
     try {
+      const epoch = lobbyEpoch;
       await withEnvLock(async () => {
+        if (epoch !== lobbyEpoch || state !== 'mpLobby') return; // 等待期間已離開等候室
         showedLoader = await ensureEnvironment(room.trackId, room.direction);
+        if (epoch !== lobbyEpoch || state !== 'mpLobby') return;
         if (showChair) showChair.visible = false;
         buildLobbyLineup(room);
         poseLobbyScene();
@@ -2009,7 +2021,7 @@ async function syncLobbyEnvironmentAndLineup(room) {
 async function goMpHub() {
   previewLock = null;
   manualOrbitActive = false;
-  clearLobbyLineup();
+  invalidateLobbyLineup();
   state = 'mpHub';
   cancelRaceEntry();
   endRace();
@@ -2032,14 +2044,25 @@ async function goMpLobby(room) {
   const needLoader = !isEnvPreloaded(envIdFor(room.trackId, room.direction));
   if (needLoader) showLoading();
   const token = loadingToken;
+  const epoch = lobbyEpoch;
   try {
     await withEnvLock(async () => {
+      if (epoch !== lobbyEpoch) {
+        // 等待期間已開始比賽或離開房間：不要回到等候室，也不要重建排隊展示
+        if (needLoader && token === loadingToken) hideLoading();
+        return;
+      }
       preparing = true;
       state = 'mpLobby';
       isMultiplayerRace = false;
       cancelRaceEntry();
       endRace();
       await ensureEnvironment(room.trackId, room.direction, { showLoader: false });
+      if (epoch !== lobbyEpoch) {
+        preparing = false;
+        if (needLoader && token === loadingToken) hideLoading();
+        return;
+      }
       if (showChair) showChair.visible = false;
       buildLobbyLineup(room);
       mpUI.renderLobby();
@@ -2068,7 +2091,7 @@ async function startMultiplayerRace(msg) {
   mpUI.exitHub();
   previewLock = null;
   manualOrbitActive = false;
-  clearLobbyLineup();
+  invalidateLobbyLineup();
   foregroundWaiting++;
   foregroundTrack = config.trackId;
   const targetEid = envIdFor(config.trackId, config.direction);
@@ -2080,6 +2103,9 @@ async function startMultiplayerRace(msg) {
   await paintLoadingScreen();
   try {
     await withEnvLock(async () => {
+      // 伺服器在 race_start 之後緊接著送 room_state；若當時還停在等候室狀態，會把排隊展示建回來。
+      // 這裡再清一次，確保比賽場景不會留下等候室的展示模型。
+      invalidateLobbyLineup();
       preparing = true;
       state = 'race';
       isMultiplayerRace = true;
@@ -2161,7 +2187,7 @@ async function goMenu() {
 }
 async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   mpUI.exitHub();
-  clearLobbyLineup();
+  invalidateLobbyLineup();
   isMultiplayerRace = false;
   activeLocalPlayerId = 'player';
   garageReturnTo = 'menu';
@@ -2197,7 +2223,7 @@ async function goGarage() {
 }
 async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) {
   mpUI.exitHub();
-  clearLobbyLineup();
+  invalidateLobbyLineup();
   preparing = true;
   state = 'garage';
   cancelRaceEntry();
@@ -2238,7 +2264,7 @@ async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
   mpClient.abandonReconnect();
   mpUI.clearRoom();
   mpUI.exitHub();
-  clearLobbyLineup();
+  invalidateLobbyLineup();
   isMultiplayerRace = false;
   activeLocalPlayerId = 'player';
   lastRaceTrackId = save.trackId;
