@@ -17,11 +17,13 @@ export class LocalSession {
 
   submitLocalInput(input) { this.pendingInput = input; }
 
-  update(frameDt) {
+  update(frameDt, onBeforeStep = null) {
     if (!this.running) return;
     this.accumulator += Math.min(frameDt, 0.25);
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < this.maxStepsPerFrame) {
+      // 在每個固定模擬步前保存 prev，確保一次跑 0 步或多步時步間內插基準都不會錯位
+      if (onBeforeStep) onBeforeStep();
       const inputs = {};
       if (this.pendingInput) inputs[this.localPlayerId] = this.pendingInput;
       const ev = this.world.step(inputs);

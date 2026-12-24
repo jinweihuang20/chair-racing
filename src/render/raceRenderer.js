@@ -7,6 +7,21 @@ import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
+// 等速移動目標的連續時間指數追蹤：在變動幀長 dt 下保持穩態落後距離恆定（避免 33ms/50ms 幀時相機與椅子前後拉扯）
+function smoothFollowVec(cur, prevTarget, target, k, dt) {
+  if (dt <= 0) return;
+  const kdt = k * dt;
+  const e = Math.exp(-kdt);
+  const dx = target.x - prevTarget.x, dy = target.y - prevTarget.y, dz = target.z - prevTarget.z;
+  if (dx * dx + dy * dy + dz * dz > 25 || kdt < 1e-4) {
+    cur.lerp(target, 1 - e);
+    return;
+  }
+  const c = (1 - e) / kdt;
+  cur.x = target.x + (cur.x - prevTarget.x) * e - dx * c;
+  cur.y = target.y + (cur.y - prevTarget.y) * e - dy * c;
+  cur.z = target.z + (cur.z - prevTarget.z) * e - dz * c;
+}
 const _floorN = new THREE.Vector3();
 const _floorPlane = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0 };
 function lerpAngle(a, b, t) {
@@ -68,7 +83,10 @@ export class RaceRenderer {
     this.envGroup = null;
     this.camPos = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
+    this.camDesiredPrev = new THREE.Vector3();
+    this.camLookPrev = new THREE.Vector3();
     this.camInit = false;
+    this.camFollowInit = false;
     this.shake = 0;
     this.time = 0;
     this.victoryTime = 0;
@@ -196,6 +214,7 @@ export class RaceRenderer {
     }
     this.addRacers(world);
     this.camInit = false;
+    this.camFollowInit = false;
   }
 
   async buildEnv(world, shadows) {
@@ -254,6 +273,7 @@ export class RaceRenderer {
       this.views.push({ r, model, blob, nameplate, prev: null, casterAngle: r.heading });
     }
     this.camInit = false;
+    this.camFollowInit = false;
   }
 
   localViewIndex() {
@@ -290,7 +310,16 @@ export class RaceRenderer {
   snapshot() {
     for (const v of this.views) {
       const r = v.r;
-      v.prev = { x: r.x, z: r.z, heading: r.heading };
+      if (!v.prev) {
+        v.prev = {
+          x: r.x, z: r.z, heading: r.heading,
+          lean: r.lean || 0, pitch: r.pitch || 0, wobble: r.wobble || 0, seatSpin: r.seatSpin || 0,
+        };
+      } else {
+        v.prev.x = r.x; v.prev.z = r.z; v.prev.heading = r.heading;
+        v.prev.lean = r.lean || 0; v.prev.pitch = r.pitch || 0;
+        v.prev.wobble = r.wobble || 0; v.prev.seatSpin = r.seatSpin || 0;
+      }
     }
   }
 
@@ -361,10 +390,11 @@ export class RaceRenderer {
         ud.lean.rotation.z = 0;
         ud.lean.rotation.x = 0;
         const swayK = ud.swayFactor ?? 1;
-        const lean = r.lean + (off?.lean || 0);
-        const pitch = r.pitch + (off?.pitch || 0);
-        const wobble = r.wobble + (off?.wobble || 0);
-        const seatSpin = r.seatSpin + (off?.seatSpin || 0);
+        const interpPrev = v.prev && alpha < 1 && mode !== 'results';
+        const lean = (interpPrev ? lerp(v.prev.lean, r.lean, alpha) : r.lean) + (off?.lean || 0);
+        const pitch = (interpPrev ? lerp(v.prev.pitch, r.pitch, alpha) : r.pitch) + (off?.pitch || 0);
+        const wobble = (interpPrev ? lerp(v.prev.wobble, r.wobble, alpha) : r.wobble) + (off?.wobble || 0);
+        const seatSpin = (interpPrev ? lerp(v.prev.seatSpin, r.seatSpin, alpha) : r.seatSpin) + (off?.seatSpin || 0);
         if (ud.sway) {
           ud.sway.rotation.z = -(lean + wobble) * swayK;
           ud.sway.rotation.x = -(pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
@@ -441,6 +471,7 @@ export class RaceRenderer {
       const look = new THREE.Vector3(ps.x, lookY + rgy, ps.z);
       this.camPos.lerp(desired, 1 - Math.exp(-dt * 4.5));
       this.camLook.lerp(look, 1 - Math.exp(-dt * 5.0));
+      this.camFollowInit = false;
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
       this.camera.fov = lerp(this.camera.fov, 54, 1 - Math.exp(-dt * 3));
@@ -459,10 +490,18 @@ export class RaceRenderer {
       const desired = new THREE.Vector3(ps.x - fx * back, height + camY, ps.z - fz * back);
       const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 7, 0.3 + lookY2, ps.z + Math.cos(ps.h) * 7);
       if (!this.camInit) {
-        this.camPos.copy(desired); this.camLook.copy(look); this.camInit = true;
-      } else {
+        this.camPos.copy(desired); this.camLook.copy(look);
+        this.camDesiredPrev.copy(desired); this.camLookPrev.copy(look);
+        this.camInit = true; this.camFollowInit = true;
+      } else if (!this.camFollowInit) {
         this.camPos.lerp(desired, 1 - Math.exp(-dt * 18));
         this.camLook.lerp(look, 1 - Math.exp(-dt * 12));
+        this.camDesiredPrev.copy(desired); this.camLookPrev.copy(look);
+        this.camFollowInit = true;
+      } else {
+        smoothFollowVec(this.camPos, this.camDesiredPrev, desired, 18, dt);
+        smoothFollowVec(this.camLook, this.camLookPrev, look, 12, dt);
+        this.camDesiredPrev.copy(desired); this.camLookPrev.copy(look);
       }
       this.camera.position.copy(this.camPos);
       if (this.shake > 0.001) {
@@ -635,6 +674,7 @@ export class RaceRenderer {
     this.camLook.copy(look);
     this.camHeading = h0;
     this.camInit = true;
+    this.camFollowInit = false;
     if (this.updateAtmosphere) this.updateAtmosphere(this.camera.position);
   }
 
