@@ -118,10 +118,24 @@ export class RaceRenderer {
     return (this.envTrackId === trackId && !!this.envGroup) || this.envCache.has(trackId);
   }
 
+  cachedEnvIds() {
+    const ids = [...this.envCache.keys()];
+    if (this.envTrackId && this.envGroup && !ids.includes(this.envTrackId)) ids.push(this.envTrackId);
+    return ids;
+  }
+
   parkEnv() {
     if (!this.envGroup || !this.envTrackId) return;
     this.scene.remove(this.envGroup);
-    if (this.sun) { this.scene.remove(this.sun); this.scene.remove(this.sun.target); }
+    if (this.sun) {
+      this.scene.remove(this.sun);
+      this.scene.remove(this.sun.target);
+      // 釋放非當前賽道的陰影貼圖顯存，保留賽道幾何與材質；切回時由 WebGLShadowMap 自動重建
+      if (this.sun.shadow) {
+        if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+        if (this.sun.shadow.mapPass) { this.sun.shadow.mapPass.dispose(); this.sun.shadow.mapPass = null; }
+      }
+    }
     if (this.hemi) this.scene.remove(this.hemi);
     this.envCache.set(this.envTrackId, {
       group: this.envGroup, cfg: this.cfg, sun: this.sun, hemi: this.hemi,
@@ -132,6 +146,7 @@ export class RaceRenderer {
       exposure: this.renderer.toneMappingExposure,
     });
     this.envGroup = null; this.sun = null; this.hemi = null; this.envTrackId = null;
+    this.envFog = null;
     this.scene.fog = null;
     this.updateAtmosphere = null; this.cullGroups = null; this.envStats = null; this.envCameraFar = 800;
   }
@@ -148,7 +163,8 @@ export class RaceRenderer {
     this.scene.background = c.background;
     this.scene.backgroundBlurriness = c.backgroundBlurriness;
     this.scene.backgroundIntensity = c.backgroundIntensity;
-    this.scene.fog = c.fog || null;
+    this.envFog = c.fog || null;
+    this.scene.fog = this.envFog;
     this.envCameraFar = c.cameraFar || 800;
     this.camera.far = this.envCameraFar;
     this.camera.updateProjectionMatrix();
@@ -156,6 +172,7 @@ export class RaceRenderer {
     this.cullGroups = c.cullGroups || null;
     this.envStats = c.stats || null;
     this.renderer.toneMappingExposure = c.exposure;
+    if (this.renderer && this.renderer.shadowMap) this.renderer.shadowMap.needsUpdate = true;
     this.envTrackId = trackId;
     return true;
   }

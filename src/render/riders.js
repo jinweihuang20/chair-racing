@@ -24,11 +24,13 @@ const masks = [];
 const gearMasks = [];
 let counter = 0;
 
-export async function preloadRiders() {
+export async function preloadRiders(onProgress) {
   const loader = new GLTFLoader();
   // 上衣遮罩、褲鞋遮罩與模型同時下載，不再等模型下載完才開始下載遮罩
   const maskPromises = VARIANTS.map((_, i) => loadTintMask(i));
   const gearPromises = VARIANTS.map((_, i) => loadGearMask(i));
+  const total = VARIANTS.length;
+  let done = 0;
   await Promise.all(VARIANTS.map(async (v, i) => {
     try {
       const gltf = await loader.loadAsync(base + v.file);
@@ -59,6 +61,9 @@ export async function preloadRiders() {
       gearMasks[i] = gm;
     } catch (e) {
       console.warn('騎士模型載入失敗', v.file, e);
+    } finally {
+      done++;
+      if (onProgress) onProgress(done, total, i);
     }
   }));
 }

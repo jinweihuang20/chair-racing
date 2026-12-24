@@ -8,6 +8,7 @@ const texLoader = new THREE.TextureLoader();
 const TEX_EXT = 'webp';
 const rgbeLoader = new RGBELoader();
 const cache = new Map();
+const texPromises = new Map();
 
 // 尚未下載完成的貼圖。TextureLoader.load 會立刻回傳一個還沒有影像的空貼圖（texture.image 要等下載完才會被指定），
 // 所以不能靠 texture.image 判斷，而是用載入完成/失敗的回呼來記錄。
@@ -18,7 +19,7 @@ function trackPending() {
   let resolve;
   const p = new Promise((r) => { resolve = r; });
   pendingTex.add(p);
-  return () => { if (pendingTex.delete(p)) resolve(); };
+  return { promise: p, done: () => { if (pendingTex.delete(p)) resolve(); } };
 }
 export async function waitForTextures() {
   // 迴圈：等待期間若又有新貼圖開始載入，也一起等
@@ -28,14 +29,21 @@ export async function waitForTextures() {
 export function loadTex(path, { srgb = false, repeat = 1 } = {}) {
   const key = path + srgb + repeat;
   if (cache.has(key)) return cache.get(key);
-  const done = trackPending();
+  const { promise, done } = trackPending();
   const t = texLoader.load(assetUrl(path), () => done(), undefined, () => done());
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   cache.set(key, t);
+  texPromises.set(key, promise);
   return t;
+}
+
+function loadTexReady(path, opts = {}) {
+  const key = path + Boolean(opts.srgb) + (opts.repeat ?? 1);
+  loadTex(path, opts);
+  return texPromises.get(key) || Promise.resolve();
 }
 
 // Polyhaven PBR 材質組（diff / nor_gl / arm）
@@ -166,47 +174,69 @@ export function textTexture(text, { w = 512, h = 128, bg = '#ffffff', fg = '#111
 // 啟動時先開始下載第一次畫面（辦公室賽道與椅子）會用到的 HDR 與貼圖，和騎士模型同時下載，
 // 不再等騎士模型全部下載完才開始下載場景。真正建立材質時會從快取拿到同一份。
 // 只預先下載第一個畫面需要的檔案，其他賽道的貼圖仍在選到該賽道時才下載，避免搶頻寬。
+export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop', 'akina', 'akagi'];
+
+// 各賽道實際會使用到的 HDR 與 PBR 材質組（山道使用預先烘培的天空環境反射，不需要下載 HDR）
+const TRACK_ASSETS = {
+  office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
+  parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'], extraTex: ['tex/concrete_garage_diff_1k.webp'] },
+  rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
+  akina: { hdr: null, tex: ['asphalt_track', 'forest_ground_04', 'mossy_rock'] },
+  akagi: { hdr: null, tex: ['asphalt_track', 'leafy_grass', 'mossy_rock'] },
+};
+
 export function prefetchSceneAssets(trackId = 'office') {
-  const perTrack = {
-    office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
-    parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'] },
-    rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
-    akina: { hdr: 'venice_sunset', tex: ['asphalt_track'] },
-    akagi: { hdr: 'kloppenheim_06', tex: ['asphalt_track'] },
-  };
-  const t = perTrack[trackId] || perTrack.office;
+  const t = TRACK_ASSETS[trackId] || TRACK_ASSETS.office;
   try {
-    loadHDR(t.hdr).catch(() => {});
+    if (t.hdr) loadHDR(t.hdr).catch(() => {});
     for (const n of t.tex) pbrSet(n);
-    if (trackId === 'parking') loadTex('tex/concrete_garage_diff_1k.webp', { srgb: true });
+    for (const p of (t.extraTex || [])) loadTex(p, { srgb: true });
     pbrSet('leather_white');
   } catch (e) { /* 預先下載失敗不影響正常載入 */ }
 }
 
-export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop', 'akina', 'akagi'];
-
-// 選單出現後，在背景下載其他賽道的 HDR 與貼圖，第一次切換到該賽道時就不用再等下載。
-// 一次只抓一個檔案，而且用低優先權，避免和使用者當下操作需要的下載搶頻寬。
-export async function prefetchOtherTracks(currentTrackId) {
-  const urls = [];
-  const perTrack = {
-    office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
-    parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'] },
-    rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
-    akina: { hdr: 'venice_sunset', tex: ['asphalt_track'] },
-    akagi: { hdr: 'kloppenheim_06', tex: ['asphalt_track'] },
-  };
+// 進入遊戲時一次預先載入全部 HDR 與貼圖，並透過回呼回報實際完成的檔案數
+export async function preloadAllAssets(onProgress, { concurrency = 6 } = {}) {
+  const hdrSet = new Set();
+  const texSet = new Set(['leather_white']);
+  const extraTexSet = new Set();
   for (const id of ALL_TRACK_IDS) {
-    if (id === currentTrackId) continue;
-    const t = perTrack[id];
-    urls.push(`hdr/${t.hdr}.hdr`);
-    for (const n of t.tex) for (const k of ['diff', 'nor_gl', 'arm']) urls.push(`tex/${n}_${k}_1k.${TEX_EXT}`);
-    if (id === 'parking') urls.push(`tex/concrete_garage_diff_1k.${TEX_EXT}`);
+    const t = TRACK_ASSETS[id];
+    if (t.hdr) hdrSet.add(t.hdr);
+    for (const n of t.tex) texSet.add(n);
+    for (const p of (t.extraTex || [])) extraTexSet.add(p);
   }
-  for (const u of urls) {
-    try { await fetch(assetUrl(u), { priority: 'low', credentials: 'same-origin' }).then((r) => r.arrayBuffer()); } catch (e) { /* 背景預載失敗不影響正常載入 */ }
+
+  const jobs = [];
+  for (const hdr of hdrSet) {
+    jobs.push({ label: '下載環境光貼圖…', run: () => loadHDR(hdr).catch(() => null) });
   }
-  // 下載進瀏覽器快取後，交給原本的載入器解碼並放進貼圖快取，切換時直接使用
+  for (const name of texSet) {
+    jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(`tex/${name}_diff_1k.${TEX_EXT}`, { srgb: true }) });
+    jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(`tex/${name}_nor_gl_1k.${TEX_EXT}`) });
+    jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(`tex/${name}_arm_1k.${TEX_EXT}`) });
+  }
+  for (const p of extraTexSet) {
+    jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(p, { srgb: true }) });
+  }
+
+  const total = jobs.length;
+  let done = 0;
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < total) {
+      const idx = nextIdx++;
+      const job = jobs[idx];
+      try { await job.run(); } catch (e) { /* 個別資源失敗不阻擋進入 */ }
+      done++;
+      if (onProgress) onProgress(done, total, job.label);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
+}
+
+// 選單出現後背景預載（保留作為相容函式；進入遊戲時已透過 preloadAllAssets 全部下載）
+export async function prefetchOtherTracks(currentTrackId) {
   for (const id of ALL_TRACK_IDS) {
     if (id === currentTrackId) continue;
     try { prefetchSceneAssets(id); } catch (e) { /* 忽略 */ }

@@ -85,8 +85,15 @@ body.playing .vignette { opacity: 0.25; }
   margin: 0; font-size: 30px; font-weight: 900; letter-spacing: 0.14em;
 }
 .loading-title span { color: var(--accent); }
+.loading-progress-head {
+  width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+}
+.loading-pct {
+  font-size: 14px; font-weight: 800; color: var(--accent);
+  font-variant-numeric: tabular-nums; letter-spacing: 0.04em; flex-shrink: 0;
+}
 .loading-bar {
-  width: 100%; height: 4px; background: rgba(255,255,255,0.1);
+  width: 100%; height: 6px; background: rgba(255,255,255,0.12);
   position: relative; overflow: hidden; border-radius: 99px;
 }
 .loading-bar i {
@@ -94,12 +101,21 @@ body.playing .vignette { opacity: 0.25; }
   background: linear-gradient(90deg, transparent, var(--accent), #ffe18a, transparent);
   animation: loadSweep 1.25s cubic-bezier(.4,0,.2,1) infinite;
 }
+.loading-bar.determinate i {
+  width: 0%;
+  background: linear-gradient(90deg, #d8961c, var(--accent), #ffe18a);
+  animation: none;
+  transform: none;
+  border-radius: 99px;
+  transition: width 0.16s ease-out;
+}
 @keyframes loadSweep {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(280%); }
 }
 .loading-status {
-  font-size: 13px; color: var(--muted); letter-spacing: 0.16em; font-weight: 600;
+  font-size: 13px; color: var(--muted); letter-spacing: 0.08em; font-weight: 600;
+  text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .loading-tip {
   margin-top: 8px; padding: 10px 14px; width: 100%;

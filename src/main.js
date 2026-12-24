@@ -16,7 +16,7 @@ import { RaceRenderer } from './render/raceRenderer.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
-import { prefetchSceneAssets, prefetchOtherTracks, ALL_TRACK_IDS, waitForTextures } from './render/assets.js';
+import { preloadAllAssets, ALL_TRACK_IDS } from './render/assets.js';
 import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
 import {
   ICONS, CHAIR_ICON_MAP, TRACK_ENV_LABEL, LOADING_TIPS, buildTrackSvg,
@@ -69,8 +69,11 @@ app.innerHTML = `
     <div class="loading-card">
       <div class="loading-emblem">${ICONS.emblem}</div>
       <h1 class="loading-title">椅子<span>賽車</span></h1>
-      <div class="loading-bar"><i></i></div>
-      <div class="loading-status">賽道與車輛準備中…</div>
+      <div class="loading-progress-head">
+        <div class="loading-status" id="loadingStatus">準備載入遊戲資源…</div>
+        <div class="loading-pct" id="loadingPct">0%</div>
+      </div>
+      <div class="loading-bar determinate" id="loadingBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="loadingBarFill"></i></div>
       <div class="loading-tip" id="loadingTip">${loadingTipText}</div>
     </div>
   </div>
@@ -458,10 +461,42 @@ const mpUI = createMultiplayerUI({
   },
 });
 
-function showLoading() {
+function setLoadingProgress(pct, label) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const bar = $('loadingBar');
+  const fill = $('loadingBarFill');
+  const pctEl = $('loadingPct');
+  const statusEl = $('loadingStatus');
+  if (bar) {
+    bar.classList.add('determinate');
+    bar.setAttribute('aria-valuenow', String(clamped));
+  }
+  if (fill) fill.style.width = `${clamped}%`;
+  if (pctEl) {
+    pctEl.classList.remove('hidden');
+    pctEl.textContent = `${clamped}%`;
+  }
+  if (statusEl && label !== undefined) statusEl.textContent = label;
+}
+function showLoading({ determinate = false, label = '賽道與車輛準備中…' } = {}) {
   loadingToken++;
   const tipEl = $('loadingTip');
   if (tipEl) tipEl.textContent = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
+  const bar = $('loadingBar');
+  const fill = $('loadingBarFill');
+  const pctEl = $('loadingPct');
+  const statusEl = $('loadingStatus');
+  if (determinate) {
+    setLoadingProgress(0, label);
+  } else {
+    if (bar) {
+      bar.classList.remove('determinate');
+      bar.removeAttribute('aria-valuenow');
+    }
+    if (fill) fill.style.width = '';
+    if (pctEl) pctEl.classList.add('hidden');
+    if (statusEl) statusEl.textContent = label;
+  }
   $('loading').classList.remove('hidden');
 }
 function hideLoading() { $('loading').classList.add('hidden'); }
@@ -593,7 +628,7 @@ function poseShowScene() {
   raceRenderer.updateAtmosphereAndCull();
 }
 
-async function finishShowScreen(expectedToken = loadingToken) {
+async function finishShowScreen(expectedToken = loadingToken, { hideLoader = true } = {}) {
   preparing = true;
   try {
     poseShowScene();
@@ -604,7 +639,7 @@ async function finishShowScreen(expectedToken = loadingToken) {
     console.warn('場景準備失敗', e);
   } finally {
     preparing = false;
-    if (expectedToken === loadingToken) hideLoading();
+    if (hideLoader && expectedToken === loadingToken) hideLoading();
   }
 }
 const controls = new Controls($('touch'));
@@ -662,19 +697,21 @@ function renderDirectionChoice() {
       if (v === localDirection()) return;
       const targetTrackId = save.trackId;
       save.direction = v; persist(); renderTrackSelect();
-      if (foregroundWaiting === 0 && envKey === envIdFor(targetTrackId, v)) return;
+      const targetEid = envIdFor(targetTrackId, v);
+      if (foregroundWaiting === 0 && envKey === targetEid) return;
       foregroundWaiting++;
       foregroundTrack = targetTrackId;
-      showLoading();
+      const needLoader = !isEnvPreloaded(targetEid);
+      if (needLoader) showLoading();
       const token = loadingToken;
       try {
         await withEnvLock(async () => {
           await ensureEnvironment(targetTrackId, v, { showLoader: false });
-          await finishShowScreen(token);
+          await finishShowScreen(token, { hideLoader: needLoader });
         });
       } catch (e) {
         console.warn(e);
-        if (token === loadingToken) hideLoading();
+        if (needLoader && token === loadingToken) hideLoading();
       } finally {
         foregroundWaiting--;
       }
@@ -709,19 +746,21 @@ function renderTrackSelect() {
     b.onclick = async () => {
       const targetDir = normalizeDirection(t.id, save.direction);
       save.trackId = t.id; persist(); renderTrackSelect();
-      if (foregroundWaiting === 0 && envKey === envIdFor(t.id, targetDir)) return;
+      const targetEid = envIdFor(t.id, targetDir);
+      if (foregroundWaiting === 0 && envKey === targetEid) return;
       foregroundWaiting++;
       foregroundTrack = t.id;
-      showLoading();
+      const needLoader = !isEnvPreloaded(targetEid);
+      if (needLoader) showLoading();
       const token = loadingToken;
       try {
         await withEnvLock(async () => {
           await ensureEnvironment(t.id, targetDir, { showLoader: false });
-          await finishShowScreen(token);
+          await finishShowScreen(token, { hideLoader: needLoader });
         });
       } catch (e) {
         console.warn(e);
-        if (token === loadingToken) hideLoading();
+        if (needLoader && token === loadingToken) hideLoading();
       } finally { foregroundWaiting--; }
     };
     box.appendChild(b);
@@ -1222,7 +1261,22 @@ function withEnvLock(fn) {
 }
 let bgTarget = null;
 const preparedEnvs = new Set();
+const trackCache = new Map();
+let preloadDone = false;
 let prewarmStarted = false;
+const nextPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+function isEnvPreloaded(eid) {
+  return !!eid && raceRenderer.hasEnv(eid) && preparedEnvs.has(eid);
+}
+function getOrCreateTrack(trackId, dir) {
+  const eid = envIdFor(trackId, dir);
+  let tr = trackCache.get(eid);
+  if (!tr) {
+    tr = new Track(TRACKS[trackId], 40, { direction: dir });
+    trackCache.set(eid, tr);
+  }
+  return tr;
+}
 let foregroundWaiting = 0;
 let foregroundTrack = null;
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -1323,12 +1377,13 @@ const prewarmTries = new Map();
 async function ensureEnvironment(trackId, direction = undefined, { showLoader = true } = {}) {
   const dir = normalizeDirection(trackId, direction ?? (trackId === save.trackId ? save.direction : 'forward'));
   const eid = envIdFor(trackId, dir);
-  if (envKey === eid) return;
-  if (showLoader) showLoading();
+  if (envKey === eid) return false;
+  const needLoader = showLoader && !isEnvPreloaded(eid);
+  if (needLoader) showLoading();
   const reuse = envTrackId === eid && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   if (showChair) { scene.remove(showChair); }
-  showTrack = new Track(TRACKS[trackId], 40, { direction: dir });
+  showTrack = getOrCreateTrack(trackId, dir);
   const fakeWorld = { track: showTrack, racers: [] };
   await raceRenderer.load(fakeWorld, { reuseEnv: reuse });
   envTrackId = eid;
@@ -1336,6 +1391,7 @@ async function ensureEnvironment(trackId, direction = undefined, { showLoader = 
   if (showChair) scene.add(showChair);
   placeShowChair();
   envPrepared = preparedEnvs.has(eid);
+  return needLoader;
 }
 
 // ---------- 流程 ----------
@@ -1517,19 +1573,21 @@ function poseLobbyScene() {
 
 async function syncLobbyEnvironmentAndLineup(room) {
   if (!room || state !== 'mpLobby') return;
-  if (envTrackId !== envIdFor(room.trackId, room.direction)) {
+  const targetEid = envIdFor(room.trackId, room.direction);
+  if (envTrackId !== targetEid) {
     foregroundWaiting++;
     foregroundTrack = room.trackId;
+    let showedLoader = false;
     try {
       await withEnvLock(async () => {
-        await ensureEnvironment(room.trackId, room.direction);
+        showedLoader = await ensureEnvironment(room.trackId, room.direction);
         if (showChair) showChair.visible = false;
         buildLobbyLineup(room);
         poseLobbyScene();
       });
     } finally {
       foregroundWaiting--;
-      if (state === 'mpLobby') hideLoading();
+      if (showedLoader && state === 'mpLobby') hideLoading();
     }
   } else {
     if (showChair) showChair.visible = false;
@@ -1560,14 +1618,16 @@ async function goMpLobby(room) {
   garageReturnTo = 'menu';
   foregroundWaiting++;
   foregroundTrack = room.trackId;
-  showLoading();
+  const needLoader = !isEnvPreloaded(envIdFor(room.trackId, room.direction));
+  if (needLoader) showLoading();
+  const token = loadingToken;
   try {
     await withEnvLock(async () => {
       preparing = true;
       state = 'mpLobby';
       isMultiplayerRace = false;
       endRace();
-      await ensureEnvironment(room.trackId, room.direction);
+      await ensureEnvironment(room.trackId, room.direction, { showLoader: false });
       if (showChair) showChair.visible = false;
       buildLobbyLineup(room);
       mpUI.renderLobby();
@@ -1577,8 +1637,12 @@ async function goMpLobby(room) {
       preparedEnvs.add(envTrackId);
       envPrepared = false;
       preparing = false;
-      hideLoading();
+      if (needLoader && token === loadingToken) hideLoading();
     });
+  } catch (e) {
+    console.warn(e);
+    preparing = false;
+    if (needLoader && token === loadingToken) hideLoading();
   } finally {
     foregroundWaiting--;
   }
@@ -1595,7 +1659,10 @@ async function startMultiplayerRace(msg) {
   clearLobbyLineup();
   foregroundWaiting++;
   foregroundTrack = config.trackId;
-  showLoading();
+  const targetEid = envIdFor(config.trackId, config.direction);
+  const needLoader = !isEnvPreloaded(targetEid);
+  if (needLoader) showLoading();
+  const token = loadingToken;
   try {
     await withEnvLock(async () => {
       preparing = true;
@@ -1608,7 +1675,7 @@ async function startMultiplayerRace(msg) {
       endRace();
       show('race');
       if (showChair) showChair.visible = false;
-      const reuse = envTrackId === envIdFor(config.trackId, config.direction) && !!raceRenderer.envGroup;
+      const reuse = envTrackId === targetEid && !!raceRenderer.envGroup;
       if (!reuse) raceRenderer.clear();
       envKey = null;
       session = createSession(config, {
@@ -1623,7 +1690,7 @@ async function startMultiplayerRace(msg) {
           localPlayerId: yourId,
           getRenderOffset: (id) => session.getRenderOffset?.(id),
         });
-        envTrackId = envIdFor(config.trackId, config.direction);
+        envTrackId = targetEid;
         raceRenderer.update(0, 1, 'race');
         raceRenderer.hideNearCamera('race');
         await prepareSceneForRender(renderer, scene, camera);
@@ -1632,13 +1699,17 @@ async function startMultiplayerRace(msg) {
       }
       session.start();
       preparing = false;
-      hideLoading();
+      if (needLoader && token === loadingToken) hideLoading();
       $('touch').classList.toggle('show', isTouch);
       document.body.classList.add('playing');
       $('centerMsg').classList.add('hidden');
       $('hudNetBadge').classList.remove('hidden');
       lastMsg = '';
     });
+  } catch (e) {
+    console.warn(e);
+    preparing = false;
+    if (needLoader && token === loadingToken) hideLoading();
   } finally {
     foregroundWaiting--;
   }
@@ -1649,14 +1720,14 @@ async function goMenu() {
   manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
-  showLoading();
+  const needLoader = !isEnvPreloaded(localEnvId());
+  if (needLoader) showLoading();
   const token = loadingToken;
-  try { await withEnvLock(() => goMenuLocked(token)); }
-  catch (e) { console.warn(e); if (token === loadingToken) hideLoading(); }
+  try { await withEnvLock(() => goMenuLocked(token, { hideLoader: needLoader })); }
+  catch (e) { console.warn(e); if (needLoader && token === loadingToken) hideLoading(); }
   finally { foregroundWaiting--; }
-  prewarmOtherTracks();
 }
-async function goMenuLocked(token = loadingToken) {
+async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   mpUI.exitHub();
   clearLobbyLineup();
   isMultiplayerRace = false;
@@ -1671,7 +1742,7 @@ async function goMenuLocked(token = loadingToken) {
   showChair.visible = true;
   renderTrackSelect();
   show('menu');
-  await finishShowScreen(token);
+  await finishShowScreen(token, { hideLoader });
   $('touch').classList.remove('show');
   $('pushHint').classList.add('hidden');
   document.body.classList.remove('playing');
@@ -1683,13 +1754,14 @@ async function goGarage() {
   manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
-  showLoading();
+  const needLoader = !isEnvPreloaded(localEnvId());
+  if (needLoader) showLoading();
   const token = loadingToken;
-  try { await withEnvLock(() => goGarageLocked(token)); }
-  catch (e) { console.warn(e); if (token === loadingToken) hideLoading(); }
+  try { await withEnvLock(() => goGarageLocked(token, { hideLoader: needLoader })); }
+  catch (e) { console.warn(e); if (needLoader && token === loadingToken) hideLoading(); }
   finally { foregroundWaiting--; }
 }
-async function goGarageLocked(token = loadingToken) {
+async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) {
   mpUI.exitHub();
   clearLobbyLineup();
   preparing = true;
@@ -1702,7 +1774,7 @@ async function goGarageLocked(token = loadingToken) {
   $('btnGarageStart').innerHTML = garageReturnTo === 'lobby' ? `${ICONS.check}<span>套用並回大廳</span>` : `${ICONS.play}<span>開始比賽</span>`;
   $('btnGarageBack').textContent = garageReturnTo === 'lobby' ? '回大廳' : '返回';
   show('garage');
-  await finishShowScreen(token);
+  await finishShowScreen(token, { hideLoader });
 }
 
 function endRace() {
@@ -1718,10 +1790,14 @@ async function startRace() {
   manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
-  showLoading();
-  try { await withEnvLock(startRaceLocked); } finally { foregroundWaiting--; }
+  const needLoader = !isEnvPreloaded(localEnvId());
+  if (needLoader) showLoading();
+  const token = loadingToken;
+  try { await withEnvLock(() => startRaceLocked(token, { hideLoader: needLoader })); }
+  catch (e) { console.warn(e); preparing = false; if (needLoader && token === loadingToken) hideLoading(); }
+  finally { foregroundWaiting--; }
 }
-async function startRaceLocked() {
+async function startRaceLocked(token = loadingToken, { hideLoader = true } = {}) {
   mpClient.abandonReconnect();
   mpUI.clearRoom();
   mpUI.exitHub();
@@ -1754,7 +1830,7 @@ async function startRaceLocked() {
   }
   session.start();
   preparing = false;
-  hideLoading();
+  if (hideLoader && token === loadingToken) hideLoading();
   $('touch').classList.toggle('show', isTouch);
   document.body.classList.add('playing');
   $('centerMsg').classList.add('hidden');
@@ -2135,14 +2211,116 @@ function frame(now) {
   }
 }
 
-// ---------- 啟動 ----------
+// ---------- 啟動：一次載入所有資源與全部賽道 ----------
+function buildPreloadEnvList(initialEid) {
+  const list = [];
+  for (const id of ALL_TRACK_IDS) {
+    const def = TRACKS[id];
+    if (!def) continue;
+    if (def.open) {
+      list.push({ trackId: id, dir: 'forward', eid: envIdFor(id, 'forward'), label: `${def.name}（正向）`, weight: 11 });
+      list.push({ trackId: id, dir: 'reverse', eid: envIdFor(id, 'reverse'), label: `${def.name}（反向）`, weight: 11 });
+    } else {
+      list.push({ trackId: id, dir: 'forward', eid: envIdFor(id, 'forward'), label: def.name, weight: 6 });
+    }
+  }
+  // 把玩家目前選取的賽道排到最後，建完就直接留在場上供主畫面使用，少一次 park/restore
+  list.sort((a, b) => (a.eid === initialEid ? 1 : b.eid === initialEid ? -1 : 0));
+  return list;
+}
+
 (async () => {
-  prefetchSceneAssets(save.trackId);
-  const rendererReadyP = ensureRendererReady();
-  const ridersReadyP = preloadRiders();
-  const fontsP = (async () => { try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 忽略 */ } })();
-  await Promise.all([rendererReadyP, ridersReadyP, fontsP]);
-  await goMenu();
+  const initialEid = localEnvId();
+  const envList = buildPreloadEnvList(initialEid);
+  const W_SYS = 2;
+  const W_RIDERS = 15;
+  const W_ASSETS = 20;
+  const W_FINAL = 1;
+  const W_ENVS = envList.reduce((s, e) => s + e.weight, 0);
+  const TOTAL_W = W_SYS + W_RIDERS + W_ASSETS + W_ENVS + W_FINAL;
+
+  let doneSys = 0;
+  let doneRiders = 0;
+  let doneAssets = 0;
+  let doneEnvs = 0;
+  let currentLabel = '準備載入遊戲資源…';
+  const pushProgress = (label = currentLabel) => {
+    currentLabel = label;
+    const raw = ((doneSys + doneRiders + doneAssets + doneEnvs) / TOTAL_W) * 100;
+    setLoadingProgress(Math.min(99, raw), label);
+  };
+
+  showLoading({ determinate: true, label: currentLabel });
+  const bootToken = loadingToken;
+  await nextPaint();
+
+  try {
+    const rendererReadyP = (async () => {
+      await ensureRendererReady();
+      try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* 忽略 */ }
+      doneSys = W_SYS;
+      pushProgress();
+    })();
+    const ridersReadyP = preloadRiders((done, total) => {
+      doneRiders = (done / Math.max(1, total)) * W_RIDERS;
+      pushProgress(`下載騎士模型與動作… (${done}/${total})`);
+    });
+    const assetsReadyP = preloadAllAssets((done, total, label) => {
+      doneAssets = (done / Math.max(1, total)) * W_ASSETS;
+      pushProgress(`${label} (${done}/${total})`);
+    });
+
+    await Promise.all([rendererReadyP, ridersReadyP, assetsReadyP]);
+    doneSys = W_SYS;
+    doneRiders = W_RIDERS;
+    doneAssets = W_ASSETS;
+
+    preparing = true;
+    for (let i = 0; i < envList.length; i++) {
+      const target = envList[i];
+      pushProgress(`正在建立賽道：${target.label}… (${i + 1}/${envList.length})`);
+      await nextPaint();
+      try {
+        const track = getOrCreateTrack(target.trackId, target.dir);
+        await raceRenderer.load({ track, racers: [] });
+        const s0 = Math.max(0, track.length - 6);
+        const p = track.pointAtS(s0, 0);
+        const py = track.hasElevation ? track.heightAtS(s0) : 0;
+        camera.position.set(p.x - p.tx * 5, py + 2.4, p.z - p.tz * 5);
+        camera.lookAt(p.x + p.tx * 12, py + 0.8, p.z + p.tz * 12);
+        raceRenderer.updateAtmosphereAndCull();
+        await prepareSceneForRender(renderer, scene, camera);
+        preparedEnvs.add(target.eid);
+        if (target.eid === initialEid) {
+          envTrackId = target.eid;
+          showTrack = track;
+          envKey = null;
+          envPrepared = true;
+        } else {
+          raceRenderer.parkEnv();
+        }
+      } catch (e) {
+        console.warn('預先建立賽道失敗', target.eid, e);
+        if (raceRenderer.envGroup && raceRenderer.envTrackId === target.eid) raceRenderer.parkEnv();
+      }
+      doneEnvs += target.weight;
+      pushProgress(`已完成賽道：${target.label} (${i + 1}/${envList.length})`);
+    }
+
+    pushProgress('準備主畫面…');
+    await nextPaint();
+    await withEnvLock(() => goMenuLocked(bootToken, { hideLoader: false }));
+    preloadDone = true;
+    setLoadingProgress(100, '載入完成');
+    await nextPaint();
+    await new Promise((r) => setTimeout(r, 140));
+  } catch (e) {
+    console.warn('啟動預載失敗', e);
+  } finally {
+    preparing = false;
+    if (bootToken === loadingToken) hideLoading();
+  }
+
   requestAnimationFrame(frame);
   // 若頁面重新整理或手機背景被回收前仍在有效房間內，優先自動連回原房間
   if (!mpUI.tryResumeSavedSession() && mpUI.hasPendingUrlRoom) {
@@ -2155,6 +2333,8 @@ function frame(now) {
     get rendererBackend() { return rendererBackend; },
     get envStats() { return raceRenderer.envStats; },
     get blurActive() { return raceRenderer.blurActive; },
+    get cachedEnvs() { return raceRenderer.cachedEnvIds(); },
+    get preloadDone() { return preloadDone; },
     startRace, goMenu, goGarage,
     get renderer() { return renderer; },
     scene,

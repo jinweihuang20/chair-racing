@@ -723,6 +723,8 @@ export async function buildEnvironment(scene, track, renderer) {
   if (cfg.mountain) {
     const envRT = getMountainEnvRT(renderer, env);
     scene.environment = envRT.texture;
+    // 明確設定背景色，避免沿用上一條賽道的 HDR 背景貼圖
+    scene.background = new THREE.Color(env === 'akina' ? 0xcf9372 : 0xc2d6e8);
     scene.backgroundBlurriness = 0;
     scene.backgroundIntensity = 1.0;
   } else {
