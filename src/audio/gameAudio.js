@@ -6,7 +6,7 @@ import { renderSfx, SFX_NAMES, SFX_SAMPLE_RATE } from './sfxSynth.js';
 import { postProcessSfx } from './sfxPost.js';
 
 const VOL = {
-  light_push: 0.9, strong_push: 1.0,
+  light_push: 0.22, strong_push: 1.0, // 踩地聲要比背景音樂小
   rolling_loop: 0.9, drift_skid: 0.8,
   chair_collision: 1.0, wall_hit: 1.0,
   countdown_beep: 0.9, go: 1.0,
