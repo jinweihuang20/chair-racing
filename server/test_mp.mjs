@@ -179,6 +179,10 @@ async function run() {
     assert.equal(sa.config.racers.find((r) => r.id === aj.playerId).custom.riderIndex, 1);
     assert.equal(sb.config.racers.find((r) => r.id === bj.playerId).custom.riderIndex, 2);
     assert.equal(sa.config.multiplayer, true);
+    assert.equal(sa.gate && sa.gate.stage, 'loading'); // 開賽後先等待所有玩家載入
+    a.send({ type: 'race_loaded' });
+    b.send({ type: 'race_loaded' });
+    await a.waitFor((m) => m.type === 'race_gate' && m.gate.stage === 'intro', 'intro', 3000);
     console.log('✓ 10. 大廳設定同步、準備檢查、AI 補位與賽車裝備同步開賽通過');
 
     // Late joiner rejected during active race
@@ -193,7 +197,7 @@ async function run() {
     assert.equal(rListDuring.rooms[0].isJoinable, false);
 
     // 10. Wait for countdown (3.0s) to finish & drive forward with alternating feet
-    const goSnap = await a.waitFor((m) => m.type === 'state' && m.s.ph === 1, 'go racing', 6000);
+    const goSnap = await a.waitFor((m) => m.type === 'state' && m.s.ph === 1, 'go racing', 12000);
     const aStart = goSnap.s.rs.find((r) => r[0] === aj.playerId);
     const startX = aStart[1], startZ = aStart[2];
     for (let i = 0; i < 6; i++) {

@@ -1965,3 +1965,17 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
   .finish-countdown-sub { font-size: 13px; }
   .finish-countdown-sub b { font-size: 18px; }
 }
+
+/* 倒數前 5 秒開場鏡頭的「選手介紹」標題 */
+.intro-banner {
+  position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 14%);
+  transform: translateX(-50%);
+  z-index: 12; pointer-events: none;
+  padding: 8px 26px; border-radius: 999px;
+  background: rgba(8, 11, 18, 0.62); border: 1px solid rgba(240, 184, 64, 0.55);
+  color: #f8fafc; font-weight: 800; font-size: clamp(18px, 3.2vw, 30px); letter-spacing: 0.28em; text-indent: 0.28em;
+  text-shadow: 0 2px 10px rgba(0,0,0,0.6);
+  animation: introBannerIn 0.6s ease-out both;
+}
+.intro-banner.hidden { display: none; }
+@keyframes introBannerIn { from { opacity: 0; transform: translateX(-50%) translateY(-10px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }

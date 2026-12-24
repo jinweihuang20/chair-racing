@@ -510,6 +510,14 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'race_loaded': {
+        // 客戶端回報本場賽道已載入完成（開賽前等待所有玩家載入用）
+        const room = rooms.get(ws.roomCode);
+        if (!room || !ws.playerId) return;
+        room.markLoaded(ws.playerId);
+        break;
+      }
+
       case 'input': {
         const room = rooms.get(ws.roomCode);
         if (!room) return;

@@ -471,6 +471,16 @@ export class RaceRenderer {
         this.shake *= Math.exp(-dt * 6);
       }
       this.camera.lookAt(this.camLook);
+      // 辦公室：擋住視線的柱子／隔間變半透明；鏡頭貼近柱子時往椅子拉近
+      const occ = this.envGroup?.userData?.officeOcclusion;
+      if (occ) {
+        const res = occ.update(this.camera, { x: ps.x, z: ps.z, y: trkY(this.world.track, ps.x, ps.z) }, Math.max(dt, 1e-3));
+        if (res.pull > 0.001) {
+          this.camera.position.x = res.x;
+          this.camera.position.z = res.z;
+          this.camera.lookAt(this.camLook);
+        }
+      }
       const targetFov = this.baseFov + Math.min(12, speed * 0.45);
       this.camera.fov = lerp(this.camera.fov, targetFov, 1 - Math.exp(-dt * 3));
       this.camera.updateProjectionMatrix();
@@ -538,6 +548,94 @@ export class RaceRenderer {
       v.pushVisUpdatedAt = this.time;
     }
     return Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) * 0.16;
+  }
+
+  // 開場鏡頭：倒數前 5 秒掃視起跑格上的所有選手，最後平滑回到本地選手後方的追尾鏡頭。
+  // progress: 0..1（以實際經過時間計算）
+  applyIntroCamera(progress) {
+    if (!this.world || !this.views.length) return;
+    const p = Math.max(0, Math.min(1, progress));
+    const track = this.world.track;
+    const items = this.views.map((v) => ({ x: v.model.position.x, z: v.model.position.z, h: v.r.heading, y: v.model.position.y || 0 }));
+    const n = items.length;
+    const h0 = items[0].h;
+    const fx = Math.sin(h0), fz = Math.cos(h0);
+    const rx = Math.cos(h0), rz = -Math.sin(h0);
+    const portrait = !!this.portrait;
+    const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+
+    // 掃視路線：從最後一排往前，依序經過每位選手（同一排由左至右）
+    const order = [];
+    for (let row = Math.floor((n - 1) / 2); row >= 0; row--) {
+      for (let col = 0; col < 2; col++) { const i = row * 2 + col; if (i < n) order.push(items[i]); }
+    }
+    const SWEEP_END = 0.8;
+    const u = Math.min(1, p / SWEEP_END);
+    const f = order.length > 1 ? u * (order.length - 1) : 0;
+    const i0 = Math.floor(f), i1 = Math.min(order.length - 1, i0 + 1);
+    const k = smooth(f - i0);
+    const tx = order[i0].x + (order[i1].x - order[i0].x) * k;
+    const tz = order[i0].z + (order[i1].z - order[i0].z) * k;
+    const ty = order[i0].y + (order[i1].y - order[i0].y) * k;
+
+    // 掃視鏡頭：在選手前方偏側，面向選手（看得到臉與名字），並隨掃視稍微改變角度與距離
+    const dist = (portrait ? 4.6 : 3.9) - 0.5 * Math.sin(u * Math.PI);
+    const side = (portrait ? 1.2 : 1.9) * Math.cos(u * Math.PI * 1.0);
+    const height = (portrait ? 1.75 : 1.55) + 0.25 * Math.sin(u * Math.PI);
+    const sweepPos = new THREE.Vector3(tx - fx * dist + rx * side, ty + height, tz - fz * dist + rz * side);
+    const sweepLook = new THREE.Vector3(tx, ty + 0.85, tz);
+
+    // 起點：整個起跑格的前方高處全景，往下推近到第一位掃視對象
+    let cx = 0, cz = 0, cy = 0;
+    for (const it of items) { cx += it.x; cz += it.z; cy += it.y; }
+    cx /= n; cz /= n; cy /= n;
+    const rows = Math.floor((n - 1) / 2) + 1;
+    const wideDist = (portrait ? 5.5 : 5) + rows * 0.6;
+    const widePos = new THREE.Vector3(cx - fx * wideDist + rx * 1.6, cy + 2.9 + rows * 0.25, cz - fz * wideDist + rz * 1.6);
+    const wideLook = new THREE.Vector3(cx, cy + 0.6, cz);
+
+    let pos, look, fov;
+    const wideFov = portrait ? 66 : 58;
+    const sweepFov = portrait ? 60 : 50;
+    if (p < 0.16) {
+      const t = smooth(p / 0.16);
+      // 全景本身也緩慢向前推進
+      const drift = 0.12 * t;
+      pos = widePos.clone().lerp(sweepPos, t * 0.85).add(new THREE.Vector3(-fx * drift, -drift * 0.3, -fz * drift));
+      look = wideLook.clone().lerp(sweepLook, t);
+      fov = wideFov + (sweepFov - wideFov) * t;
+    } else if (p < SWEEP_END) {
+      pos = sweepPos; look = sweepLook; fov = sweepFov;
+    } else {
+      // 最後 1 秒：繞到本地選手後方，接到追尾鏡頭的起始位置
+      const t = smooth((p - SWEEP_END) / (1 - SWEEP_END));
+      const li = this.localViewIndex();
+      const lp = items[li] || items[0];
+      const back = 3.3;
+      const ch = (this.portrait ? 2.25 : 2.05);
+      const camY = trkY(track, lp.x - fx * back, lp.z - fz * back);
+      const lookY = trkY(track, lp.x + fx * 7, lp.z + fz * 7);
+      const chasePos = new THREE.Vector3(lp.x - fx * back, ch + camY, lp.z - fz * back);
+      const chaseLook = new THREE.Vector3(lp.x + fx * 7, 0.3 + lookY, lp.z + fz * 7);
+      // 先從最後掃視的位置稍微拉高再繞回後方
+      const mid = sweepPos.clone().lerp(chasePos, 0.5); mid.y += 1.2;
+      const a = sweepPos.clone().lerp(mid, t);
+      const b = mid.clone().lerp(chasePos, t);
+      pos = a.lerp(b, t);
+      look = sweepLook.clone().lerp(chaseLook, t);
+      const chaseFov = this.baseFov || 62;
+      fov = sweepFov + (chaseFov - sweepFov) * t;
+    }
+    this.camera.position.copy(pos);
+    this.camera.lookAt(look);
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+    // 讓後續追尾鏡頭從目前位置平滑接續
+    this.camPos.copy(pos);
+    this.camLook.copy(look);
+    this.camHeading = h0;
+    this.camInit = true;
+    if (this.updateAtmosphere) this.updateAtmosphere(this.camera.position);
   }
 
   hideNearCamera(mode) {

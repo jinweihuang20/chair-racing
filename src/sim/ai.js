@@ -89,8 +89,8 @@ export function aiInput(world, r) {
       r.aiHold = 2;
       const deficit = Math.max(0, targetSpeed - speed);
       // 起步時急踩，接近目標速度時放慢節奏；需要轉向時踩勤一點
-      let interval = 0.2 + 0.25 * (1 - Math.min(1, deficit / 6)) + (1 - r.aiSkill) * 0.25;
-      if (turnNeed > 0.45) interval = Math.min(interval, 0.24);
+      let interval = 0.1 + 0.08 * (1 - Math.min(1, deficit / 6)) + (1 - r.aiSkill) * 0.25;
+      if (turnNeed > 0.45) interval = Math.min(interval, 0.11);
       r.aiTimer = interval;
     } else {
       r.aiTimer = 0.1;

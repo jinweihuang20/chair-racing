@@ -309,6 +309,18 @@ export async function buildOfficeEnvironment(scene, group, track, { makeDesk }) 
     return true;
   };
 
+  const fadeParts = new Map(); // matl -> [{ geo, m, idx, cast }]
+  const occluders = [];        // 每個遮擋物：XZ 平面上的有向矩形
+  const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+  const addFadePart = (matl, geo, m, idx, cast = true) => {
+    // 統一用單位方塊，尺寸放進實例矩陣，所有方塊共用同一幾何以合併成少量 InstancedMesh
+    const prm = geo.parameters;
+    m = m.clone().multiply(new THREE.Matrix4().makeScale(prm.width, prm.height, prm.depth));
+    geo = UNIT_BOX;
+    if (!fadeParts.has(matl)) fadeParts.set(matl, []);
+    fadeParts.get(matl).push({ geo, m, idx, cast });
+  };
+
   // 收集器：合併幾何以減少 draw call
   const buckets = new Map();
   const addGeo = (matl, geo, cast = true) => {
@@ -575,6 +587,144 @@ export async function buildOfficeEnvironment(scene, group, track, { makeDesk }) 
       group.add(mesh);
     }
     buckets.clear();
+    if (occluders.length) group.userData.officeOcclusion = buildOcclusion();
+  };
+
+  // 淡出用材質：一般透明混合（比網點式平滑，不會讓椅子看起來有雜點），不寫深度
+  const fadeMaterial = (src) => {
+    const m = src.clone();
+    m.transparent = true;
+    m.depthWrite = false; // 淡出時仍可看到後面的椅子；深度測試保留，遠處物件不會穿透
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float instanceFade;\nvarying float vInstanceFade;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInstanceFade = instanceFade;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vInstanceFade;')
+        .replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= 1.0 - 0.88 * vInstanceFade;');
+    };
+    m.customProgramCacheKey = () => 'officeOcclusionFade';
+    return m;
+  };
+
+  const buildOcclusion = () => {
+    const attrs = [];
+    for (const [matl, parts] of fadeParts) {
+      const byGeo = new Map();
+      for (const p of parts) {
+        const k = p.cast ? 'c' : 'n';
+        if (!byGeo.has(k)) byGeo.set(k, []);
+        byGeo.get(k).push(p);
+      }
+      for (const list of byGeo.values()) {
+        const geo = list[0].geo.clone(); // 每個 InstancedMesh 各自一份幾何，instanceFade 才不會互相覆蓋
+        const attr = new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1);
+        geo.setAttribute('instanceFade', attr);
+        const im = new THREE.InstancedMesh(geo, fadeMaterial(matl), list.length);
+        list.forEach((p, i) => im.setMatrixAt(i, p.m));
+        im.instanceMatrix.needsUpdate = true;
+        im.castShadow = list[0].cast; im.receiveShadow = true;
+        im.frustumCulled = false;
+        group.add(im);
+        attrs.push({ attr, idx: list.map((p) => p.idx) });
+      }
+    }
+    let pull = 0, lastT = -1;
+    const FADE_MIN = 0; // fade 0..1
+    // 點到有向矩形（XZ）的距離
+    const boxDist = (o, x, z, grow) => {
+      const c = Math.cos(o.yaw), sn = Math.sin(o.yaw);
+      const dx = x - o.x, dz = z - o.z;
+      const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+      const qx = Math.max(Math.abs(lx) - (o.hx + grow), 0), qz = Math.max(Math.abs(lz) - (o.hz + grow), 0);
+      return Math.hypot(qx, qz);
+    };
+    // 線段 (ax,ay,az)-(bx,by,bz) 是否穿過有向矩形柱體（slab 法）
+    const segHits = (o, a, b, grow) => {
+      const c = Math.cos(o.yaw), sn = Math.sin(o.yaw);
+      const toL = (p) => { const dx = p[0] - o.x, dz = p[2] - o.z; return [dx * c - dz * sn, p[1], dx * sn + dz * c]; };
+      const la = toL(a), lb = toL(b);
+      const mn = [-(o.hx + grow), o.y0, -(o.hz + grow)], mx = [o.hx + grow, o.y1, o.hz + grow];
+      let t0 = 0, t1 = 1;
+      for (let k = 0; k < 3; k++) {
+        const d = lb[k] - la[k];
+        if (Math.abs(d) < 1e-9) { if (la[k] < mn[k] || la[k] > mx[k]) return false; continue; }
+        let ta = (mn[k] - la[k]) / d, tb = (mx[k] - la[k]) / d;
+        if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 > t1) return false;
+      }
+      return true;
+    };
+    const insideAny = (x, y, z, grow) => {
+      for (const o of occluders) {
+        if (o.kind !== 'column') continue; // 只有柱子會把鏡頭往椅子拉近
+        if (y > o.y1 + 0.1) continue;
+        if (boxDist(o, x, z, grow) <= 0) return true;
+      }
+      return false;
+    };
+    return {
+      occluders,
+      /**
+       * 每幀呼叫。cam：相機；chair：玩家椅子位置 {x,z}；返回鏡頭應往椅子方向前移的距離。
+       */
+      update(cam, chair, dt) {
+        const cp = cam.position;
+        const dx = chair.x - cp.x, dz = chair.z - cp.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const ux = dx / dist, uz = dz / dist;
+        // 1) 鏡頭在柱子裡或緊貼柱子：往椅子拉近，直到離開柱子
+        const NEAR = 0.3, MIN_BACK = 1.3;
+        let want = 0;
+        if (insideAny(cp.x, cp.y, cp.z, NEAR)) {
+          const maxPull = Math.max(0, dist - MIN_BACK);
+          want = maxPull;
+          for (let t = 0.05; t <= maxPull; t += 0.05) {
+            if (!insideAny(cp.x + ux * t, cp.y, cp.z + uz * t, NEAR + 0.05)) { want = t; break; }
+          }
+        }
+        const k = 1 - Math.exp(-dt * (want > pull ? 14 : 4));
+        pull += (want - pull) * k;
+        if (Math.abs(want - pull) < 0.003) pull = want;
+        const ex = cp.x + ux * pull, ez = cp.z + uz * pull;
+        // 2) 擋住視線的柱子／隔間：變半透明
+        const fwd = new THREE.Vector3(); cam.getWorldDirection(fwd);
+        const gy = chair.y || 0;
+        const targets = [[chair.x, gy + 0.55, chair.z], [chair.x, gy + 1.15, chair.z]];
+        const rate = 1 - Math.exp(-dt * 9);
+        let changed = false;
+        for (const o of occluders) {
+          let block = false;
+          const dCam = boxDist(o, ex, ez, 0);
+          // 鏡頭很靠近的遮擋物會佔掉大半畫面：用矩形上離鏡頭最近的點判斷是否在鏡頭前方（矩形中心可能在鏡頭後方）
+          if (dCam < 1.6 && cp.y < o.y1 + 0.2) {
+            const c = Math.cos(o.yaw), sn = Math.sin(o.yaw);
+            const ddx = ex - o.x, ddz = ez - o.z;
+            const lx = ddx * c - ddz * sn, lz = ddx * sn + ddz * c;
+            const cx = Math.max(-o.hx, Math.min(o.hx, lx)), cz = Math.max(-o.hz, Math.min(o.hz, lz));
+            const wx = o.x + cx * c + cz * sn, wz = o.z - cx * sn + cz * c;
+            if ((wx - ex) * fwd.x + (wz - ez) * fwd.z > -0.15 || dCam < 0.6) block = true;
+          }
+          if (!block) {
+            for (const tg of targets) {
+              if (segHits(o, [ex, cp.y, ez], tg, 0.05)) { block = true; break; }
+            }
+          }
+          const goal = block ? 1 : 0;
+          if (Math.abs(goal - o.fade) > 0.002) { o.fade += (goal - o.fade) * rate; changed = true; }
+          else if (o.fade !== goal) { o.fade = goal; changed = true; }
+        }
+        if (changed) {
+          for (const a of attrs) {
+            for (let i = 0; i < a.idx.length; i++) a.attr.array[i] = occluders[a.idx[i]].fade;
+            a.attr.needsUpdate = true;
+          }
+        }
+        return { pull, x: ex, z: ez };
+      },
+      reset() { pull = 0; for (const o of occluders) o.fade = 0; },
+    };
   };
 
 
@@ -661,13 +811,20 @@ export async function buildOfficeEnvironment(scene, group, track, { makeDesk }) 
         const fm = fabricMats[(Math.floor(sb / (BAY * 2)) + (side > 0 ? 1 : 0)) % fabricMats.length];
         const pa = track.pointAtS(sb, side * EDGE), pb = track.pointAtS(sb, side * (EDGE + CUB_D));
         if (valid(pa.x, pa.z, M_EDGE) && valid(pb.x, pb.z, M_PROP) && segValid(side, sb - 0.1, sb + 0.1, EDGE + CUB_D, M_PROP)) {
-          addGeo(fm, finGeo(side, sb, EDGE, EDGE + CUB_D + 0.08, 0.04, CUB_H));
-          addGeo(aluMat, finGeo(side, sb, EDGE - 0.01, EDGE + CUB_D + 0.08, CUB_H, CUB_H + 0.035), false);
+          const idx = occluders.length;
+          const l0 = EDGE - 0.02, l1 = EDGE + CUB_D + 0.08;
+          const pm = track.pointAtS(sb, side * (l0 + l1) / 2);
+          occluders.push({ x: pm.x, z: pm.z, yaw: pm.heading, hx: 0.07, hz: (l1 - l0) / 2, y0: 0, y1: CUB_H + 0.035, kind: 'partition', fade: 0 });
+          const finPart = (matl, la, lb, y0, y1, cast) => {
+            const a = track.pointAtS(sb, side * la), b = track.pointAtS(sb, side * lb);
+            const len = Math.hypot(b.x - a.x, b.z - a.z);
+            addFadePart(matl, new THREE.BoxGeometry(0.06, y1 - y0, len), mat((a.x + b.x) / 2, (y0 + y1) / 2, (a.z + b.z) / 2, Math.atan2(b.x - a.x, b.z - a.z)), idx, cast);
+          };
+          finPart(fm, EDGE, EDGE + CUB_D + 0.08, 0.04, CUB_H, true);
+          finPart(aluMat, EDGE - 0.01, EDGE + CUB_D + 0.08, CUB_H, CUB_H + 0.035, false);
           // 端面收邊立柱
           const pe = track.pointAtS(sb, side * (EDGE + 0.03));
-          const eg = new THREE.BoxGeometry(0.1, CUB_H + 0.035, 0.045);
-          eg.applyMatrix4(mat(pe.x, (CUB_H + 0.035) / 2, pe.z, pe.heading + Math.PI / 2));
-          addGeo(aluMat, eg, false);
+          addFadePart(aluMat, new THREE.BoxGeometry(0.1, CUB_H + 0.035, 0.045), mat(pe.x, (CUB_H + 0.035) / 2, pe.z, pe.heading + Math.PI / 2), idx, false);
         }
         const k = bayIdx % 5;
         if (k === 3) {
@@ -714,6 +871,8 @@ export async function buildOfficeEnvironment(scene, group, track, { makeDesk }) 
     }
   }
 
+  // ===== 可淡出的遮擋物（柱子、隔間橫板）：各自成為 InstancedMesh 的一個實例，擋住鏡頭時可單獨變半透明 =====
+
   // ===== 支撐柱：方形米色柱子，貼在隔間端面外側，從地板到天花板 =====
   for (const side of [-1, 1]) {
     for (let s = 7; s < L; s += 14.4) {
@@ -721,12 +880,10 @@ export async function buildOfficeEnvironment(scene, group, track, { makeDesk }) 
       const lat = EDGE + 0.36;
       const p = track.pointAtS(sb, side * lat);
       if (!valid(p.x, p.z, M_PROP) || !segValid(side, sb - 0.4, sb + 0.4, lat, M_PROP)) continue;
-      const g = new THREE.BoxGeometry(0.62, CEIL_H, 0.62);
-      g.applyMatrix4(mat(p.x, CEIL_H / 2, p.z, p.heading));
-      addGeo(columnMat, g);
-      const base = new THREE.BoxGeometry(0.66, 0.12, 0.66);
-      base.applyMatrix4(mat(p.x, 0.06, p.z, p.heading));
-      addGeo(baseboardMat, base, false);
+      const idx = occluders.length;
+      occluders.push({ x: p.x, z: p.z, yaw: p.heading, hx: 0.33, hz: 0.33, y0: 0, y1: CEIL_H, kind: 'column', fade: 0 });
+      addFadePart(columnMat, new THREE.BoxGeometry(0.62, CEIL_H, 0.62), mat(p.x, CEIL_H / 2, p.z, p.heading), idx);
+      addFadePart(baseboardMat, new THREE.BoxGeometry(0.66, 0.12, 0.66), mat(p.x, 0.06, p.z, p.heading), idx, false);
       stats.props++;
     }
   }

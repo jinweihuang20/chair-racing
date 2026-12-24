@@ -43,7 +43,7 @@ export const DRIFT = {
   kickWindow: 0.22,    // 先踩腳、隨後在這段時間內按下漂移，也算入彎起漂（秒）
   yawGain: 6.0,        // 椅子朝向追向「行進方向＋目標滑移角」的速度
   maxYaw: 4.2,
-  grip: 1.1,           // 漂移中的側向抓地（越小，行進方向越不跟著椅子朝向，側滑越明顯）
+  grip: 1.5,           // 漂移中的側向抓地（越小，行進方向越不跟著椅子朝向，側滑越明顯；太小則路徑轉不進彎、容易往彎外拋）
   drag: 0.0,           // 漂移中額外的速度損耗
   slideKeep: 0.85,     // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
@@ -142,8 +142,8 @@ export class RaceWorld {
       kickSide: 0, kickAge: 99, // 最近一次踩地的方向與經過時間（起漂判定用）
       footTurn: 0, // 最近一次踩地加的角速度方向：1 左腳（畫面往左）、-1 右腳（畫面往右）、0 無
       aiFoot: 0, aiHold: 0, aiTimer: 0.1 + this.rng() * 0.2,
-      aiSkill: 0.86 + this.rng() * 0.1, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
-      aiLatAccel: 11 + this.rng() * 3, stuckTime: 0, wrongWay: false,
+      aiSkill: 0.97 + this.rng() * 0.03, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
+      aiLatAccel: 20 + this.rng() * 4, stuckTime: 0, wrongWay: false,
     };
   }
 

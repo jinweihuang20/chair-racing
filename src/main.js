@@ -69,6 +69,7 @@ const loadingTipText = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.leng
 const app = document.getElementById('app');
 app.innerHTML = `
   <div class="vignette"></div>
+  <div id="introBanner" class="intro-banner hidden" aria-live="polite"><span>選手介紹</span></div>
 
   <div id="loading">
     <div class="loading-card">
@@ -403,6 +404,12 @@ let paused = false;
 let resultsShown = false;
 let preparing = false;
 let loadingToken = 0;
+
+// ---------- 進入賽道：載入畫面、多人等待全員載入、倒數前 5 秒開場鏡頭 ----------
+const INTRO_SEC = 5;
+let raceEntry = null; // { kind:'local'|'mp', phase:'loading'|'waiting'|'intro'|'done', shownLoader, token, introStart, introFrom }
+let mpGate = null;    // 伺服器開賽前階段：{ stage:'loading'|'intro'|'go', ... , recvAt }
+let mpGateRaceActive = false;
 let toastTimer = null;
 
 // 主選單與車庫可用拖曳旋轉 3D 預覽（不影響比賽觸控）
@@ -452,6 +459,7 @@ function syncChatMode(id) {
 
 const mpUI = createMultiplayerUI({
   $,
+  onRaceGate,
   client: mpClient,
   save,
   persist,
@@ -482,6 +490,7 @@ const mpUI = createMultiplayerUI({
   },
   onReturnedToLobby(room) {
     isMultiplayerRace = false;
+    cancelRaceEntry();
     endRace();
     goMpLobby(room);
   },
@@ -509,6 +518,7 @@ const mpUI = createMultiplayerUI({
   onLeftToHub() {
     isMultiplayerRace = false;
     clearLobbyLineup();
+    cancelRaceEntry();
     endRace();
     goMpHub();
   },
@@ -553,6 +563,110 @@ function showLoading({ determinate = false, label = '賽道與車輛準備中…
   $('loading').classList.remove('hidden');
 }
 function hideLoading() { $('loading').classList.add('hidden'); }
+
+function setIntroBanner(show) {
+  const el = $('introBanner');
+  if (el) el.classList.toggle('hidden', !show);
+}
+
+function beginRaceEntry(kind) {
+  raceEntry = { kind, phase: 'loading', shownLoader: false, token: 0, introStart: 0, introFrom: 0 };
+  setIntroBanner(false);
+  // 立即顯示載入畫面：賽道準備常常長時間佔住主執行緒，延遲顯示的計時器會來不及執行，
+  // 而且要等載入畫面真的畫出來之後才開始準備，避免看到尚未完成的賽道。
+  showLoading({ label: '賽道與車輛準備中…' });
+  raceEntry.shownLoader = true;
+  raceEntry.token = loadingToken;
+}
+
+async function paintLoadingScreen() {
+  await new Promise((r) => requestAnimationFrame(() => r()));
+  await new Promise((r) => setTimeout(r, 0));
+}
+
+function hideRaceEntryLoader(entry) {
+  if (entry.shownLoader && entry.token === loadingToken) hideLoading();
+  entry.shownLoader = false;
+}
+
+function showWaitingOthers(entry) {
+  const g = mpGate;
+  let text = '等待其他玩家載入完成…';
+  if (g && g.stage === 'loading' && g.total) text = `等待其他玩家載入完成…（已完成 ${g.loaded}/${g.total}）`;
+  if (!entry.shownLoader || $('loading').classList.contains('hidden')) {
+    showLoading({ label: text });
+    entry.shownLoader = true;
+    entry.token = loadingToken;
+  } else {
+    const statusEl = $('loadingStatus');
+    if (statusEl) statusEl.textContent = text;
+    const pctEl = $('loadingPct');
+    if (pctEl) pctEl.classList.add('hidden');
+    const bar = $('loadingBar');
+    if (bar) bar.classList.remove('determinate');
+    const fill = $('loadingBarFill');
+    if (fill) fill.style.width = '';
+  }
+}
+
+function startIntro(entry, fromSec = 0) {
+  entry.phase = 'intro';
+  entry.introStart = performance.now();
+  entry.introFrom = Math.max(0, Math.min(INTRO_SEC, fromSec));
+  hideRaceEntryLoader(entry);
+  setIntroBanner(true);
+}
+
+function finishIntro(entry) {
+  entry.phase = 'done';
+  setIntroBanner(false);
+  hideRaceEntryLoader(entry);
+  if (entry.kind === 'local' && session && !isMultiplayerRace) session.start();
+}
+
+function cancelRaceEntry() {
+  if (raceEntry) {
+    if (raceEntry.phase !== 'done') hideRaceEntryLoader(raceEntry);
+    raceEntry = null;
+  }
+  setIntroBanner(false);
+}
+
+// 每幀更新開場流程；回傳目前開場鏡頭進度（0..1），不在開場中則回傳 null
+function updateRaceEntry() {
+  const entry = raceEntry;
+  if (!entry || (state !== 'race' && state !== 'pause')) return null;
+  if (entry.kind === 'mp' && (entry.phase === 'waiting' || entry.phase === 'intro')) {
+    const g = mpGate;
+    if (!mpGateRaceActive || !g || g.stage === 'go') {
+      if (entry.phase === 'intro') finishIntro(entry);
+      else { entry.phase = 'done'; hideRaceEntryLoader(entry); }
+    } else if (g.stage === 'intro') {
+      const elapsed = (g.elapsed || 0) + (performance.now() - g.recvAt) / 1000;
+      if (entry.phase === 'waiting') startIntro(entry, elapsed);
+    } else if (entry.phase === 'waiting') {
+      showWaitingOthers(entry);
+    }
+  }
+  if (entry.phase !== 'intro') return null;
+  let t;
+  if (entry.kind === 'mp' && mpGate && mpGate.stage === 'intro') {
+    t = (mpGate.elapsed || 0) + (performance.now() - mpGate.recvAt) / 1000;
+  } else {
+    t = entry.introFrom + (performance.now() - entry.introStart) / 1000;
+  }
+  if (t >= INTRO_SEC) {
+    if (entry.kind === 'local') finishIntro(entry);
+    else { entry.phase = 'done'; setIntroBanner(false); }
+    return entry.kind === 'local' ? null : 1;
+  }
+  return Math.max(0, t / INTRO_SEC);
+}
+
+function onRaceGate(msg) {
+  if (!msg || !msg.gate) return;
+  mpGate = { ...msg.gate, recvAt: performance.now() };
+}
 
 function effectiveCustom() {
   if (!previewLock) return save.custom;
@@ -1894,6 +2008,7 @@ async function goMpHub() {
   manualOrbitActive = false;
   clearLobbyLineup();
   state = 'mpHub';
+  cancelRaceEntry();
   endRace();
   if (showChair) showChair.visible = true;
   show('mpHub');
@@ -1919,6 +2034,7 @@ async function goMpLobby(room) {
       preparing = true;
       state = 'mpLobby';
       isMultiplayerRace = false;
+      cancelRaceEntry();
       endRace();
       await ensureEnvironment(room.trackId, room.direction, { showLoader: false });
       if (showChair) showChair.visible = false;
@@ -1953,9 +2069,12 @@ async function startMultiplayerRace(msg) {
   foregroundWaiting++;
   foregroundTrack = config.trackId;
   const targetEid = envIdFor(config.trackId, config.direction);
-  const needLoader = !isEnvPreloaded(targetEid);
-  if (needLoader) showLoading();
-  const token = loadingToken;
+  beginRaceEntry('mp');
+  const entry = raceEntry;
+  mpGateRaceActive = true;
+  if (msg.gate) mpGate = { ...msg.gate, recvAt: performance.now() };
+  else if (!msg.resumed) mpGate = null;
+  await paintLoadingScreen();
   try {
     await withEnvLock(async () => {
       preparing = true;
@@ -1992,7 +2111,24 @@ async function startMultiplayerRace(msg) {
       }
       session.start();
       preparing = false;
-      if (needLoader && token === loadingToken) hideLoading();
+      // 本機載入完成：回報伺服器，並依伺服器目前階段決定等待其他玩家、播放開場鏡頭或直接比賽
+      if (raceEntry === entry) {
+        entry.phase = 'waiting';
+        mpClient.send({ type: 'race_loaded' });
+        const g = mpGate;
+        if (!g) {
+          // 舊版伺服器沒有開賽前等待流程：維持原本直接進入
+          entry.phase = 'done';
+          hideRaceEntryLoader(entry);
+        } else if (g.stage === 'go' || session.world.phase !== 'countdown') {
+          entry.phase = 'done';
+          hideRaceEntryLoader(entry);
+        } else if (g.stage === 'intro') {
+          startIntro(entry, (g.elapsed || 0) + (performance.now() - g.recvAt) / 1000);
+        } else {
+          showWaitingOthers(entry);
+        }
+      }
       $('touch').classList.toggle('show', isTouch);
       document.body.classList.add('playing');
       $('centerMsg').classList.add('hidden');
@@ -2002,7 +2138,7 @@ async function startMultiplayerRace(msg) {
   } catch (e) {
     console.warn(e);
     preparing = false;
-    if (needLoader && token === loadingToken) hideLoading();
+    if (raceEntry === entry) cancelRaceEntry();
   } finally {
     foregroundWaiting--;
   }
@@ -2028,6 +2164,7 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   garageReturnTo = 'menu';
   preparing = true;
   state = 'menu';
+  cancelRaceEntry();
   endRace();
   $('hudNetBadge').classList.add('hidden');
   await ensureEnvironment(save.trackId, localDirection(), { showLoader: false });
@@ -2060,6 +2197,7 @@ async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) 
   clearLobbyLineup();
   preparing = true;
   state = 'garage';
+  cancelRaceEntry();
   endRace();
   await ensureEnvironment(save.trackId, localDirection(), { showLoader: false });
   rebuildShowChair();
@@ -2084,14 +2222,15 @@ async function startRace() {
   manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
-  const needLoader = !isEnvPreloaded(localEnvId());
-  if (needLoader) showLoading();
+  beginRaceEntry('local');
+  const entry = raceEntry;
   const token = loadingToken;
-  try { await withEnvLock(() => startRaceLocked(token, { hideLoader: needLoader })); }
-  catch (e) { console.warn(e); preparing = false; if (needLoader && token === loadingToken) hideLoading(); }
+  await paintLoadingScreen();
+  try { await withEnvLock(() => startRaceLocked(token, { entry })); }
+  catch (e) { console.warn(e); preparing = false; if (raceEntry === entry) cancelRaceEntry(); }
   finally { foregroundWaiting--; }
 }
-async function startRaceLocked(token = loadingToken, { hideLoader = true } = {}) {
+async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
   mpClient.abandonReconnect();
   mpUI.clearRoom();
   mpUI.exitHub();
@@ -2122,9 +2261,10 @@ async function startRaceLocked(token = loadingToken, { hideLoader = true } = {})
   } catch (e) {
     console.warn('場景準備失敗', e);
   }
-  session.start();
+  // 載入完成後先播放 5 秒開場鏡頭，結束才開始倒數（session 延後啟動）
   preparing = false;
-  if (hideLoader && token === loadingToken) hideLoading();
+  if (entry && raceEntry === entry) startIntro(entry, 0);
+  else session.start();
   $('touch').classList.toggle('show', isTouch);
   document.body.classList.add('playing');
   $('centerMsg').classList.add('hidden');
@@ -2356,7 +2496,9 @@ function updateHUD(world) {
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
   updatePushHint(world, p);
 
-  if (world.phase === 'countdown') {
+  if (raceEntry && raceEntry.phase !== 'done' && (state === 'race' || state === 'pause')) {
+    setCenter('');
+  } else if (world.phase === 'countdown') {
     const n = Math.ceil(world.countdown - 0.6);
     setCenter(String(Math.max(1, n)));
   } else if (world.time < 1.0 && world.phase === 'racing') setCenter('出發！');
@@ -2594,7 +2736,9 @@ function frame(now) {
       }
     }
     const mode = state === 'results' ? 'results' : 'race';
+    const introProgress = state === 'results' ? null : updateRaceEntry();
     raceRenderer.update(dt, session.getAlpha(), mode);
+    if (introProgress !== null) raceRenderer.applyIntroCamera(introProgress);
     raceRenderer.hideNearCamera(mode);
     raceRenderer.render();
     if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
@@ -2726,7 +2870,7 @@ function buildPreloadEnvList(initialEid) {
     get blurActive() { return raceRenderer.blurActive; },
     get cachedEnvs() { return raceRenderer.cachedEnvIds(); },
     get preloadDone() { return preloadDone; },
-    startRace, goMenu, goGarage,
+    startRace, goMenu, goGarage, get raceEntry() { return raceEntry; },
     get renderer() { return renderer; },
     scene,
   };

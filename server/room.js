@@ -74,6 +74,11 @@ export function sanitizeRoomName(raw, fallback) {
   return [...cleaned].slice(0, ROOM_NAME_MAX).join('');
 }
 
+// 開賽前流程：房主開賽後先進入「等待載入」，所有連線中的玩家回報載入完成後，
+// 進行 5 秒開場鏡頭掃視（intro），之後才開始正常倒數。
+export const PRE_RACE_INTRO_SEC = 5;
+export const PRE_RACE_LOAD_TIMEOUT_MS = Number(process.env.PRERACE_LOAD_TIMEOUT_MS) || 60000; // 有人一直沒回報載入完成時，最多等 60 秒就繼續
+
 export class GameRoom {
   constructor({ code, number, name, hostPlayer, trackId = 'office', direction = 'forward', laps, maxPlayers = DEFAULT_MAX_PLAYERS, aiFill = true, isPublic = true, onChange, onEmpty }) {
     this.code = code;
@@ -94,6 +99,7 @@ export class GameRoom {
     this.createdAt = Date.now();
     this.tickCounter = 0;
     this.lastStandings = null;
+    this.preRace = null; // { stage: 'loading' | 'intro', loaded:Set, waitStart, introStart, timedOut }
     // 房間聊天紀錄（玩家訊息＋系統通知），保留最近 CHAT_HISTORY_MAX 則
     this.chatLog = [];
     this.chatSeq = 0;
@@ -179,6 +185,7 @@ export class GameRoom {
     slot.ws = ws;
     slot.connected = true;
     slot.disconnectedAt = 0;
+    if (this.preRace && this.preRace.stage === 'loading') this.preRace.loaded.delete(slot.id);
     slot.lastInput = emptyInput();
     slot.inputQueue = [];
     slot.inputSeq = 0;
@@ -211,6 +218,7 @@ export class GameRoom {
         yourId: slot.id,
         state: this.world.getNetState(),
         resumed: true,
+        gate: this.gateInfo(),
       });
     } else if ((this.phase === 'results' || (this.phase === 'lobby' && slot.inResults)) && this.lastStandings) {
       // 仍在結算畫面的玩家重連：即使其他人已回到大廳（房間 phase 已是 lobby），也送回本場結算
@@ -243,6 +251,11 @@ export class GameRoom {
         r.disconnected = true;
       }
       this.broadcastNotice('DISCONNECT', `${slot.name} 暫時離線，由 AI 暫代駕駛`);
+      // 等待載入期間有人斷線：不再等他，其餘人都載入完成就繼續
+      if (this.preRace && this.preRace.stage === 'loading') {
+        this.checkPreRaceLoading();
+        if (this.preRace && this.preRace.stage === 'loading') this.broadcastGate();
+      }
     } else {
       this.broadcastNotice('DISCONNECT', `${slot.name} 暫時斷線`);
     }
@@ -274,6 +287,11 @@ export class GameRoom {
       this.world = null;
       this.onEmpty?.(this.code);
       return;
+    }
+
+    if (this.phase === 'racing' && this.preRace && this.preRace.stage === 'loading') {
+      this.checkPreRaceLoading();
+      if (this.preRace && this.preRace.stage === 'loading') this.broadcastGate();
     }
 
     if (removed.isHost) {
@@ -435,6 +453,7 @@ export class GameRoom {
     };
     this.world = new RaceWorld(this.raceConfig);
     this.phase = 'racing';
+    this.preRace = { stage: 'loading', loaded: new Set(), waitStart: Date.now(), introStart: 0, timedOut: false };
     this.tickCounter = 0;
     this.lastStandings = null;
     for (const p of this.players) {
@@ -454,6 +473,7 @@ export class GameRoom {
         seed,
         yourId: p.id,
         state: initialState,
+        gate: this.gateInfo(),
       });
     }
     this.broadcastRoomState();
@@ -530,8 +550,84 @@ export class GameRoom {
     this.touch();
   }
 
+  // ---------- 開賽前：等待所有玩家載入 + 5 秒開場鏡頭 ----------
+  gateInfo() {
+    if (this.phase !== 'racing' || !this.world) return { stage: 'go' };
+    const g = this.preRace;
+    if (!g) return { stage: 'go' };
+    const connected = this.players.filter((p) => p.connected);
+    if (g.stage === 'loading') {
+      return {
+        stage: 'loading',
+        loaded: connected.filter((p) => g.loaded.has(p.id)).length,
+        total: connected.length,
+        loadedIds: connected.filter((p) => g.loaded.has(p.id)).map((p) => p.id),
+      };
+    }
+    return {
+      stage: 'intro',
+      elapsed: Math.round(Math.max(0, (Date.now() - g.introStart) / 1000) * 1000) / 1000,
+      duration: PRE_RACE_INTRO_SEC,
+      timedOut: !!g.timedOut,
+    };
+  }
+
+  broadcastGate() {
+    this.broadcast({ type: 'race_gate', gate: this.gateInfo() });
+  }
+
+  markLoaded(playerId) {
+    if (this.phase !== 'racing' || !this.preRace) return;
+    const slot = this.players.find((p) => p.id === playerId);
+    if (!slot) return;
+    if (this.preRace.stage !== 'loading') {
+      // 已經進入開場之後才載入完：只回覆目前階段，讓該玩家跟上
+      this.sendTo(slot, { type: 'race_gate', gate: this.gateInfo() });
+      return;
+    }
+    this.preRace.loaded.add(playerId);
+    this.checkPreRaceLoading();
+    if (this.preRace && this.preRace.stage === 'loading') this.broadcastGate();
+  }
+
+  checkPreRaceLoading(now = Date.now()) {
+    const g = this.preRace;
+    if (!g || g.stage !== 'loading') return;
+    const connected = this.players.filter((p) => p.connected);
+    const allLoaded = connected.length > 0 && connected.every((p) => g.loaded.has(p.id));
+    const timedOut = now - g.waitStart >= PRE_RACE_LOAD_TIMEOUT_MS;
+    if (allLoaded || timedOut) {
+      g.stage = 'intro';
+      g.introStart = now;
+      g.timedOut = timedOut && !allLoaded;
+      this.broadcastGate();
+    }
+  }
+
+  // 回傳 true 表示仍在開賽前流程，本步不推進比賽（倒數不開始）
+  advancePreRace(now = Date.now()) {
+    const g = this.preRace;
+    if (!g) return false;
+    if (g.stage === 'loading') {
+      this.checkPreRaceLoading(now);
+      return true;
+    }
+    if (g.stage === 'intro') {
+      if (now - g.introStart >= PRE_RACE_INTRO_SEC * 1000) {
+        this.preRace = null;
+        this.broadcast({ type: 'race_gate', gate: { stage: 'go' } });
+        return false; // 本步開始正常倒數
+      }
+      if (this.tickCounter % 12 === 0) this.broadcastGate();
+      this.tickCounter++;
+      return true;
+    }
+    return false;
+  }
+
   step() {
     if (this.phase !== 'racing' || !this.world) return;
+    if (this.preRace && this.advancePreRace()) return;
     const inputsById = {};
     const racing = this.world.phase === 'racing';
     for (const p of this.players) {
@@ -577,6 +673,7 @@ export class GameRoom {
   }
 
   finishRace() {
+    this.preRace = null;
     this.phase = 'results';
     const standings = this.world.getStandings().map((r) => ({
       id: r.id,

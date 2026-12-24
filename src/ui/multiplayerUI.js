@@ -249,7 +249,7 @@ export const MP_OVERLAY_HTML = `
   </div>
 `;
 
-export function createMultiplayerUI({ $, client, save, persist, showToast, getAppState, onOpenGarageFromLobby, onRoomChanged, onRaceStart, onReturnedToLobby, onRaceEnd, onLeftToHub, onCloseReconnectToMenu, onUpdateMenuId }) {
+export function createMultiplayerUI({ $, client, save, persist, showToast, getAppState, onRaceGate, onOpenGarageFromLobby, onRoomChanged, onRaceStart, onReturnedToLobby, onRaceEnd, onLeftToHub, onCloseReconnectToMenu, onUpdateMenuId }) {
   let rooms = [];
   // 單程賽道（秋名、赤城）顯示「單程」與方向，不顯示圈數
   const lapLabel = (r) => (isOpenTrack(r.trackId) ? `單程・${r.direction === 'reverse' ? '反向' : '正向'}` : `${r.laps} 圈`);
@@ -888,6 +888,10 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
       showLobbyNotice(msg.text);
       showToast(msg.text);
     }
+  });
+
+  client.on('race_gate', (msg) => {
+    onRaceGate?.(msg);
   });
 
   client.on('race_start', (msg) => {
