@@ -49,7 +49,7 @@ export const DRIFT = {
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
   exitGrip: 4.5,
 };
-PUSH.baseDv = 3.1;     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
+PUSH.baseDv = 1.3;     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
 // 碰撞/撞牆時加到晃動彈簧的速度上限（彈簧 k=60，衝量 1.3 約造成 0.15 弧度的擺幅）
 export const WOBBLE_HIT_MAX = 1.3;
