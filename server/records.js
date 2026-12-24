@@ -64,7 +64,7 @@ function saveRecords() {
   const dir = path.dirname(RECORDS_FILE);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${RECORDS_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
   fs.renameSync(tmp, RECORDS_FILE);
 }
 
