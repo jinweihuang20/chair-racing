@@ -1,27 +1,25 @@
 import { defineConfig } from 'vite';
 import { execSync } from 'node:child_process';
 
-// 版本號：建置時注入 git 短雜湊與提交日期（台灣時間），每次發布新版本都會改變。
-// 若建置環境沒有 git 或找不到提交，改用建置時間，確保建置不會失敗。
+// 版本號：建置時注入，格式為 v0.1.<提交數>，例如 v0.1.59。
+// 提交數是目前分支的提交總數，每次新提交都會加一，所以每次發布都會變。
+// 需要完整的 git 歷史；GitHub Pages 的 checkout 已設定 fetch-depth: 0。
+// 若沒有 git、歷史是淺層複製、或算不出提交數，改顯示 git 短雜湊，建置不會失敗。
 function git(cmd) {
   return execSync(cmd, { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
 }
-function formatTaipei(date) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
-  const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
-  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
-}
 function resolveAppVersion() {
   try {
+    const shallow = git('git rev-parse --is-shallow-repository');
+    const count = Number(git('git rev-list --count HEAD'));
+    if (shallow === 'false' && Number.isInteger(count) && count > 0) return `v0.1.${count}`;
+  } catch { /* 沒有 git 時走備援 */ }
+  try {
     const hash = git('git rev-parse --short=7 HEAD');
-    const ts = Number(git('git log -1 --format=%ct')) * 1000;
-    if (hash && Number.isFinite(ts) && ts > 0) return `${hash} · ${formatTaipei(new Date(ts))}`;
+    if (hash) return hash;
   } catch { /* 沒有 git 時走備援 */ }
   const sha = (process.env.GITHUB_SHA || '').slice(0, 7);
-  return `${sha || 'build'} · 建置 ${formatTaipei(new Date())}`;
+  return sha || 'build';
 }
 
 // 相對路徑 base：同一個 build 可以放在 https://<user>.github.io/chair-racing/ 這類專案頁，
