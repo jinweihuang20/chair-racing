@@ -1979,3 +1979,27 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
 }
 .intro-banner.hidden { display: none; }
 @keyframes introBannerIn { from { opacity: 0; transform: translateX(-50%) translateY(-10px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+
+
+/* ========== 版本號（載入畫面與主選單，用來確認線上版本是否已更新） ========== */
+.app-version {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+  color: rgba(243,245,248,0.62);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; pointer-events: none; user-select: text; -webkit-user-select: text;
+}
+.loading-version { margin-top: 2px; }
+.menu-version {
+  display: inline-block; margin-top: 5px; padding: 1px 7px; border-radius: 4px;
+  background: rgba(10,13,18,0.5);
+  text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .app-version { font-size: 10.5px; }
+  .menu-version { margin-top: 4px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .app-version { font-size: 10px; }
+  .menu-version { margin-top: 3px; }
+}

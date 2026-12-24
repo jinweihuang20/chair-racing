@@ -65,6 +65,8 @@ function persist() {
 }
 const save = loadSave();
 
+// 版本號由 vite.config.js 在建置時注入（git 短雜湊 · 提交日期），用來確認線上版本是否已更新。
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 const SPEEDO_MAX = 120; // 賽車式時速錶滿刻度 (km/h)
 let speedoShown = -1;
 const loadingTipText = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
@@ -84,6 +86,7 @@ app.innerHTML = `
       </div>
       <div class="loading-bar determinate" id="loadingBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="loadingBarFill"></i></div>
       <div class="loading-tip" id="loadingTip">${loadingTipText}</div>
+      <div class="app-version loading-version">版本 ${APP_VERSION}</div>
     </div>
   </div>
 
@@ -94,6 +97,7 @@ app.innerHTML = `
         <div class="brand-text">
           <h1>椅上<span>拉力賽</span></h1>
           <p class="brand-sub">椅背朝前，雙腳踩地往前衝・左腳左轉、右腳右轉</p>
+          <div class="app-version menu-version">版本 ${APP_VERSION}</div>
         </div>
       </div>
       <div class="menu-top-right">
