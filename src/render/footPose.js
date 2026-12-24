@@ -1,5 +1,6 @@
 // 依模擬中的踩地狀態，算出騎士腿部形態鍵的權重（純視覺，不影響模擬）。
-import { PUSH } from '../sim/world.js';
+// 動畫時間來自 pushVisual.js 的視覺時間，不再跟著模擬的短分段（約 0.083 秒）。
+import { VISUAL_PUSH } from './pushVisual.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -20,6 +21,7 @@ function sample(seq, t, out, side) {
   add(out, side, b, k);
 }
 
+// t：這一腳的視覺動畫時間（秒），< 0 表示沒有出腳
 export function footWeights(side, t, speed, brake, out) {
   if (t < 0) {
     if (brake > 0) { add(out, side, 'brake', 1); return; }
@@ -27,7 +29,7 @@ export function footWeights(side, t, speed, brake, out) {
     add(out, side, 'coast', coast);
     return;
   }
-  const { reach, stroke, duration } = PUSH;
+  const { reach, stroke, duration } = VISUAL_PUSH;
   const rec = duration - reach - stroke;
   const seq = [
     [0, null],
@@ -41,11 +43,12 @@ export function footWeights(side, t, speed, brake, out) {
   sample(seq, Math.min(t, duration), out, side);
 }
 
-export function legPoseFor(r) {
+// vis：updatePushVis 更新後的左右腳視覺狀態
+export function legPoseFor(r, vis) {
   const speed = Math.hypot(r.vx, r.vz);
   const brake = r.input ? r.input.brake || 0 : 0;
   const out = {};
-  footWeights('L', r.pushL ?? -1, speed, brake, out);
-  footWeights('R', r.pushR ?? -1, speed, brake, out);
+  footWeights('L', vis ? vis.L.vt : -1, speed, brake, out);
+  footWeights('R', vis ? vis.R.vt : -1, speed, brake, out);
   return out;
 }

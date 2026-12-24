@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildChair, disposeObject } from './chairModel.js';
 import { buildEnvironment } from './trackMesh.js';
 import { radialShadowTexture } from './assets.js';
-import { PUSH } from '../sim/world.js';
+import { newPushVis, updatePushVis, leanAmount } from './pushVisual.js';
 import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
 
@@ -373,7 +373,7 @@ export class RaceRenderer {
         if (ud.rider) {
           const upper = ud.rider.userData.upper;
           upper.rotation.z = -(lean + wobble) * 0.8 * swayK;
-          upper.rotation.x = -pitch * 1.3 + this.pushLean(r);
+          upper.rotation.x = -pitch * 1.3 + this.pushLean(v, r, dt);
           if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
           if (ud.rider.userData.keepFeetAboveFloor) {
             if (slopePitch !== 0) {
@@ -509,7 +509,13 @@ export class RaceRenderer {
   }
 
   smoothLegPose(v, r, dt) {
-    const target = legPoseFor(r);
+    // 出腳動畫用自己的視覺時間（約 0.42 秒），不跟著模擬 0.1 秒的踩地分段
+    if (!v.pushVis) v.pushVis = newPushVis();
+    if (v.pushVisUpdatedAt !== this.time) {
+      updatePushVis(v.pushVis, r, dt);
+      v.pushVisUpdatedAt = this.time;
+    }
+    const target = legPoseFor(r, v.pushVis);
     if (!v.legShown || dt <= 0) { v.legShown = { ...target }; return v.legShown; }
     const shown = v.legShown;
     const a = 1 - Math.exp(-dt / 0.06);
@@ -522,12 +528,13 @@ export class RaceRenderer {
     return shown;
   }
 
-  pushLean(r) {
-    let m = 0;
-    for (const t of [r.pushL, r.pushR]) {
-      if (t >= 0) m = Math.max(m, Math.sin(Math.PI * Math.min(1, t / PUSH.duration)));
+  pushLean(v, r, dt) {
+    if (!v.pushVis) v.pushVis = newPushVis();
+    if (v.pushVisUpdatedAt !== this.time) {
+      updatePushVis(v.pushVis, r, dt);
+      v.pushVisUpdatedAt = this.time;
     }
-    return m * 0.16;
+    return Math.max(leanAmount(v.pushVis.L.vt), leanAmount(v.pushVis.R.vt)) * 0.16;
   }
 
   hideNearCamera(mode) {
