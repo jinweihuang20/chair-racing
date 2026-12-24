@@ -2374,7 +2374,14 @@ $('btnRecords').onclick = () => openRecordsModal(save.trackId, localDirection())
 $('btnRecordsClose').onclick = closeRecordsModal;
 $('recordsModal').addEventListener('click', (e) => { if (e.target === $('recordsModal')) closeRecordsModal(); });
 window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && !$('recordsModal').classList.contains('hidden')) closeRecordsModal(); });
-$('btnAgain').onclick = handleResultsAgain;
+$('btnAgain').onclick = () => {
+  // 多人結算畫面的「回到房間」：只讓自己回到房間大廳，等伺服器回覆 returned_to_lobby 後切換畫面
+  if (isMultiplayerRace) {
+    if (state === 'results') mpClient.returnLobby();
+    return;
+  }
+  handleResultsAgain();
+};
 $('btnResultsMenu').onclick = handleResultsMenu;
 $('btnResultsGarage').onclick = handleResultsGarage;
 

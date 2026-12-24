@@ -865,6 +865,10 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
           return;
         }
         onRoomChanged?.(currentRoom, { entered: true, reconnected: true });
+        // 這個玩家已經被帶回房間等待畫面，但伺服器仍把他記成停留在結算畫面：
+        // 通知伺服器他已回到房間，否則房間會一直停在結算中（房間列表顯示「結算中」、其他人無法加入）。
+        // 之後伺服器補送的 race_end 不會讓他回到結算畫面：goMpLobby 會清掉比賽 session。
+        client.returnLobby();
         showToast('已重新連回房間，本場比賽已進入結算');
         return;
       }
