@@ -725,7 +725,7 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
               <span class="lp-name">${esc(p.name)}</span>
               ${isMe ? '<span class="lp-tag">你</span>' : ''}
             </div>
-            <div class="lp-sub">${esc(rd.name)}・${esc(ch.name)}・${esc(ti.name)}${pingText}</div>
+            <div class="lp-sub">${esc(rd.name)}${rd.autoThrottle ? '（自動油門）' : ''}・${esc(ch.name)}・${esc(ti.name)}${pingText}</div>
           </div>
           <span class="lp-state ${stateCls}">${stateText}</span>
         </div>`);

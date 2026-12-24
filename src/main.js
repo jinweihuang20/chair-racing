@@ -1392,15 +1392,16 @@ function renderGarage() {
   body.innerHTML = '';
 
   if (garageTab === 'rider') {
-    const sec = makeSection('選擇角色', '能力相同');
+    const sec = makeSection('選擇角色', '皆免費');
     const grid = document.createElement('div');
-    grid.className = 'rider-grid';
+    grid.className = 'rider-grid four';
     for (const o of Object.values(RIDERS)) {
       const active = o.id === c.riderIndex;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'rider-card' + (active ? ' selected' : '');
       b.innerHTML = `
+        ${o.autoThrottle ? '<span class="rider-badge">自動油門</span>' : ''}
         <div class="rider-avatar">${ICONS.rider}</div>
         <div class="rider-name">${o.name}</div>
         <div class="rider-state">${active ? '出賽中' : '點擊選用'}</div>
@@ -1417,7 +1418,7 @@ function renderGarage() {
 
     const hint = document.createElement('div');
     hint.className = 'info-strip muted';
-    hint.textContent = '三位角色皆可免費切換且操控能力完全一致。切換到「外觀」分頁可進一步調整頭盔與服裝配色。';
+    hint.textContent = '阿翰、大偉、小琳操控能力完全一致；阿殘內建自動油門，只需控制方向、煞車與漂移，極速上限為一般 8 成。切換到「外觀」分頁可調整頭盔與服裝配色。';
     body.appendChild(hint);
   } else if (garageTab === 'look') {
     const secH = makeSection('頭盔款式', '純外觀');
@@ -1492,7 +1493,7 @@ function renderGarage() {
     stats.innerHTML = statRows.map(([n, raw]) => {
       const pct = Math.round(Math.max(0.08, Math.min(1, raw)) * 100);
       return `<div class="stat-row"><span>${n}</span><div class="stat-track"><div class="stat-fill" style="width:${pct}%"></div></div><span class="stat-val">${pct}</span></div>`;
-    }).join('');
+    }).join('') + (st.autoThrottle ? `<div class="info-strip muted" style="margin-top:6px">阿殘自動油門：極速上限為一般 8 成（${st.maxSpeed.toFixed(1)} m/s）</div>` : '');
     secC.appendChild(stats);
     body.appendChild(secC);
 
@@ -2422,7 +2423,9 @@ function updatePushHint(world, p) {
   const racing = state === 'race' && !p.finished && (world.phase === 'countdown' || world.time < 7);
   el.classList.toggle('hidden', !racing);
   if (!racing) return;
-  const txt = isTouch ? '左右交替踩地直走' : 'Q 左腳・E 右腳 交替踩地';
+  const txt = p.stats?.autoThrottle
+    ? (isTouch ? '自動油門・按住左/右轉向' : '自動油門・按住 Q/Z 左轉・E/X 右轉')
+    : (isTouch ? '左右交替踩地直走' : 'Q 左腳・E 右腳 交替踩地');
   const html = `<span>${txt}</span><span class="feet"><i class="${p.pushL >= 0 ? 'on' : ''}">左</i><i class="${p.pushR >= 0 ? 'on' : ''}">右</i></span>`;
   if (html !== hintHtml) { hintHtml = html; el.innerHTML = html; }
 }

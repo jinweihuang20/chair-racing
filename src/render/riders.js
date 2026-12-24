@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadTintMask, loadGearMask, applyOutfitTint } from './riderTint.js';
-import { buildHelmet } from './helmets.js';
+import { buildHelmet, buildAutoGear } from './helmets.js';
 
 // 擬真騎士：Microsoft Rocketbox 人物（MIT 授權，見 public/models/LICENSE-Microsoft-Rocketbox.txt）
 // 在 Blender 中擺成坐姿，並為左右腳各自烘焙數個踩地姿勢為形態鍵（morph targets）：
@@ -107,6 +107,11 @@ export function createRealisticRider(seatTop, variant, outfit) {
   if (opts.helmet && opts.helmet !== 'none') {
     helmet = buildHelmet(opts.helmet, opts.helmetColor || '#24272c', vi);
     if (helmet) model.add(helmet);
+  }
+  // 自動油門角色（阿殘）加上專用運動護目鏡與頭帶（戴頭盔時隱藏頭帶，避免穿模）
+  if (opts.autoRider) {
+    const autoGear = buildAutoGear({ riderVariant: vi, withHeadband: !helmet });
+    if (autoGear) model.add(autoGear);
   }
 
   const rider = new THREE.Group();

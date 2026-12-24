@@ -76,11 +76,19 @@ export const MATERIALS = {
   plastic: { id: 'plastic', name: '塑膠' },
 };
 
-// 三位可選騎士（Microsoft Rocketbox，MIT 授權）
+// 四位可選騎士（阿翰／大偉／小琳為 Microsoft Rocketbox，MIT 授權；阿殘沿用阿翰模型並加上自動油門專用護目鏡與頭帶）
 export const RIDERS = {
   0: { id: 0, key: 'r0', name: '阿翰', desc: '男・條紋 Polo 衫、卡其短褲與運動鞋' },
   1: { id: 1, key: 'r1', name: '大偉', desc: '男・戶外機能背心、棕色工裝褲與靴子' },
   2: { id: 2, key: 'r2', name: '小琳', desc: '女・休閒上衣、深色短褲與平底鞋' },
+  3: {
+    id: 3,
+    key: 'r3',
+    name: '阿殘',
+    desc: '自動油門・只需控制方向、煞車與漂移；直線時雙腳同步推進，左轉踩左腳、右轉踩右腳；極速上限為一般 8 成',
+    autoThrottle: true,
+    speedMul: 0.8,
+  },
 };
 
 // 外觀配件（全部純裝飾，不影響速度與操控）
@@ -296,16 +304,20 @@ export function calcRaceReward({ position, isNewBest = false, isFirstTrackClear 
   return { total, lines };
 }
 
-// 由改裝計算實際操控參數（只有椅子種類與輪子影響操控；其他外觀項目維持公平）
+// 由改裝計算實際操控參數（椅子種類與輪子影響操控；特定角色特性如自動油門與極速倍率也在此套用）
 export function deriveStats(custom) {
   const c = sanitizeCustom(custom);
   const base = CHAIR_TYPES[c.chairType];
   const w = WHEEL_OPTIONS[c.wheel];
+  const rider = RIDERS[c.riderIndex] || RIDERS[0];
+  const speedMul = rider.speedMul ?? 1;
   return {
     ...base,
-    maxSpeed: base.maxSpeed * w.speedMul,
+    maxSpeed: base.maxSpeed * w.speedMul * speedMul,
     grip: base.grip * w.gripMul,
     driftGrip: base.driftGrip * w.gripMul,
     rollResist: base.rollResist * (w.rollMul || 1),
+    autoThrottle: !!rider.autoThrottle,
+    speedMul,
   };
 }

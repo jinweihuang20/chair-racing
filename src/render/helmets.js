@@ -346,3 +346,88 @@ export function buildHelmet(kind, color = '#24272c', riderVariant = 0) {
   wrap.add(inner);
   return wrap;
 }
+
+// 阿殘（自動油門角色）專用外觀識別：沿用 rider_0 頭骨定位加上運動風青藍護目鏡，
+// 未戴頭盔時額外加上青／橘雙色運動頭帶與小「AUTO」標章（不含形態鍵，不影響踩地貼地修正）。
+export function buildAutoGear({ riderVariant = 0, withHeadband = true } = {}) {
+  const anchor = HEAD_ANCHORS[riderVariant] || HEAD_ANCHORS[0];
+  const wrap = new THREE.Group();
+  wrap.name = 'auto_rider_gear';
+  wrap.position.set(...anchor.pos);
+  wrap.rotation.y = anchor.yaw;
+  wrap.scale.set(...anchor.scale);
+
+  const matFrame = mc('ag-frame', () => new THREE.MeshStandardMaterial({ color: 0x161c22, roughness: 0.4, metalness: 0.25 }));
+  const matLens = mc('ag-lens', () => new THREE.MeshPhysicalMaterial({
+    color: 0x123f4f,
+    emissive: 0x0a5d6e,
+    emissiveIntensity: 0.35,
+    roughness: 0.08,
+    metalness: 0.65,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+  }));
+  const matTeal = mc('ag-teal', () => new THREE.MeshStandardMaterial({ color: 0x1fb6a6, roughness: 0.65, metalness: 0.05 }));
+  const matAmber = mc('ag-amber', () => new THREE.MeshStandardMaterial({ color: 0xf09c2b, roughness: 0.4, metalness: 0.15 }));
+
+  // 包覆式運動護目鏡（對齊 eye band y≈-0.024, front z≈0.132, temple |x|≈0.082）
+  const visor = new THREE.Group();
+  const lensGeo = new THREE.CylinderGeometry(0.098, 0.095, 0.036, 20, 1, true, -0.78, 1.56);
+  const lens = new THREE.Mesh(lensGeo, matLens.clone());
+  lens.material.side = THREE.DoubleSide;
+  lens.scale.set(0.92, 1.0, 1.08);
+  lens.position.set(0, -0.026, 0.032);
+  visor.add(lens);
+
+  const browGeo = new THREE.TorusGeometry(0.098, 0.0055, 8, 22, 1.62);
+  const brow = new THREE.Mesh(browGeo, matFrame);
+  brow.rotation.x = Math.PI / 2;
+  brow.rotation.z = Math.PI / 2 - 0.81;
+  brow.scale.set(0.92, 1.08, 1.0);
+  brow.position.set(0, -0.008, 0.032);
+  visor.add(brow);
+
+  const accentGeo = new THREE.TorusGeometry(0.099, 0.003, 6, 20, 1.48);
+  const accent = new THREE.Mesh(accentGeo, matTeal);
+  accent.rotation.x = Math.PI / 2;
+  accent.rotation.z = Math.PI / 2 - 0.74;
+  accent.scale.set(0.92, 1.08, 1.0);
+  accent.position.set(0, -0.044, 0.032);
+  visor.add(accent);
+
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.009, 0.095), matFrame);
+    arm.position.set(side * 0.082, -0.018, 0.045);
+    arm.rotation.y = side * -0.06;
+    visor.add(arm);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.0085, 0.011, 0.022), matAmber);
+    tip.position.set(side * 0.084, -0.018, 0.005);
+    visor.add(tip);
+  }
+  wrap.add(visor);
+
+  // 未戴頭盔時加上青／橘運動頭帶，讓角色在主選單／車庫／賽道上更容易辨識
+  if (withHeadband) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.099, 0.012, 10, 28), matTeal);
+    band.rotation.x = Math.PI / 2;
+    band.scale.set(0.95, 1.09, 1.0);
+    band.position.set(0, 0.028, 0.004);
+    wrap.add(band);
+
+    const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.104, 0.0045, 6, 28, Math.PI * 0.9), matAmber);
+    stripe.rotation.x = Math.PI / 2;
+    stripe.rotation.z = Math.PI / 2 - Math.PI * 0.45;
+    stripe.scale.set(0.95, 1.09, 1.0);
+    stripe.position.set(0, 0.031, 0.004);
+    wrap.add(stripe);
+
+    const badge = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.016, 0.008), matFrame);
+    badge.position.set(0, 0.029, 0.116);
+    wrap.add(badge);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.006, 0.004), matAmber);
+    led.position.set(0, 0.029, 0.120);
+    wrap.add(led);
+  }
+
+  return wrap;
+}

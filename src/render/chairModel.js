@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, meshFabricTexture, clothTexture } from './assets.js';
 import { createRealisticRider } from './riders.js';
+import { RIDERS } from '../sim/chairs.js';
 
 // 椅子模型：局部座標 +Z 為前方，Y 向上，原點在地面中央。
 // 結構：root > lean（保留，不再傾斜）> [base（椅腳與輪子，永遠貼地）, sway（上半部依椅子類型左右搖）> swivel（椅面，會慣性旋轉）> rider]
@@ -837,6 +838,7 @@ function buildRider(c, seatTop, type, variant) {
     shoesColor: c.shoesColor || '',
     helmet: c.helmet || 'none',
     helmetColor: c.helmetColor || '#24272c',
+    autoRider: !!RIDERS[variant]?.autoThrottle,
   });
   if (real) return real;
   const M = riderMaterials(c.riderColor || '#3b5b8c');

@@ -280,6 +280,35 @@ export class RaceWorld {
     return dv;
   }
 
+  // 自動油門角色（例如「阿殘」）：依玩家的方向輸入自動產生與實際按腳一致的踩地脈衝。
+  // - 煞車或倒退時不自動推進，雙腳維持煞車動作。
+  // - 單按左腳（左轉）：左腳持續自動踩地（畫面左轉，僅左腳出腳）。
+  // - 單按右腳（右轉）：右腳持續自動踩地（畫面右轉，僅右腳出腳）。
+  // - 未按或雙腳同時按（直線）：等兩腳都可踩時同時踩下左右腳（直線不偏，腿部動作如同同時按下左右腳）。
+  resolveFootInput(r, inp, dt, vf) {
+    if (!r.stats.autoThrottle || r.isAI || this.phase !== 'racing' || r.finished) return inp;
+    if (inp.brake > 0 || vf < -0.5) {
+      return { leftFoot: 0, rightFoot: 0, brake: inp.brake, drift: inp.drift };
+    }
+    const wantL = !!inp.leftFoot && !inp.rightFoot;
+    const wantR = !!inp.rightFoot && !inp.leftFoot;
+    const readyL = r.pushL < 0 && r.pushLCd - dt <= 1e-6;
+    const readyR = r.pushR < 0 && r.pushRCd - dt <= 1e-6;
+    let leftFoot = 0;
+    let rightFoot = 0;
+    if (wantL) {
+      if (readyL && !r.prevLeftFoot) leftFoot = 1;
+    } else if (wantR) {
+      if (readyR && !r.prevRightFoot) rightFoot = 1;
+    } else {
+      if (readyL && readyR && !r.prevLeftFoot && !r.prevRightFoot) {
+        leftFoot = 1;
+        rightFoot = 1;
+      }
+    }
+    return { leftFoot, rightFoot, brake: inp.brake, drift: inp.drift };
+  }
+
   integrate(r, dt) {
     const st = r.stats;
     const inp = r.input;
@@ -292,8 +321,9 @@ export class RaceWorld {
     // 路面：離開賽道的草地/邊緣會變慢
     const surfaceGrip = r.offTrack ? 0.55 : 1;
 
-    // 雙腳踩地推進：只有「按下的那一刻」才踩一次，按住不放不會連續加速
-    const pushPower = this.updateFeet(r, inp, dt, vf, surfaceGrip);
+    // 雙腳踩地推進：一般角色只有「按下的那一刻」才踩一次；自動油門角色由 resolveFootInput 自動產生踩地脈衝
+    const footInp = this.resolveFootInput(r, inp, dt, vf);
+    const pushPower = this.updateFeet(r, footInp, dt, vf, surfaceGrip);
     vf += pushPower;
 
     // 煞車：雙腳踩住地面摩擦減速；靜止時用腳慢慢往後挪（倒退）
