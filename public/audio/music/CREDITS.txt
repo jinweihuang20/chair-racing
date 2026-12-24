@@ -1,0 +1,15 @@
+椅上拉力賽 背景音樂來源與授權
+
+所有背景音樂皆為 CC0 1.0（公眾領域貢獻），可自由使用，不需署名。
+以下列出來源以供紀錄。檔案已轉為 AAC（.m4a）並調整音量，辦公室一曲另剪去開頭與結尾的空白。
+
+賽道          曲名                                      作者                 來源                                                    授權
+辦公室        Dizzy Racing                              Zane Little Music    https://opengameart.org/content/dizzy-racing            CC0 1.0
+地下停車場    Darkness Road [Remake]                    MintoDog             https://opengameart.org/content/darkness-roadremake     CC0 1.0
+頂樓          Hot Roadway                               MintoDog             https://opengameart.org/content/hot-roadway             CC0 1.0
+秋名山        Fever Stadium                             MintoDog             https://opengameart.org/content/fever-stadium           CC0 1.0
+（正向／反向）
+赤城山        Blossom Mountain [Remake] (Climax)        MintoDog             https://opengameart.org/content/blossom-mountainremake  CC0 1.0
+（正向／反向）
+
+CC0 1.0：https://creativecommons.org/publicdomain/zero/1.0/

@@ -1,0 +1,152 @@
+// 椅上拉力賽背景音樂：每條賽道一首，比賽期間循環播放。
+// 與音效共用同一個 AudioContext（由 gameAudio 在第一次點擊／觸控後建立並解鎖），
+// 因此 iOS Safari 的解鎖規則與音效相同；分頁隱藏時 gameAudio 會 suspend AudioContext，音樂也會一起暫停。
+// 音樂直接接到輸出，不經過音效的壓縮器，音量固定比音效低。
+// 音樂檔載入或解碼失敗時只是沒有音樂，不影響遊戲。
+
+const MUSIC_FILES = {
+  office: 'audio/music/office.m4a',   // 辦公室：Dizzy Racing
+  parking: 'audio/music/parking.m4a', // 地下停車場：Darkness Road [Remake]
+  rooftop: 'audio/music/rooftop.m4a', // 頂樓：Hot Roadway
+  akina: 'audio/music/akina.m4a',     // 秋名山（正向／反向同一首）：Fever Stadium
+  akagi: 'audio/music/akagi.m4a',     // 赤城山（正向／反向同一首）：Blossom Mountain [Remake] (Climax)
+};
+const MUSIC_GAIN = 0.32;   // 音樂音量（音效主音量為 1），避免蓋過踩地聲
+const FADE_IN = 0.8;       // 淡入秒數
+const FADE_OUT = 0.6;      // 淡出秒數
+const base = import.meta.env.BASE_URL || './';
+
+export function createGameMusic(gameAudio) {
+  const buffers = new Map();  // trackId -> AudioBuffer（解碼後保留，重賽不必再解碼）
+  const loading = new Map();  // trackId -> Promise
+  const failedFor = new Map(); // trackId -> 載入失敗的 session（同一場比賽不重試，下一場再試）
+  let bus = null;
+  let busCtx = null;
+  let current = null;     // 正在播放：{ trackId, session, src, gain, startedAt, offset, buffer }
+  let pausedAt = null;    // 暫停時保留的位置：{ trackId, session, offset }
+  let wanted = null;      // { trackId, session, mode: 'play' | 'pause' }
+
+  function decode(ctx, data) {
+    return new Promise((resolve, reject) => {
+      // 同時支援 Promise 與舊式 callback 寫法
+      const r = ctx.decodeAudioData(data, resolve, reject);
+      if (r && typeof r.then === 'function') r.then(resolve, reject);
+    });
+  }
+
+  function load(trackId, session) {
+    if (buffers.has(trackId) || loading.has(trackId)) return;
+    const ctx = gameAudio.context;
+    if (!ctx) return;
+    const p = (async () => {
+      const res = await fetch(base + MUSIC_FILES[trackId]);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.arrayBuffer();
+      const buf = await decode(ctx, data);
+      if (!buf) throw new Error('decode failed');
+      buffers.set(trackId, buf);
+      // 只保留目前這首解碼後的資料（每首解碼後約 30～50 MB），避免手機記憶體累積
+      for (const k of [...buffers.keys()]) if (k !== trackId) buffers.delete(k);
+    })().catch((e) => {
+      console.warn('[music] 背景音樂載入失敗', trackId, e);
+      failedFor.set(trackId, session);
+    }).finally(() => { loading.delete(trackId); });
+    loading.set(trackId, p);
+  }
+
+  function ensureBus(ctx) {
+    if (bus && busCtx === ctx) return bus;
+    bus = ctx.createGain();
+    bus.gain.value = MUSIC_GAIN;
+    bus.connect(ctx.destination);
+    busCtx = ctx;
+    return bus;
+  }
+
+  // 停止目前播放的音樂；keepOffset 為 true 時記住播放位置供暫停後接續
+  function stopCurrent(fade, keepOffset) {
+    if (!current) return null;
+    const c = current;
+    current = null;
+    const ctx = busCtx;
+    let offset = c.offset;
+    try {
+      const t = ctx.currentTime;
+      if (keepOffset) offset = (c.offset + Math.max(0, t - c.startedAt)) % c.buffer.duration;
+      if (fade > 0) {
+        c.gain.gain.cancelScheduledValues(t);
+        c.gain.gain.setTargetAtTime(0, t, fade / 4);
+        c.src.stop(t + fade + 0.1);
+      } else {
+        c.src.stop();
+      }
+    } catch (e) { /* 已停止 */ }
+    return offset;
+  }
+
+  function startCurrent(trackId, session, buffer, offset) {
+    const ctx = gameAudio.context;
+    const out = ensureBus(ctx);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    const gain = ctx.createGain();
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(1, t + FADE_IN);
+    src.connect(gain);
+    gain.connect(out);
+    const off = ((offset % buffer.duration) + buffer.duration) % buffer.duration;
+    src.start(0, off);
+    src.onended = () => { try { src.disconnect(); gain.disconnect(); } catch (e) {} };
+    current = { trackId, session, src, gain, startedAt: t, offset: off, buffer };
+  }
+
+  // 每幀呼叫。mode：'play' 播放、'pause' 暫停（保留位置）、'stop' 停止（下次從頭播放）
+  function update(trackId, session, mode) {
+    try {
+      if (!trackId || !MUSIC_FILES[trackId] || !session || mode === 'stop') wanted = null;
+      else wanted = { trackId, session, mode: mode === 'pause' ? 'pause' : 'play' };
+      tick();
+    } catch (e) {
+      console.warn('[music] 背景音樂更新失敗', e);
+    }
+  }
+
+  function tick() {
+    if (!wanted) {
+      stopCurrent(FADE_OUT, false);
+      pausedAt = null;
+      return;
+    }
+    const { trackId, session, mode } = wanted;
+    // 換了比賽或換了賽道：停掉舊的，從頭開始
+    if (current && (current.session !== session || current.trackId !== trackId)) stopCurrent(0.25, false);
+    if (pausedAt && (pausedAt.session !== session || pausedAt.trackId !== trackId)) pausedAt = null;
+
+    if (mode === 'pause') {
+      if (current) {
+        const offset = stopCurrent(0.2, true);
+        pausedAt = { trackId, session, offset: offset || 0 };
+      }
+      return;
+    }
+
+    // 尚未解鎖（iOS 需第一次點擊）或分頁隱藏、AudioContext 未執行時先不播
+    const ctx = gameAudio.context;
+    if (!ctx || ctx.state !== 'running' || document.hidden) return;
+    if (current) return;
+
+    const buffer = buffers.get(trackId);
+    if (!buffer) {
+      if (failedFor.get(trackId) === session) return;
+      load(trackId, session);
+      return;
+    }
+    const offset = pausedAt && pausedAt.session === session && pausedAt.trackId === trackId ? pausedAt.offset : 0;
+    pausedAt = null;
+    startCurrent(trackId, session, buffer, offset);
+  }
+
+  return { update };
+}

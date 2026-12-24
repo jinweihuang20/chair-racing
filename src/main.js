@@ -30,8 +30,10 @@ import {
   fetchRecordsSummary, fetchLeaderboard, submitServerRecord, loadPendingRecords, savePendingRecords,
 } from './net/records.js';
 import { createGameAudio } from './audio/gameAudio.js';
+import { createGameMusic } from './audio/music.js';
 
 const gameAudio = createGameAudio();
+const gameMusic = createGameMusic(gameAudio); // 背景音樂與音效共用同一個 AudioContext
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -2733,6 +2735,8 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  // 不在比賽畫面（選單、車庫、大廳、等候室、載入中）時，背景音樂淡出停止
+  if (preparing || !session || (state !== 'race' && state !== 'pause' && state !== 'results')) gameMusic.update(null, null, 'stop');
   if (preparing) return;
 
   if (state === 'mpLobby' && lobbyGroup) {
@@ -2787,6 +2791,18 @@ function frame(now) {
     if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
     // 音效：踩地、滾輪、漂移依目前狀態更新；暫停或結算畫面時停止循環聲
     gameAudio.update(world, activeLocalPlayerId, { active: state === 'race' && (!paused || isMultiplayerRace) });
+    // 背景音樂：開場鏡頭、倒數與比賽中播放該賽道的音樂並循環；單機暫停時暫停並保留位置；
+    // 比賽結束（結算）、離開比賽、回到選單或大廳時淡出停止。音樂依賽道 id 選擇，山道正反向同一首。
+    {
+      let musicMode = 'stop';
+      if (state === 'race' || state === 'pause') {
+        const entryWaiting = raceEntry && (raceEntry.phase === 'loading' || raceEntry.phase === 'waiting');
+        if (world.phase === 'finished' || entryWaiting) musicMode = 'stop';
+        else if (state === 'pause' && !isMultiplayerRace) musicMode = 'pause';
+        else musicMode = 'play';
+      }
+      gameMusic.update(world.track && world.track.id, session, musicMode);
+    }
     if (world.phase === 'finished' && !resultsShown) showResults(world);
   }
 }
