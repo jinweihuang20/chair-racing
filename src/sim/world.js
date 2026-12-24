@@ -26,6 +26,7 @@ export const PUSH = {
   turnMax: 3.4,         // 角速度上限（rad/s）
   turnSameFoot: 1.15,   // 連續同一隻腳時轉向稍強
   playerTurnMul: 0.5,   // 玩家（含阿殘）每次踩地的轉向衝量倍率：turnKick 1.3 × 0.5，單踩一腳約由 30 度降為 15 度；AI 不套用
+  playerTurnMax: 1.7,   // 玩家（含阿殘）非漂移時的角速度上限（rad/s），為 turnMax 3.4 的一半，讓連續踩同一腳或阿殘按住單腳的持續轉向速度約減半；AI 仍用 turnMax
   yawFollow: 2.2,       // 滑行時速度方向逐漸跟上椅子朝向（1/s），放開腳後大致沿新方向前進
 };
 // ---- 漂移（賽車遊戲式甩尾，配合雙腳轉向）----
@@ -515,7 +516,7 @@ export class RaceWorld {
       vf -= vf * DRIFT.drag * dt;
     } else {
       r.yawRate = (r.yawRate || 0) * Math.exp(-PUSH.turnDamp * dt);
-      r.yawRate = clamp(r.yawRate, -PUSH.turnMax, PUSH.turnMax);
+      r.yawRate = clamp(r.yawRate, -PUSH.playerTurnMax, PUSH.playerTurnMax);
       if (Math.abs(r.yawRate) < 0.01) r.yawRate = 0;
       r.heading += r.yawRate * dir * dt;
     }
