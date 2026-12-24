@@ -1418,7 +1418,7 @@ function renderGarage() {
 
     const hint = document.createElement('div');
     hint.className = 'info-strip muted';
-    hint.textContent = '阿翰、大偉、小琳操控能力完全一致；阿殘內建自動油門，只需控制方向、煞車與漂移，極速上限為一般 8 成。切換到「外觀」分頁可調整頭盔與服裝配色。';
+    hint.textContent = '阿翰、大偉、小琳操控能力完全一致；阿殘內建自動油門，只需控制方向、煞車與漂移，極速上限為一般 7 成。切換到「外觀」分頁可調整頭盔與服裝配色。';
     body.appendChild(hint);
   } else if (garageTab === 'look') {
     const secH = makeSection('頭盔款式', '純外觀');
@@ -1493,7 +1493,7 @@ function renderGarage() {
     stats.innerHTML = statRows.map(([n, raw]) => {
       const pct = Math.round(Math.max(0.08, Math.min(1, raw)) * 100);
       return `<div class="stat-row"><span>${n}</span><div class="stat-track"><div class="stat-fill" style="width:${pct}%"></div></div><span class="stat-val">${pct}</span></div>`;
-    }).join('') + (st.autoThrottle ? `<div class="info-strip muted" style="margin-top:6px">阿殘自動油門：極速上限為一般 8 成（${st.maxSpeed.toFixed(1)} m/s）</div>` : '');
+    }).join('') + (st.autoThrottle ? `<div class="info-strip muted" style="margin-top:6px">阿殘自動油門：極速上限為一般 7 成（${st.maxSpeed.toFixed(1)} m/s）</div>` : '');
     secC.appendChild(stats);
     body.appendChild(secC);
 
