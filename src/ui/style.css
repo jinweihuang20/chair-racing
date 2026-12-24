@@ -967,7 +967,7 @@ body.playing .vignette { opacity: 0.25; }
 .results-panel.rank-2 .res-medal { background: rgba(214,221,232,0.14); border-color: rgba(214,221,232,0.45); color: #e2e8f0; }
 .results-panel.rank-3 .res-medal { background: rgba(205,136,82,0.16); border-color: rgba(205,136,82,0.5); color: #e09f68; }
 .results-head h2 { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: 0.06em; }
-.results-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.results-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .reward-badge {
   display: inline-flex; align-items: center; gap: 5px;
@@ -1898,3 +1898,40 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
 .track-sub { flex-direction: column; align-items: flex-start; gap: 1px; }
 .track-sub .track-best { align-items: flex-start; }
 .deck-head-left .eyebrow { white-space: nowrap; }
+
+/* 完成每圈提示：上中位置，避開頂部資訊、時速錶與腳踏板 */
+.lap-banner {
+  position: absolute; left: 50%; top: calc(var(--safe-t) + 76px); transform: translateX(-50%);
+  min-width: 150px; padding: 6px 22px 7px; text-align: center;
+  background: linear-gradient(90deg, rgba(8,10,14,0), rgba(8,10,14,0.82) 18%, rgba(8,10,14,0.82) 82%, rgba(8,10,14,0));
+  border-top: 2px solid var(--accent); border-bottom: 2px solid var(--accent);
+  pointer-events: none; z-index: 3;
+  animation: lapBannerIn .28s cubic-bezier(.15,1.25,.35,1);
+}
+.lap-banner-title {
+  font-size: clamp(22px, 4.6vw, 34px); font-weight: 900; font-style: italic; letter-spacing: 0.08em;
+  color: #fff; line-height: 1.1; white-space: nowrap;
+  text-shadow: 0 3px 14px rgba(0,0,0,0.85);
+}
+.lap-banner.final .lap-banner-title { color: #ff5a4a; }
+.lap-banner-sub { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 2px; }
+.lap-banner-time { font-size: 14px; font-weight: 800; color: #f3f5f8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lap-banner-best {
+  font-size: 11px; font-weight: 900; padding: 1px 7px; border-radius: 3px;
+  background: #b56cff; color: #fff; letter-spacing: 0.06em; white-space: nowrap;
+}
+.lap-banner.best { border-top-color: #b56cff; border-bottom-color: #b56cff; }
+@keyframes lapBannerIn {
+  from { transform: translateX(-50%) translateY(-14px) scale(0.9); opacity: 0; }
+  to { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .lap-banner { top: calc(var(--safe-t) + 176px); padding: 5px 16px 6px; }
+  .lap-banner-title { font-size: 24px; }
+  .lap-banner-time { font-size: 12.5px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .lap-banner { top: calc(var(--safe-t) + 84px); padding: 4px 16px 5px; }
+  .lap-banner-title { font-size: 22px; }
+  .lap-banner-time { font-size: 12px; }
+}

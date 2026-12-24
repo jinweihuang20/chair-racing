@@ -222,6 +222,10 @@ app.innerHTML = `
     </div>
 
     <div class="center-msg hidden" id="centerMsg"></div>
+    <div class="lap-banner hidden" id="lapBanner" aria-live="polite">
+      <div class="lap-banner-title" id="lapBannerTitle"></div>
+      <div class="lap-banner-sub"><span class="lap-banner-time" id="lapBannerTime"></span><span class="lap-banner-best hidden" id="lapBannerBest">最佳單圈</span></div>
+    </div>
     <div class="warn-msg hidden" id="wrongWay">${ICONS.alert}<span>逆向行駛！</span></div>
   </div>
 
@@ -2255,6 +2259,60 @@ function setCenter(msg) {
   }
 }
 
+// ---------- 完成每圈提示（繞圈賽道） ----------
+// 以本地玩家 lap 的變化判斷：lap 由 0→1 起才是完成第 1 圈（起跑線在起跑格前方，開賽時不會跨線）。
+// 單機與多人（伺服器快照）都直接讀 world 內的 lap，不依賴事件，因此多人模式同樣有效。
+const lapBanner = { world: null, lap: 0, best: 0, timer: null };
+function hideLapBanner() {
+  if (lapBanner.timer) { clearTimeout(lapBanner.timer); lapBanner.timer = null; }
+  const el = $('lapBanner');
+  if (el) el.classList.add('hidden');
+}
+function showLapBanner(title, timeText, isBest, final) {
+  const el = $('lapBanner');
+  el.classList.toggle('final', !!final);
+  el.classList.toggle('best', !!isBest);
+  $('lapBannerTitle').textContent = title;
+  $('lapBannerTime').textContent = timeText;
+  $('lapBannerBest').classList.toggle('hidden', !isBest);
+  el.classList.remove('hidden');
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  if (lapBanner.timer) clearTimeout(lapBanner.timer);
+  lapBanner.timer = setTimeout(() => { el.classList.add('hidden'); lapBanner.timer = null; }, 2600);
+}
+function trackLapBanner(world) {
+  const p = world.racers.find((r) => r.id === activeLocalPlayerId);
+  if (!p) return;
+  if (lapBanner.world !== world) {
+    lapBanner.world = world;
+    lapBanner.lap = p.lap;
+    lapBanner.best = 0;
+    hideLapBanner();
+    return;
+  }
+  const prev = lapBanner.lap;
+  if (p.lap === prev) return;
+  lapBanner.lap = p.lap;
+  if (world.open) return;                 // 單程山道沒有圈數提示
+  if (p.lap !== prev + 1 || prev < 0) return; // 重連或重置造成的跳動不提示
+  if (p.lap < 1) return;
+  // 第 1 圈模擬沒有寫入 lastLap（只在 lap > 1 時記錄），改用跨線後重設的 lapStartTime
+  const lapTime = p.lap === 1 ? p.lapStartTime : p.lastLap;
+  if (!(lapTime > 0)) return;
+  const isBest = !lapBanner.best || lapTime < lapBanner.best - 1e-6;
+  if (isBest) lapBanner.best = lapTime;
+  const timeText = `第 ${p.lap} 圈 ${fmtTime(lapTime)}`;
+  if (p.finished || p.lap >= world.laps) {
+    showLapBanner('完成比賽', timeText, isBest, true);
+  } else if (p.lap + 1 === world.laps) {
+    showLapBanner('最後一圈', timeText, isBest, true);
+  } else {
+    showLapBanner(`第 ${p.lap + 1} 圈`, timeText, isBest, false);
+  }
+}
+
 function updateHUD(world) {
   const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
   if (!p) return;
@@ -2431,11 +2489,9 @@ function showResults(world) {
   persist();
   updateMenuBadge();
 
-  const note = isNewBest ? '・刷新紀錄' : '';
-  const modeNote = isMultiplayerRace ? '・多人連線' : '';
-  const poseName = (VICTORY_POSES[save.custom.victoryPose] || VICTORY_POSES.nod).name;
-  const lapText = world.open ? `單程${world.direction === 'reverse' ? '・反向' : '・正向'}` : `${world.laps} 圈`;
-  $('resultsSub').textContent = `${(TRACKS[trackKey] || TRACKS.office).name}・${lapText}${modeNote}・${poseName}${note}`;
+  // 副標只保留賽道與方向／圈數；姿勢與新紀錄由下方紀錄區塊呈現，避免手機上換行
+  const lapText = world.open ? (world.direction === 'reverse' ? '反向' : '正向') : `${world.laps} 圈`;
+  $('resultsSub').textContent = `${(TRACKS[trackKey] || TRACKS.office).name}・${lapText}`;
   $('resultsReward').textContent = `+${reward.total}`;
   $('resultsRewardBreakdown').innerHTML = reward.lines
     .map((l) => `<span class="r-chip">${l.label} +${l.amount}</span>`)
@@ -2536,7 +2592,7 @@ function frame(now) {
     raceRenderer.update(dt, session.getAlpha(), mode);
     raceRenderer.hideNearCamera(mode);
     raceRenderer.render();
-    if (state !== 'results') updateHUD(world);
+    if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
     if (world.phase === 'finished' && !resultsShown) showResults(world);
   }
 }
