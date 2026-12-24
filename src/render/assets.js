@@ -26,12 +26,12 @@ export async function waitForTextures() {
   while (pendingTex.size) await Promise.all([...pendingTex]);
 }
 
-export function loadTex(path, { srgb = false, repeat = 1 } = {}) {
-  const key = path + srgb + repeat;
+export function loadTex(path, { srgb = false, repeat = 1, clamp = false } = {}) {
+  const key = path + srgb + repeat + clamp;
   if (cache.has(key)) return cache.get(key);
   const { promise, done } = trackPending();
   const t = texLoader.load(assetUrl(path), () => done(), undefined, () => done());
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.wrapS = t.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -40,8 +40,12 @@ export function loadTex(path, { srgb = false, repeat = 1 } = {}) {
   return t;
 }
 
+export function loadCutoutTex(path) {
+  return loadTex(path, { srgb: true, repeat: 1, clamp: true });
+}
+
 function loadTexReady(path, opts = {}) {
-  const key = path + Boolean(opts.srgb) + (opts.repeat ?? 1);
+  const key = path + Boolean(opts.srgb) + (opts.repeat ?? 1) + Boolean(opts.clamp);
   loadTex(path, opts);
   return texPromises.get(key) || Promise.resolve();
 }
@@ -181,8 +185,36 @@ const TRACK_ASSETS = {
   office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
   parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'], extraTex: ['tex/concrete_garage_diff_1k.webp'] },
   rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
-  akina: { hdr: null, tex: ['asphalt_track', 'forest_ground_04', 'mossy_rock'] },
-  akagi: { hdr: null, tex: ['asphalt_track', 'leafy_grass', 'mossy_rock'] },
+  akina: {
+    hdr: null,
+    tex: ['asphalt_track', 'forest_ground_04', 'mossy_rock', 'gravel_road', 'japanese_stone_wall', 'japanese_cedar_bark', 'pine_bark', 'concrete_floor_02'],
+    extraTex: ['tex/guardrail_metal_diff_512.webp'],
+    extraTexLinear: ['tex/guardrail_metal_nor_gl_512.webp', 'tex/guardrail_metal_arm_512.webp'],
+    extraCutout: [
+      'tex/cedar_branch_512.webp',
+      'tex/broad_leaf_512.webp',
+      'tex/grass_tuft_512.webp',
+      'tex/tree_card_cedar.webp',
+      'tex/tree_card_broad.webp',
+    ],
+  },
+  akagi: {
+    hdr: null,
+    tex: ['asphalt_track', 'leafy_grass', 'mossy_rock', 'gravel_road', 'japanese_stone_wall', 'japanese_cedar_bark', 'pine_bark', 'concrete_floor_02'],
+    extraTex: ['tex/guardrail_metal_diff_512.webp', 'tex/birch_bark_diff_512.webp'],
+    extraTexLinear: ['tex/guardrail_metal_nor_gl_512.webp', 'tex/guardrail_metal_arm_512.webp', 'tex/birch_bark_nor_gl_512.webp'],
+    extraCutout: [
+      'tex/cedar_branch_512.webp',
+      'tex/larch_branch_512.webp',
+      'tex/broad_leaf_512.webp',
+      'tex/birch_leaf_512.webp',
+      'tex/grass_tuft_512.webp',
+      'tex/tree_card_cedar.webp',
+      'tex/tree_card_larch.webp',
+      'tex/tree_card_broad.webp',
+      'tex/tree_card_birch.webp',
+    ],
+  },
 };
 
 export function prefetchSceneAssets(trackId = 'office') {
@@ -191,6 +223,8 @@ export function prefetchSceneAssets(trackId = 'office') {
     if (t.hdr) loadHDR(t.hdr).catch(() => {});
     for (const n of t.tex) pbrSet(n);
     for (const p of (t.extraTex || [])) loadTex(p, { srgb: true });
+    for (const p of (t.extraTexLinear || [])) loadTex(p);
+    for (const p of (t.extraCutout || [])) loadCutoutTex(p);
     pbrSet('leather_white');
   } catch (e) { /* 預先下載失敗不影響正常載入 */ }
 }
@@ -200,11 +234,15 @@ export async function preloadAllAssets(onProgress, { concurrency = 6 } = {}) {
   const hdrSet = new Set();
   const texSet = new Set(['leather_white']);
   const extraTexSet = new Set();
+  const extraTexLinSet = new Set();
+  const extraCutoutSet = new Set();
   for (const id of ALL_TRACK_IDS) {
     const t = TRACK_ASSETS[id];
     if (t.hdr) hdrSet.add(t.hdr);
     for (const n of t.tex) texSet.add(n);
     for (const p of (t.extraTex || [])) extraTexSet.add(p);
+    for (const p of (t.extraTexLinear || [])) extraTexLinSet.add(p);
+    for (const p of (t.extraCutout || [])) extraCutoutSet.add(p);
   }
 
   const jobs = [];
@@ -218,6 +256,12 @@ export async function preloadAllAssets(onProgress, { concurrency = 6 } = {}) {
   }
   for (const p of extraTexSet) {
     jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(p, { srgb: true }) });
+  }
+  for (const p of extraTexLinSet) {
+    jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(p) });
+  }
+  for (const p of extraCutoutSet) {
+    jobs.push({ label: '下載材質貼圖…', run: () => loadTexReady(p, { srgb: true, repeat: 1, clamp: true }) });
   }
 
   const total = jobs.length;
