@@ -1084,7 +1084,8 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
   #touch .brake { left: calc(50% - 66px); }
   #touch .drift { left: calc(50% + 4px); }
 
-  .results-panel { max-height: 53dvh; }
+  .results-panel { max-height: 76dvh; }
+  .results-panel .table-wrap { min-height: 124px; }
   .results-head h2 { font-size: 19px; }
   td, th { padding: 6px 5px; font-size: 12px; }
   .results-actions .btn { padding: 8px 8px; font-size: 13.5px; min-height: 40px; }
@@ -1832,9 +1833,16 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
 .res-records.hidden { display: none; }
 .rr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 900; color: #f6d378; margin-bottom: 4px; }
 .rr-board-btn { border: 1px solid rgba(240,184,64,0.5); background: rgba(240,184,64,0.12); color: #f6d378; border-radius: 99px; padding: 3px 9px; font-size: 11.5px; font-weight: 800; cursor: pointer; white-space: nowrap; }
-.rr-line { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; flex-wrap: wrap; }
-.rr-lbl { color: var(--muted); min-width: 6.5em; }
-.rr-line b { font-variant-numeric: tabular-nums; font-weight: 800; }
+.rr-line { display: grid; grid-template-columns: 6.6em minmax(0, 1fr); column-gap: 8px; align-items: baseline; padding: 2px 0; }
+.rr-lbl { color: var(--muted); min-width: 0; line-height: 1.35; }
+.rr-val { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.rr-srv-line .rr-val { column-gap: 10px; row-gap: 1px; }
+.rr-srv-rank, .rr-srv-best { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; max-width: 100%; }
+.rr-k { color: var(--muted); font-size: 0.9em; font-weight: 600; white-space: nowrap; }
+.rr-srv-best { color: #c9d1dc; }
+.rr-who { color: var(--muted); }
+.rr-updated { color: #8fd3a6; font-size: 0.88em; font-weight: 700; white-space: nowrap; }
+.rr-line b, .rr-val b { font-variant-numeric: tabular-nums; font-weight: 800; }
 .rr-line small { color: var(--muted); font-weight: 600; margin-left: 2px; }
 .rr-new { display: inline-block; padding: 0 6px; border-radius: 4px; background: #f0b840; color: #1a1205; font-size: 10.5px; font-weight: 900; letter-spacing: 0.04em; }
 .rr-note, .rr-muted { color: var(--muted); font-size: 11.5px; }

@@ -847,7 +847,7 @@ async function flushPendingRecords() {
 }
 
 function recordLine(label, value, extra = '') {
-  return `<div class="rr-line"><span class="rr-lbl">${label}</span><b>${value}</b>${extra}</div>`;
+  return `<div class="rr-line"><span class="rr-lbl">${label}</span><div class="rr-val"><b>${value}</b>${extra}</div></div>`;
 }
 function newBadge(text = '新紀錄') { return `<span class="rr-new">${text}</span>`; }
 
@@ -889,13 +889,16 @@ function serverRecordHtml(info) {
   const one = (label, part) => {
     if (!part) return;
     const best = part.serverBest;
-    let txt = part.rank ? `第 ${part.rank} 名／${part.total} 人` : '未列入前段';
-    if (best) txt += `・最快 ${fmtTime(best.time)}（${esc(best.name)}）`;
-    const badge = part.newServerBest ? newBadge('全伺服器新紀錄') : (part.improved && part.previous ? newBadge('刷新個人上傳') : '');
-    lines.push(recordLine(label, txt, badge));
+    const rank = part.rank ? `第 ${part.rank} 名／${part.total} 人` : '未列入前段';
+    let body = `<span class="rr-srv-rank"><span class="rr-k">你的名次</span><b>${rank}</b>`;
+    if (part.newServerBest) body += newBadge('全伺服器新紀錄');
+    body += '</span>';
+    if (best) body += `<span class="rr-srv-best"><span class="rr-k">最快</span><b>${fmtTime(best.time)}</b><span class="rr-who">（${esc(best.name)}）</span></span>`;
+    if (!part.newServerBest && part.improved && part.previous) body += '<span class="rr-updated">✓ 已更新你的上傳</span>';
+    lines.push(`<div class="rr-line rr-srv-line"><span class="rr-lbl">${label}</span><div class="rr-val">${body}</div></div>`);
   };
   if (open) one('全伺服器完賽', r.finish);
-  else { one('全伺服器單圈', r.lap); one(`全伺服器完賽（${info.laps} 圈）`, r.finish); }
+  else { one('全伺服器單圈', r.lap); one('全伺服器完賽', r.finish); }
   return lines.join('');
 }
 
