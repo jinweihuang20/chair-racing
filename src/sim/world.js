@@ -28,22 +28,24 @@ export const PUSH = {
   yawFollow: 2.2,       // 滑行時速度方向逐漸跟上椅子朝向（1/s），放開腳後大致沿新方向前進
 };
 // ---- 漂移（賽車遊戲式甩尾，配合雙腳轉向）----
-// 按住漂移（手機「漂移」鍵、空白鍵或 Shift）時踩彎內側的腳：椅尾甩出，進入側滑，椅子朝向比行進方向轉得更多。
+// 按住漂移（手機「漂移」鍵、空白鍵或 Shift）期間持續處於漂移狀態，直到放開為止；配合彎內側的腳：椅尾甩出，進入側滑，椅子朝向比行進方向轉得更多。
+// 只按住漂移、還沒有腳的方向時先等待，椅子照一般方式行駛；腳給方向後開始側滑。
 // 漂移中踩同一側（內側）的腳會加大滑移角，踩另一側的腳是反打，縮小滑移角。
 // 放開漂移後恢復抓地，行進方向跟上椅子朝向，沿新方向駛出。
 // 沒有最低速度限制；速度越低，能維持的滑移角自然越小。
 export const DRIFT = {
-  initAngle: 0.36,     // 起漂時的目標滑移角（rad，約 21°）
-  kickAngle: 0.10,     // 漂移中每踩一次內側腳增加的目標滑移角
-  counterAngle: 0.12,  // 每踩一次反打腳減少的目標滑移角
-  minAngle: 0.04,
-  maxAngle: 0.66,      // 目標滑移角上限（約 38°）
-  fullSpeed: 12,       // 達到此速度（m/s）時可維持完整滑移角；更低時依速度比例縮小（連續變化，不是門檻）
+  initAngle: 0.56,     // 起漂時的目標滑移角（rad，約 32°）
+  kickAngle: 0.12,     // 漂移中每踩一次內側腳增加的目標滑移角
+  counterAngle: 0.14,  // 每踩一次反打腳減少的目標滑移角
+  minAngle: 0.10,
+  maxAngle: 0.92,      // 目標滑移角上限（約 53°）
+  fullSpeed: 7,        // 達到此速度（m/s）時可維持完整滑移角；更低時依速度比例縮小（連續變化，不是門檻）
   kickWindow: 0.22,    // 先踩腳、隨後在這段時間內按下漂移，也算入彎起漂（秒）
-  yawGain: 7.0,        // 椅子朝向追向「行進方向＋目標滑移角」的速度
+  yawGain: 6.0,        // 椅子朝向追向「行進方向＋目標滑移角」的速度
   maxYaw: 4.2,
-  grip: 1.7,           // 漂移中的側向抓地
-  drag: 0.10,          // 漂移中額外的速度損耗
+  grip: 1.1,           // 漂移中的側向抓地（越小，行進方向越不跟著椅子朝向，側滑越明顯）
+  drag: 0.0,           // 漂移中額外的速度損耗
+  slideKeep: 0.85,     // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
   exitGrip: 4.5,
 };
@@ -382,35 +384,45 @@ export class RaceWorld {
     r.kickAge = (r.kickAge ?? 99) + dt;
     if (kick !== 0) { r.kickSide = kick; r.kickAge = 0; }
     const movingForward = vf > 0.05;
-    if (!r.driftActive && driftHeld && movingForward) {
-      // 起漂：按住漂移時踩腳；或按下漂移的那一刻左腳／右腳正按住（不論已按住多久），以按住的那隻腳決定方向；
-      // 兩腳同時按住時互相抵銷、不起漂。腳已放開但剛踩過不到 kickWindow 秒，按下漂移仍可起漂。
-      let side = kick;
-      if (side === 0 && driftPressed) {
-        const heldL = !!inp.leftFoot, heldR = !!inp.rightFoot;
-        if (heldL !== heldR) side = heldL ? 1 : -1;
-        else if (!heldL && !heldR && r.kickSide && r.kickAge <= DRIFT.kickWindow) side = r.kickSide;
-      }
-      if (side !== 0) {
+    const heldL = !!inp.leftFoot, heldR = !!inp.rightFoot;
+    // 漂移方向：這一步新踩的腳；沒有新踩腳時，只有單腳按住才算該腳方向（兩腳同時按住互相抵銷）；
+    // 腳都放開但剛踩過不到 kickWindow 秒，也沿用那一腳的方向。
+    const footDir = () => {
+      if (kick !== 0) return kick;
+      if (heldL !== heldR) return heldL ? 1 : -1;
+      if (!heldL && !heldR && r.kickSide && r.kickAge <= DRIFT.kickWindow) return r.kickSide;
+      return 0;
+    };
+    if (driftHeld) {
+      // 按住漂移期間持續處於漂移狀態，直到放開為止：不需要一直踩腳，也不會因為滑移角變小或速度變低而自己結束。
+      if (!r.driftActive) {
         r.driftActive = 1;
-        r.driftSide = side;
-        r.driftTarget = DRIFT.initAngle;
+        r.driftSide = 0;
+        r.driftTarget = 0;
         r.driftRecover = 0;
-        r.kickSide = 0;
       }
-    } else if (r.driftActive && driftHeld && kick !== 0) {
-      // 漂移中：同側腳加大滑移角，反打腳縮小滑移角
-      if (kick === r.driftSide) r.driftTarget = Math.min(DRIFT.maxAngle, r.driftTarget + DRIFT.kickAngle);
-      else r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - DRIFT.counterAngle);
-    }
-    if (r.driftActive && (!driftHeld || !movingForward)) {
-      // 放開漂移（或不再前進）：結束側滑，抓地在 exitTime 內逐漸恢復
+      if (!r.driftSide) {
+        // 還沒有方向：等腳給方向，期間椅子照一般方式行駛
+        const side = footDir();
+        if (side !== 0 && movingForward) {
+          r.driftSide = side;
+          r.driftTarget = DRIFT.initAngle;
+          r.kickSide = 0;
+        }
+      } else if (kick !== 0) {
+        // 漂移中：同側腳加大滑移角，反打腳縮小滑移角
+        if (kick === r.driftSide) r.driftTarget = Math.min(DRIFT.maxAngle, r.driftTarget + DRIFT.kickAngle);
+        else r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - DRIFT.counterAngle);
+      }
+    } else if (r.driftActive) {
+      // 放開漂移：結束側滑，抓地在 exitTime 內逐漸恢復
+      const hadSlide = !!r.driftSide;
       r.driftActive = 0;
       r.driftSide = 0;
       r.driftTarget = 0;
-      r.driftRecover = DRIFT.exitTime;
+      r.driftRecover = hadSlide ? DRIFT.exitTime : 0;
     }
-    const drifting = !!r.driftActive;
+    const drifting = !!r.driftActive && !!r.driftSide;
 
     if (drifting) {
       // 側滑中：讓椅子朝向追向「行進方向 + 側滑方向 × 目標滑移角」，
@@ -418,7 +430,7 @@ export class RaceWorld {
       const speedNow = Math.hypot(vf, vl);
       const velH = speedNow > 0.05 ? Math.atan2(r.vx, r.vz) : r.heading;
       const slip = angDiff(r.heading, velH); // 正值 = 朝向偏在行進方向的左側
-      const scale = clamp(speedNow / DRIFT.fullSpeed, 0, 1);
+      const scale = clamp(speedNow / DRIFT.fullSpeed, 0, 1) * (movingForward ? 1 : 0);
       const desired = r.driftSide * r.driftTarget * scale;
       const yawCmd = clamp((desired - slip) * DRIFT.yawGain, -DRIFT.maxYaw, DRIFT.maxYaw) * dir;
       r.yawRate = (r.yawRate || 0) * Math.exp(-8 * dt);
@@ -449,7 +461,16 @@ export class RaceWorld {
     const wvx = fx * vf + rx * vl, wvz = fz * vf + rz * vl;
     vf = wvx * nfx + wvz * nfz;
     vl = wvx * nrx + wvz * nrz;
+    const spBefore = Math.hypot(vf, vl);
     vl *= Math.exp(-grip * dt);
+    if (drifting && DRIFT.slideKeep > 0) {
+      // 側滑時側向速度被抓地消耗，總速度會跟著掉；把其中一部分補回，讓漂移中速度大致維持（不會加速）
+      const spAfter = Math.hypot(vf, vl);
+      if (spAfter > 0.05 && spBefore > spAfter) {
+        const k = 1 + (spBefore / spAfter - 1) * DRIFT.slideKeep;
+        vf *= k; vl *= k;
+      }
+    }
     // 滑行時讓移動方向慢慢跟上椅子朝向，放開腳後椅子會沿著轉過去的方向前進
     if (coasting && inp.brake <= 0 && vf > 0.5 && !drifting) {
       const k = 1 - Math.exp(-PUSH.yawFollow * dt);
