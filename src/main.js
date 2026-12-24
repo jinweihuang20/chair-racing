@@ -29,6 +29,9 @@ import {
   recordKey, courseLabel, RECORD_COURSES, migrateBestRecords, localRecord, legacyMountainRecord,
   fetchRecordsSummary, fetchLeaderboard, submitServerRecord, loadPendingRecords, savePendingRecords,
 } from './net/records.js';
+import { createGameAudio } from './audio/gameAudio.js';
+
+const gameAudio = createGameAudio();
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -2210,6 +2213,7 @@ async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) 
 }
 
 function endRace() {
+  gameAudio.resetRace();
   if (session) {
     session.dispose();
     session = null;
@@ -2729,7 +2733,9 @@ function frame(now) {
       // 單機模式由 raceRenderer.snapshot() 提供步間內插；多人模式由 NetworkSession 在每個固定步前保存 prev，避免與遠端快照內插衝突或雙重內插
       if (!isMultiplayerRace) raceRenderer.snapshot();
       session.update(dt);
-      for (const e of session.drainEvents()) {
+      const frameEvents = session.drainEvents();
+      gameAudio.handleEvents(frameEvents, world, activeLocalPlayerId);
+      for (const e of frameEvents) {
         if ((e.type === 'collision' && (e.a === activeLocalPlayerId || e.b === activeLocalPlayerId)) || (e.type === 'wall' && e.id === activeLocalPlayerId)) {
           if (e.impulse > 2) raceRenderer.addShake(Math.min(0.4, e.impulse * 0.04));
         }
@@ -2742,6 +2748,8 @@ function frame(now) {
     raceRenderer.hideNearCamera(mode);
     raceRenderer.render();
     if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
+    // 音效：踩地、滾輪、漂移依目前狀態更新；暫停或結算畫面時停止循環聲
+    gameAudio.update(world, activeLocalPlayerId, { active: state === 'race' && (!paused || isMultiplayerRace) });
     if (world.phase === 'finished' && !resultsShown) showResults(world);
   }
 }
