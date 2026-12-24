@@ -274,7 +274,7 @@ app.innerHTML = `
       <div class="table-wrap">
         <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
       </div>
-      <div class="res-wait-note hidden" id="resultsWaitNote">等待房主開始下一場或返回大廳…</div>
+      <div class="res-wait-note hidden" id="resultsWaitNote">等待房主返回大廳…</div>
       <div class="results-actions">
         <button class="btn ghost" id="btnResultsMenu" type="button">主選單</button>
         <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
@@ -2149,11 +2149,8 @@ function handleQuitFromRace() {
   goMenu();
 }
 function handleResultsAgain() {
-  if (isMultiplayerRace) {
-    if (mpUI.isHost) mpClient.rematch();
-    else showToast('等待房主開始下一場…');
-    return;
-  }
+  // 多人結算畫面不提供「再來一場」：下一場由房主回到大廳後正常開始（Enter 也一樣不觸發）
+  if (isMultiplayerRace) return;
   startRace();
 }
 function handleResultsMenu() {
@@ -2447,8 +2444,7 @@ function updateResultsButtons() {
     const isHost = mpUI.isHost;
     $('btnResultsMenu').textContent = isHost ? '回到大廳' : '離開房間';
     $('btnResultsGarage').classList.toggle('hidden', true);
-    $('btnAgain').classList.toggle('hidden', !isHost);
-    $('btnAgain').innerHTML = `${ICONS.restart}<span>再來一場</span>`;
+    $('btnAgain').classList.add('hidden'); // 多人模式所有人（含房主）都不顯示「再來一場」
     waitEl.classList.toggle('hidden', isHost);
   } else {
     $('btnResultsMenu').textContent = '主選單';
