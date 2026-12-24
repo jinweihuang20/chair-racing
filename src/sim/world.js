@@ -467,10 +467,10 @@ export class RaceWorld {
         // 通過終點線
         r.lap += 1;
         const lapTime = this.time - r.lapStartTime;
-        if (r.lap > 1) {
-          r.lastLap = lapTime;
-          if (!r.bestLap || lapTime < r.bestLap) r.bestLap = lapTime;
-        }
+        // 起跑格在終點線後方、lap 從 0 開始，且必須依序通過所有檢查點才會跨線，
+        // 所以 lap 由 0 變 1 就是完成第 1 圈；第 1 圈也要記入單圈時間與最佳單圈。
+        r.lastLap = lapTime;
+        if (!r.bestLap || lapTime < r.bestLap) r.bestLap = lapTime;
         r.lapStartTime = this.time;
         this.events.push({ type: 'lap', id: r.id, lap: r.lap });
         if (r.lap >= this.laps) {
