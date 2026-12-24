@@ -269,7 +269,7 @@ export function createGameAudio() {
         if (t - st.last < PUSH_MIN_GAP) continue;
         st.last = t;
         const g = r.id === localId ? 1 : otherGain(r, me);
-        play('strong_push', g); // 每次踩地都用同一個聲音（重踩地）
+        play('light_push', g); // 每次踩地都用同一個聲音（輕踩地）
       }
     }
 
