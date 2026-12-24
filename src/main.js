@@ -58,7 +58,8 @@ function persist() {
 }
 const save = loadSave();
 
-const SPEED_ARC_LEN = 188.5; // SVG 半圓弧長度
+const SPEEDO_MAX = 120; // 賽車式時速錶滿刻度 (km/h)
+let speedoShown = -1;
 const loadingTipText = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
 
 const app = document.getElementById('app');
@@ -179,15 +180,40 @@ app.innerHTML = `
     <div class="standings" id="standings"></div>
     <div class="minimap-wrap"><canvas class="minimap" id="minimap" width="260" height="260"></canvas></div>
     <div class="speedo">
-      <svg class="speedo-svg" viewBox="0 0 140 120" aria-hidden="true">
-        <path class="speedo-track" d="M 18 98 A 60 60 0 1 1 122 98" />
-        <path class="speedo-fill" id="speedArc" d="M 18 98 A 60 60 0 1 1 122 98" stroke-dasharray="${SPEED_ARC_LEN}" stroke-dashoffset="${SPEED_ARC_LEN}" />
+      <svg class="speedo-svg" viewBox="0 0 200 200" aria-hidden="true">
+        <defs>
+          <radialGradient id="speedoFace" cx="50%" cy="42%" r="62%">
+            <stop offset="0" stop-color="#2a303b" />
+            <stop offset="0.7" stop-color="#14181f" />
+            <stop offset="1" stop-color="#07090d" />
+          </radialGradient>
+          <linearGradient id="speedoBezel" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#8d97a6" />
+            <stop offset="0.45" stop-color="#3a414c" />
+            <stop offset="1" stop-color="#aab3c0" />
+          </linearGradient>
+        </defs>
+        <circle class="speedo-bezel" cx="100" cy="100" r="96" />
+        <circle class="speedo-face" cx="100" cy="100" r="91" />
+        <path class="speedo-track" d="M 36.36 163.64 A 90 90 0 1 1 163.64 163.64" />
+        <path class="speedo-redzone" d="M 183.15 65.56 A 90 90 0 0 1 163.64 163.64" />
+        <path class="speedo-fill" id="speedArc" d="M 36.36 163.64 A 90 90 0 1 1 163.64 163.64" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100" />
+        <g class="speedo-ticks"><line x1="46.97" y1="153.03" x2="38.48" y2="161.52" class="maj" /><line x1="33.48" y1="144.45" x2="27.66" y2="148.33" class="min" /><line x1="26.09" y1="130.61" x2="19.62" y2="133.29" class="min" /><line x1="21.54" y1="115.61" x2="14.67" y2="116.97" class="min" /><line x1="25" y1="100" x2="13" y2="100" class="maj" /><line x1="21.54" y1="84.39" x2="14.67" y2="83.03" class="min" /><line x1="26.09" y1="69.39" x2="19.62" y2="66.71" class="min" /><line x1="33.48" y1="55.55" x2="27.66" y2="51.67" class="min" /><line x1="46.97" y1="46.97" x2="38.48" y2="38.48" class="maj" /><line x1="55.55" y1="33.48" x2="51.67" y2="27.66" class="min" /><line x1="69.39" y1="26.09" x2="66.71" y2="19.62" class="min" /><line x1="84.39" y1="21.54" x2="83.03" y2="14.67" class="min" /><line x1="100" y1="25" x2="100" y2="13" class="maj" /><line x1="115.61" y1="21.54" x2="116.97" y2="14.67" class="min" /><line x1="130.61" y1="26.09" x2="133.29" y2="19.62" class="min" /><line x1="144.45" y1="33.48" x2="148.33" y2="27.66" class="min" /><line x1="153.03" y1="46.97" x2="161.52" y2="38.48" class="maj" /><line x1="166.52" y1="55.55" x2="172.34" y2="51.67" class="min" /><line x1="173.91" y1="69.39" x2="180.38" y2="66.71" class="min red" /><line x1="178.46" y1="84.39" x2="185.33" y2="83.03" class="min red" /><line x1="175" y1="100" x2="187" y2="100" class="maj red" /><line x1="178.46" y1="115.61" x2="185.33" y2="116.97" class="min red" /><line x1="173.91" y1="130.61" x2="180.38" y2="133.29" class="min red" /><line x1="166.52" y1="144.45" x2="172.34" y2="148.33" class="min red" /><line x1="153.03" y1="153.03" x2="161.52" y2="161.52" class="maj red" /></g>
+        <g class="speedo-labels"><text x="56.16" y="143.84">0</text><text x="38" y="100">20</text><text x="56.16" y="56.16">40</text><text x="100" y="38">60</text><text x="143.84" y="56.16">80</text><text x="162" y="100" class="red">100</text><text x="143.84" y="143.84" class="red">120</text></g>
+        <text class="speedo-cap" x="100" y="66">km/h</text>
+        <g class="speedo-needle" id="speedNeedle" transform="rotate(-135 100 100)">
+          <polygon points="97.2,106 102.8,106 101,20 99,20" />
+          <polygon class="tail" points="97.8,100 102.2,100 101.6,112 98.4,112" />
+        </g>
+        <circle class="speedo-hub" cx="100" cy="100" r="8" />
+        <circle class="speedo-hub-dot" cx="100" cy="100" r="3" />
+        <g class="speedo-read">
+          <rect class="speedo-read-bg" x="62" y="140" width="76" height="36" rx="5" />
+          <text class="kmh" id="speedNum" x="100" y="168">0</text>
+        </g>
       </svg>
-      <div class="speedo-read">
-        <div class="kmh" id="speedNum">0</div>
-        <div class="unit">km/h</div>
-      </div>
     </div>
+
     <div class="center-msg hidden" id="centerMsg"></div>
     <div class="warn-msg hidden" id="wrongWay">${ICONS.alert}<span>逆向行駛！</span></div>
   </div>
@@ -1987,11 +2013,14 @@ function updateHUD(world) {
   $('bestLap').textContent = p.bestLap ? fmtTime(p.bestLap) : '--';
 
   const kmh = Math.round(Math.hypot(p.vx, p.vz) * 3.6);
-  $('speedNum').textContent = kmh;
-  const ratio = Math.max(0, Math.min(1, kmh / 105));
-  const arc = $('speedArc');
-  arc.style.strokeDashoffset = (SPEED_ARC_LEN * (1 - ratio)).toFixed(1);
-  arc.style.stroke = ratio > 0.82 ? '#e84545' : ratio > 0.55 ? '#f0b840' : '#2ed573';
+  if (kmh !== speedoShown) {
+    speedoShown = kmh;
+    $('speedNum').textContent = kmh;
+    const ratio = Math.max(0, Math.min(1, kmh / SPEEDO_MAX));
+    // 進度弧使用 pathLength=100，虛線長度與路徑實際長度無關，不會斷成兩段
+    $('speedArc').setAttribute('stroke-dashoffset', (100 * (1 - ratio)).toFixed(2));
+    $('speedNeedle').setAttribute('transform', `rotate(${(-135 + 270 * ratio).toFixed(2)} 100 100)`);
+  }
 
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
   updatePushHint(world, p);

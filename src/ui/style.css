@@ -764,27 +764,39 @@ body.playing .vignette { opacity: 0.25; }
 }
 .minimap { width: 100%; height: 100%; display: block; }
 
-/* 數位時速弧表 */
+/* 賽車式圓形時速錶：刻度、指針、紅色高速區、數位時速 */
 .speedo {
   position: absolute; right: var(--safe-r); bottom: var(--safe-b);
-  width: 128px; height: 112px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: rgba(9,12,17,0.62); border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
-  clip-path: var(--chamfer);
+  width: 136px; height: 136px;
+  filter: drop-shadow(0 4px 12px rgba(0,0,0,0.55));
 }
-.speedo-svg { position: absolute; inset: 2px; width: calc(100% - 4px); height: calc(100% - 4px); }
-.speedo-track { fill: none; stroke: rgba(255,255,255,0.12); stroke-width: 7; stroke-linecap: round; }
-.speedo-fill {
-  fill: none; stroke: var(--accent); stroke-width: 7; stroke-linecap: round;
-  transition: stroke-dashoffset .08s linear, stroke .15s;
+.speedo-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.speedo-bezel { fill: url(#speedoBezel); }
+.speedo-face { fill: url(#speedoFace); stroke: rgba(0,0,0,0.7); stroke-width: 1.5; }
+.speedo-track { fill: none; stroke: rgba(255,255,255,0.10); stroke-width: 5; }
+.speedo-redzone { fill: none; stroke: rgba(232,69,69,0.55); stroke-width: 5; }
+.speedo-fill { fill: none; stroke: var(--accent); stroke-width: 5; }
+.speedo-ticks line { stroke: rgba(243,245,248,0.75); stroke-width: 1.6; }
+.speedo-ticks line.maj { stroke: #f3f5f8; stroke-width: 3; }
+.speedo-ticks line.red { stroke: #ff5a5a; }
+.speedo-labels text {
+  fill: #f3f5f8; font-size: 15px; font-weight: 900; font-style: italic;
+  text-anchor: middle; dominant-baseline: central;
 }
-.speedo-read { position: relative; text-align: center; margin-top: 10px; }
+.speedo-labels text.red { fill: #ff6b6b; }
+.speedo-cap {
+  fill: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: 0.12em;
+  text-anchor: middle; dominant-baseline: central;
+}
+.speedo-needle polygon { fill: #ff3b30; stroke: rgba(60,0,0,0.5); stroke-width: 0.6; }
+.speedo-needle polygon.tail { fill: #c9ced6; stroke: none; }
+.speedo-hub { fill: #1b2029; stroke: #aab3c0; stroke-width: 2; }
+.speedo-hub-dot { fill: #ff3b30; }
+.speedo-read-bg { fill: rgba(0,0,0,0.55); stroke: rgba(255,255,255,0.16); stroke-width: 1; }
 .speedo .kmh {
-  font-size: 34px; font-weight: 900; font-style: italic; line-height: 0.92;
-  font-variant-numeric: tabular-nums; text-shadow: 0 2px 10px rgba(0,0,0,0.6);
+  fill: #ffffff; font-size: 26px; font-weight: 900; font-style: italic;
+  text-anchor: middle; font-variant-numeric: tabular-nums;
 }
-.speedo .unit { font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.14em; margin-top: 2px; }
 
 /* 中央倒數 / 出發 / 完賽 */
 .center-msg {
@@ -1062,9 +1074,7 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
   .timing-main b { font-size: 16px; }
   .timing-splits { font-size: 10.5px; gap: 7px; }
   .minimap-wrap { width: 88px; height: 88px; bottom: 138px; }
-  .speedo { width: 96px; height: 84px; bottom: auto; top: calc(var(--safe-t) + 64px); }
-  .speedo .kmh { font-size: 25px; }
-  .speedo-read { margin-top: 8px; }
+  .speedo { width: 106px; height: 106px; bottom: auto; top: calc(var(--safe-t) + 64px); }
   .push-hint { top: auto; bottom: max(94px, calc(env(safe-area-inset-bottom) + 84px)); font-size: 11px; padding: 4px 10px; }
 
   #touch .footL, #touch .footR { width: 98px; height: 98px; bottom: max(18px, env(safe-area-inset-bottom)); }
@@ -1105,8 +1115,7 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
 
   .standings { display: none; }
   .minimap-wrap { width: 82px; height: 82px; bottom: 108px; }
-  .speedo { width: 92px; height: 80px; bottom: 108px; }
-  .speedo .kmh { font-size: 24px; }
+  .speedo { width: 100px; height: 100px; bottom: 108px; }
   .push-hint { top: calc(var(--safe-t) + 42px); font-size: 11px; }
   #touch .footL, #touch .footR { width: 84px; height: 84px; bottom: max(12px, env(safe-area-inset-bottom)); }
   #touch .footL span, #touch .footR span { font-size: 17px; }
@@ -1130,8 +1139,7 @@ body.playing input, body.playing textarea { -webkit-user-select: text; user-sele
 /* 觸控裝置無滑鼠時縮小 HUD 干擾 */
 @media (pointer: coarse) and (min-width: 761px) {
   .minimap-wrap { width: 106px; height: 106px; bottom: 140px; }
-  .speedo { width: 108px; height: 94px; bottom: 140px; }
-  .speedo .kmh { font-size: 29px; }
+  .speedo { width: 116px; height: 116px; bottom: 140px; }
 }
 
 
