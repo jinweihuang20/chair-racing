@@ -149,6 +149,7 @@ export class GameRoom {
       ackedSeq: 0, // 伺服器實際已模擬完成的 seq
       pingMs: 0,
       joinedAt: Date.now(),
+      inResults: false, // 多人結算畫面：此玩家是否仍停留在結算畫面（尚未按「回到房間」）
     };
     this.players.push(slot);
     this.touch();
@@ -211,7 +212,8 @@ export class GameRoom {
         state: this.world.getNetState(),
         resumed: true,
       });
-    } else if (this.phase === 'results' && this.lastStandings) {
+    } else if ((this.phase === 'results' || (this.phase === 'lobby' && slot.inResults)) && this.lastStandings) {
+      // 仍在結算畫面的玩家重連：即使其他人已回到大廳（房間 phase 已是 lobby），也送回本場結算
       this.sendTo(slot, {
         type: 'race_end',
         standings: this.lastStandings,
@@ -391,7 +393,8 @@ export class GameRoom {
     if (!this.aiFill && activePlayers.length < 2) {
       return { ok: false, code: 'NEED_PLAYERS', message: '未開啟 AI 補位時，至少需要 2 位玩家才能開賽' };
     }
-    const notReady = activePlayers.filter((p) => !p.isHost && !p.ready);
+    // 仍停留在結算畫面的玩家不算「未準備」：他們留在房間，開賽時一併進入新比賽
+    const notReady = activePlayers.filter((p) => !p.isHost && !p.ready && !p.inResults);
     if (!allowFromResults && notReady.length > 0) {
       return { ok: false, code: 'NOT_READY', message: `還有 ${notReady.length} 位玩家尚未準備` };
     }
@@ -439,6 +442,7 @@ export class GameRoom {
       p.inputQueue = [];
       p.inputSeq = 0;
       p.ackedSeq = 0;
+      p.inResults = false;
     }
     this.touch();
 
@@ -457,33 +461,29 @@ export class GameRoom {
     return { ok: true };
   }
 
+  // 結算畫面「回到房間」：只讓送出要求的這位玩家回到房間大廳，其他仍在結算畫面的玩家不受影響。
+  // 房主與非房主都可以各自決定；第一位玩家回到房間後，房間對已回來的人就當作大廳運作
+  // （準備、房主設定、房主開始比賽），仍在結算畫面的人繼續留在結算畫面，且仍是房間成員。
   returnToLobby(playerId) {
     const slot = this.players.find((p) => p.id === playerId);
-    if (this.phase === 'lobby') return { ok: true };
-    // 允許房主從結算畫面帶全員回大廳
-    if (!slot || !slot.isHost) return { ok: false, code: 'NOT_HOST', message: '只有房主可以帶大家回到大廳' };
-    if (this.phase !== 'results') return { ok: false, code: 'INVALID_STATE', message: '比賽尚未結束' };
-
-    this.phase = 'lobby';
-    this.world = null;
-    this.raceConfig = null;
-    this.lastStandings = null;
-    // 移除結算期間已斷線的玩家
-    this.players = this.players.filter((p) => p.connected);
-    if (this.players.length === 0) {
-      this.onEmpty?.(this.code);
+    if (!slot) return { ok: false, code: 'NOT_IN_ROOM', message: '不在此房間中' };
+    if (this.phase === 'lobby' && !slot.inResults) {
+      // 已經在大廳：只把本人帶回大廳畫面
+      this.sendTo(slot, { type: 'returned_to_lobby', room: this.toPublicState() });
       return { ok: true };
     }
+    if (this.phase !== 'results' && this.phase !== 'lobby') return { ok: false, code: 'INVALID_STATE', message: '比賽尚未結束' };
+
+    slot.inResults = false;
+    slot.ready = !!slot.isHost;
+    slot.lastInput = emptyInput();
+    slot.inputQueue = [];
+    slot.inputSeq = 0;
+    slot.ackedSeq = 0;
+    this.phase = 'lobby';
     if (!this.players.some((p) => p.isHost)) this.promoteNextHost();
-    for (const p of this.players) {
-      p.ready = p.isHost;
-      p.lastInput = emptyInput();
-      p.inputQueue = [];
-      p.inputSeq = 0;
-      p.ackedSeq = 0;
-    }
     this.touch();
-    this.broadcast({ type: 'returned_to_lobby', room: this.toPublicState() });
+    this.sendTo(slot, { type: 'returned_to_lobby', room: this.toPublicState() });
     this.broadcastRoomState();
     this.onChange?.();
     return { ok: true };
@@ -591,6 +591,7 @@ export class GameRoom {
       custom: r.custom,
     }));
     this.lastStandings = standings;
+    for (const p of this.players) p.inResults = true;
     // 先送最後一次狀態確保所有客戶端一致進入 finished
     const ack = {};
     for (const p of this.players) ack[p.id] = p.ackedSeq;
@@ -690,6 +691,7 @@ export class GameRoom {
         isHost: p.isHost,
         connected: p.connected,
         pingMs: p.pingMs,
+        inResults: !!p.inResults,
       })),
     };
   }

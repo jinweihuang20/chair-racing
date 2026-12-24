@@ -713,6 +713,7 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
       let stateCls = 'wait', stateText = '未準備';
       if (p.isHost) { stateCls = 'host'; stateText = '房主'; }
       else if (!p.connected) { stateCls = 'wait'; stateText = '重連中'; }
+      else if (p.inResults) { stateCls = 'wait'; stateText = '結算中'; }
       else if (p.ready) { stateCls = 'ready'; stateText = '已準備'; }
       const pingText = p.connected && p.pingMs > 0 ? `・${p.pingMs}ms` : '';
       rows.push(`
@@ -763,7 +764,8 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
     const mainBtn = $('btnLobbyMain');
     const waitNote = $('lobbyWaitNote');
     if (isHost) {
-      const notReady = r.players.filter((p) => !p.isHost && !p.ready && p.connected).length;
+      // 仍停留在結算畫面的玩家不算未準備（與伺服器一致），開賽時會一併進入新比賽
+      const notReady = r.players.filter((p) => !p.isHost && !p.ready && p.connected && !p.inResults).length;
       const needMore = !r.aiFill && r.players.filter((p) => p.connected).length < 2;
       mainBtn.className = 'btn primary main-cta';
       mainBtn.innerHTML = `${ICONS.play}<span>開始比賽</span>`;
@@ -854,13 +856,16 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
         showToast('已重新連回比賽！');
         return;
       }
-      if (msg.room?.phase === 'results') {
+      const meSlot = msg.room?.players?.find((p) => p.id === client.playerId);
+      // 房間已回到大廳，但自己還沒按「回到房間」：仍算在結算畫面
+      const stillInResults = msg.room?.phase === 'results' || (msg.room?.phase === 'lobby' && !!meSlot?.inResults);
+      if (stillInResults) {
         if (getAppState?.() === 'results') {
           showToast('已重新連回結算畫面');
           return;
         }
         onRoomChanged?.(currentRoom, { entered: true, reconnected: true });
-        showToast('本場比賽已進入結算，等待房主開下一場或回大廳');
+        showToast('已重新連回房間，本場比賽已進入結算');
         return;
       }
       onRoomChanged?.(currentRoom, { entered: true, reconnected: true });

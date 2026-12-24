@@ -274,7 +274,6 @@ app.innerHTML = `
       <div class="table-wrap">
         <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
       </div>
-      <div class="res-wait-note hidden" id="resultsWaitNote">等待房主返回大廳…</div>
       <div class="results-actions">
         <button class="btn ghost" id="btnResultsMenu" type="button">主選單</button>
         <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
@@ -2148,36 +2147,31 @@ function handleQuitFromRace() {
   }
   goMenu();
 }
+function leaveMultiplayerRoomToHub() {
+  mpClient.leaveRoom();
+  mpUI.clearRoom();
+  isMultiplayerRace = false;
+  activeLocalPlayerId = 'player';
+  goMpHub();
+}
 function handleResultsAgain() {
-  // 多人結算畫面不提供「再來一場」：下一場由房主回到大廳後正常開始（Enter 也一樣不觸發）
+  // 多人結算畫面不提供「再來一場」：Enter（含按鈕取得焦點後按 Enter）不會重賽，也不會代替玩家按「回到房間」
   if (isMultiplayerRace) return;
   startRace();
 }
 function handleResultsMenu() {
+  // 多人結算畫面的「離開」：只讓自己離開房間，回到多人大廳（房間列表）
   if (isMultiplayerRace) {
-    if (mpUI.isHost) mpClient.returnLobby();
-    else {
-      mpClient.leaveRoom();
-      mpUI.clearRoom();
-      isMultiplayerRace = false;
-      activeLocalPlayerId = 'player';
-      goMpHub();
-    }
+    leaveMultiplayerRoomToHub();
     return;
   }
   goMenu();
 }
 function handleResultsGarage() {
   if (isMultiplayerRace) {
-    if (mpUI.isHost) {
-      showToast('請先回到大廳再改裝');
-      mpClient.returnLobby();
-    } else {
-      mpClient.leaveRoom();
-      mpUI.clearRoom();
-      isMultiplayerRace = false;
-      goGarage();
-    }
+    // 多人結算畫面不顯示改裝；若被觸發，只讓自己回到房間大廳
+    showToast('請先回到房間再改裝');
+    mpClient.returnLobby();
     return;
   }
   goGarage();
@@ -2439,19 +2433,17 @@ function drawMinimap(world) {
 }
 
 function updateResultsButtons() {
-  const waitEl = $('resultsWaitNote');
+  // 多人結算：每位玩家（房主與非房主）都可以自己選「回到房間」或「離開」，房主不能替其他人決定
   if (isMultiplayerRace) {
-    const isHost = mpUI.isHost;
-    $('btnResultsMenu').textContent = isHost ? '回到大廳' : '離開房間';
+    $('btnResultsMenu').textContent = '離開';
     $('btnResultsGarage').classList.toggle('hidden', true);
-    $('btnAgain').classList.add('hidden'); // 多人模式所有人（含房主）都不顯示「再來一場」
-    waitEl.classList.toggle('hidden', isHost);
+    $('btnAgain').classList.remove('hidden');
+    $('btnAgain').innerHTML = '<span>回到房間</span>';
   } else {
     $('btnResultsMenu').textContent = '主選單';
     $('btnResultsGarage').classList.toggle('hidden', false);
     $('btnAgain').classList.remove('hidden');
     $('btnAgain').innerHTML = `${ICONS.restart}<span>再來一場</span>`;
-    waitEl.classList.add('hidden');
   }
 }
 
