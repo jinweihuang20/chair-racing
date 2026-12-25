@@ -186,7 +186,11 @@ export function createRealisticRider(seatTop, variant, outfit, forward = false) 
 // 往前伸出的腳會被轉到地板下；折疊椅椅面較低、部分人物腿較長時更明顯。
 // 這裡在每次擺好姿勢後，用 CPU 算出腳部頂點的實際世界高度，若低於地板就把該腳往上提，
 // 提的量依該頂點在踩地形態鍵中的位移大小加權（腳掌全額、往大腿逐漸減為 0），腿部看起來仍連續。
+// 另外，椅子坐墊比模型原本的坐姿高，整個人物會被往上抬，踩地與煞車姿勢的鞋底因此懸空
+// （椅背在後的 plant／end／brake 特別明顯）。所以在踩地階段（plant／stroke／end／brake）
+// 若鞋底高於地面，就用同一組加權把該腳往下放到貼齊地面；抬腳、收回與滑行仍維持離地。
 const FLOOR_CLEARANCE = 0.006; // 鞋底最低點至少離地這麼高（公尺）
+const CONTACT_CLEARANCE = 0.003; // 踩地／煞車時把懸空的鞋底放到離地這麼高，看起來剛好貼地（公尺）
 const smoothstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 function prepareFloorFix(mesh) {
@@ -221,9 +225,13 @@ function prepareFloorFix(mesh) {
   mesh.geometry = geo.clone();
   mesh.geometry.setAttribute('position', geo.attributes.position.clone());
   const pos = mesh.geometry.attributes.position;
+  // 每側「應該踩在地上」的姿勢（plant／stroke／end／brake）在形態鍵中的索引，用來算貼地權重
+  const contactIdx = {};
+  for (const side of ['L', 'R']) contactIdx[side] = ['plant', 'stroke', 'end', 'brake'].map((k) => dict[`${side}_${k}`]).filter((i) => i !== undefined);
   return {
-    mesh, pos, base: Float32Array.from(pos.array), weights,
+    mesh, pos, base: Float32Array.from(pos.array), weights, contactIdx,
     morphs: mesh.geometry.morphAttributes.position,
+    cur: new Float32Array(pos.count * 3),
     lift: { L: 0, R: 0 },
   };
 }
@@ -236,11 +244,10 @@ function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
   if (!fixes || !fixes.length) return;
   rider.updateWorldMatrix(true, true);
   for (const f of fixes) {
-    const { mesh, pos, base, weights, morphs } = f;
+    const { mesh, pos, base, weights, morphs, cur, contactIdx } = f;
     const infl = mesh.morphTargetInfluences;
     const n = pos.count;
     // 目前姿勢（形態鍵混合後）的局部座標
-    const cur = new Float32Array(n * 3);
     for (let k = 0; k < n * 3; k++) cur[k] = base[k];
     for (let i = 0; i < morphs.length; i++) {
       const w = infl[i];
@@ -248,7 +255,7 @@ function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
       const m = morphs[i].array;
       for (let k = 0; k < n * 3; k++) cur[k] += w * m[k];
     }
-    // 模型局部 +Y 在世界座標的方向，用來把「世界高度差」換算成局部上移量
+    // 模型局部 +Y 在世界座標的方向，用來把「世界高度差」換算成局部上下移動量
     const mw = mesh.matrixWorld;
     _up.set(0, 1, 0).transformDirection(mw);
     // 以騎士所在位置的路面高度／法線為準（山道有高低起伏，不能假設地板永遠在 y=0）
@@ -258,7 +265,13 @@ function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
     const lift = { L: 0, R: 0 };
     for (const side of ['L', 'R']) {
       const w = weights[side];
-      // 每個腳部頂點需要的上移量 = 不足的離地高度 /（權重 × 局部 +Y 沿路面法線的分量）
+      // 這一側目前有多少比例處於踩地／煞車姿勢（lift、back、coast 與坐姿不算）
+      let contact = 0;
+      for (const i of contactIdx[side]) contact += infl[i];
+      contact = Math.min(1, contact);
+      // 先找出沉入地板最多的量（沿用原本的防穿地），同時記錄鞋底／小腿最低點的離地高度
+      let need = 0;
+      let minClear = Infinity;
       for (let k = 0; k < n; k++) {
         const wk = w[k];
         if (wk < 0.05) continue;
@@ -267,8 +280,16 @@ function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
           ? (_v.x - floorPlane.x) * floorPlane.nx + (_v.y - floorPlane.y) * floorPlane.ny + (_v.z - floorPlane.z) * floorPlane.nz
           : (_v.y - floorY);
         if (clearance < FLOOR_CLEARANCE) {
-          lift[side] = Math.max(lift[side], (FLOOR_CLEARANCE - clearance) / (Math.max(wk, 0.5) * upDot));
+          // 每個腳部頂點需要的上移量 = 不足的離地高度 /（權重 × 局部 +Y 沿路面法線的分量）
+          need = Math.max(need, (FLOOR_CLEARANCE - clearance) / (Math.max(wk, 0.5) * upDot));
         }
+        if (wk >= 0.9 && clearance < minClear) minClear = clearance;
+      }
+      if (need > 0) {
+        lift[side] = need;
+      } else if (contact > 0 && minClear > CONTACT_CLEARANCE && minClear < Infinity) {
+        // 踩地／煞車時鞋底懸空：把這一側往下放到鞋底貼齊地面，下放量依貼地權重漸變，動作銜接不會跳動
+        lift[side] = -((minClear - CONTACT_CLEARANCE) / upDot) * contact;
       }
     }
     f.lift = lift;
