@@ -2013,14 +2013,33 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
 
 /* 氮氣集氣條與瓶數 */
 .nitro-hud {
-  position: absolute; left: 50%; bottom: calc(var(--safe-b) + 18px);
-  transform: translateX(-50%);
-  display: flex; align-items: center; gap: 8px;
+  position: absolute;
+  right: calc(var(--safe-r) + 148px);
+  bottom: calc(var(--safe-b) + 18px);
+  left: auto; top: auto; transform: none;
+  display: flex; flex-direction: column; align-items: stretch; gap: 5px;
   padding: 6px 10px 6px 12px;
   background: rgba(9,12,17,0.72); border: 1px solid rgba(240,184,64,0.45);
-  border-radius: 999px; color: #f6e7c1; z-index: 3;
+  border-radius: 14px; color: #f6e7c1; z-index: 3;
   box-shadow: 0 6px 16px rgba(0,0,0,0.35);
   pointer-events: none;
+}
+.nitro-row { display: flex; align-items: center; gap: 8px; }
+.nitro-time {
+  display: flex; align-items: center; gap: 6px;
+  color: #e8fbff; font-size: 10px; font-weight: 900; letter-spacing: 0.06em;
+}
+.nitro-time.hidden { display: none; }
+.nitro-time-bar {
+  flex: 1; height: 7px; border-radius: 99px;
+  background: rgba(255,255,255,0.14); overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(180, 240, 255, 0.35);
+}
+.nitro-time-bar i {
+  display: block; height: 100%; width: 100%;
+  background: linear-gradient(90deg, #ffffff, #7af0ff 55%, #2ec8ff);
+  border-radius: 99px;
+  box-shadow: 0 0 8px rgba(140, 235, 255, 0.9);
 }
 .nitro-title { font-size: 12px; font-weight: 900; letter-spacing: 0.08em; }
 .nitro-gauge {
@@ -2082,13 +2101,24 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
   background: #7ee7ff; color: #042033; border-color: #fff;
 }
 
-@media (max-width: 760px) {
-  .nitro-hud { bottom: auto; top: calc(var(--safe-t) + 176px); left: auto; right: var(--safe-r); transform: none; }
+@media (max-width: 760px) and (orientation: portrait) {
+  .nitro-hud {
+    bottom: auto; top: calc(var(--safe-t) + 86px);
+    left: auto; right: calc(var(--safe-r) + 114px);
+    transform: none;
+  }
   .nitro-gauge { width: 64px; }
   .start-hint { font-size: 12px; top: calc(50% + 46px); }
   .perfect-banner { font-size: 24px; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
-  .nitro-hud { left: 50%; right: auto; top: auto; bottom: calc(var(--safe-b) + 8px); transform: translateX(-50%); }
+  .nitro-hud {
+    left: auto; right: calc(var(--safe-r) + 110px);
+    top: auto; bottom: 118px; transform: none;
+  }
   #touch .nitro { width: 54px; height: 54px; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 92px); }
+}
+
+@media (pointer: coarse) and (min-width: 761px) {
+  .nitro-hud { bottom: 156px; right: calc(var(--safe-r) + 128px); }
 }

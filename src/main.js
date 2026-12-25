@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './ui/style.css';
 import { TRACKS, Track, isOpenTrack, normalizeDirection } from './sim/track.js';
-import { RaceWorld } from './sim/world.js';
+import { RaceWorld, NITRO } from './sim/world.js';
 import {
   CHAIR_TYPES, WHEEL_OPTIONS, MATERIALS, RIDERS,
   ACCESSORIES, HELMETS, BACK_STYLES, SEAT_PADS, VICTORY_POSES, TITLES,
@@ -246,9 +246,15 @@ app.innerHTML = `
   <div class="push-hint hidden" id="pushHint"></div>
 
   <div class="nitro-hud" id="nitroHud" aria-label="氮氣">
-    <div class="nitro-title">氮氣</div>
-    <div class="nitro-gauge"><i id="nitroFill"></i></div>
-    <div class="nitro-bottles" id="nitroBottles"><span></span><span></span></div>
+    <div class="nitro-row">
+      <div class="nitro-title">氮氣</div>
+      <div class="nitro-gauge"><i id="nitroFill"></i></div>
+      <div class="nitro-bottles" id="nitroBottles"><span></span><span></span></div>
+    </div>
+    <div class="nitro-time hidden" id="nitroTime">
+      <span>剩餘</span>
+      <div class="nitro-time-bar"><i id="nitroTimeFill"></i></div>
+    </div>
   </div>
   <div class="start-hint hidden" id="startHint">起跑時雙腳同按：完美起步</div>
   <div class="perfect-banner hidden" id="perfectBanner">完美起步！</div>
@@ -2521,6 +2527,14 @@ function updateNitroHud(world, p) {
   if (fill.style.width !== pct) fill.style.width = pct;
   hud.classList.toggle('ready', count > 0 && !boosting);
   hud.classList.toggle('boosting', boosting);
+  const timeRow = $('nitroTime');
+  const timeFill = $('nitroTimeFill');
+  if (timeRow) timeRow.classList.toggle('hidden', !boosting);
+  if (timeFill) {
+    const left = boosting ? Math.max(0, Math.min(1, (p.nitroTimer || 0) / NITRO.duration)) : 0;
+    const tp = (left * 100).toFixed(1) + '%';
+    if (timeFill.style.width !== tp) timeFill.style.width = tp;
+  }
   const bottles = $('nitroBottles');
   if (bottles) {
     const spans = bottles.children;
