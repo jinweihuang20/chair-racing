@@ -96,11 +96,10 @@ export class SkidMarks {
     if (this.mesh) this.mesh.geometry.setDrawRange(0, 0);
   }
 
-  groundY(x, z, hint) {
+  groundY(x, z, hintIdx) {
     const t = this.track;
     if (!t || !t.hasElevation) return this.lift;
-    const n = t.nearest(x, z, hint && hint.i >= 0 ? hint.i : undefined);
-    if (hint) hint.i = n.index;
+    const n = t.nearest(x, z, hintIdx >= 0 ? hintIdx : -1);
     return t.heightAtS(n.s) + this.lift;
   }
 
@@ -114,16 +113,20 @@ export class SkidMarks {
       const r = v.r;
       const st = states[idx];
       if (!st) return;
-      if (!v.skid) v.skid = { locals: wheelLocals(r.custom && r.custom.chairType), wheels: null, hint: { i: -1 } };
+      if (!v.skid) v.skid = { locals: wheelLocals(r.custom && r.custom.chairType), wheels: null };
       const sk = v.skid;
+      // 直接沿用椅子本幀最新的路面段落索引（v.elevHint），避免山路上下層髮夾彎重疊時全域 2D 搜尋跳到另一層高度
+      const hintIdx = (v.elevHint !== undefined && v.elevHint >= 0) ? v.elevHint : (r.trackHint !== undefined ? r.trackHint : -1);
       const on = recording && isSkidding(r);
       if (!on) {
         if (sk.wheels) {
           for (const w of sk.wheels) {
             if (w.tr) {
-              // 漂移結束：補上最後位置
-              if (Math.hypot(w.cx - w.lx, w.cz - w.lz) > 0.03 && Math.hypot(w.cx - w.lx, w.cz - w.lz) < MAX_GAP) {
-                this.addPoint(w, w.cx, w.cz, sk.hint);
+              // 漂移結束：補上最後位置（同時檢查高度不突變）
+              const distEnd = Math.hypot(w.cx - w.lx, w.cz - w.lz);
+              if (distEnd > 0.03 && distEnd < MAX_GAP) {
+                const wy = this.groundY(w.cx, w.cz, hintIdx);
+                if (Math.abs(wy - w.ly) < 0.6) this.addPoint(w, w.cx, wy, w.cz);
               }
               w.tr.open = false;
             }
@@ -134,40 +137,49 @@ export class SkidMarks {
       }
       const yaw = (r.custom && r.custom.backrestFront === false) ? st.h : st.h + Math.PI;
       const c = Math.cos(yaw), s = Math.sin(yaw);
-      if (!sk.wheels) sk.wheels = sk.locals.map(() => ({ tr: null, lx: 0, lz: 0, cx: 0, cz: 0 }));
+      if (!sk.wheels) sk.wheels = sk.locals.map(() => ({ tr: null, lx: 0, ly: 0, lz: 0, cx: 0, cz: 0 }));
       sk.locals.forEach(([lx, lz], k) => {
         const wx = st.x + lx * c + lz * s;
         const wz = st.z - lx * s + lz * c;
         const w = sk.wheels[k];
         w.cx = wx; w.cz = wz;
-        if (!w.tr) { this.begin(w, wx, wz, sk.hint); return; }
+        if (!w.tr) { this.begin(w, wx, this.groundY(wx, wz, hintIdx), wz); return; }
         const d = Math.hypot(wx - w.lx, wz - w.lz);
         if (d > MAX_GAP) {
           w.tr.open = false;
-          this.begin(w, wx, wz, sk.hint);
+          this.begin(w, wx, this.groundY(wx, wz, hintIdx), wz);
           return;
         }
-        if (d >= STEP * this.stride) this.addPoint(w, wx, wz, sk.hint);
+        if (d >= STEP * this.stride) {
+          const wy = this.groundY(wx, wz, hintIdx);
+          // 高度突變（例如不同層山道交錯或重生）直接斷開胎痕，避免拉出垂直黑牆
+          if (Math.abs(wy - w.ly) > 0.6) {
+            w.tr.open = false;
+            this.begin(w, wx, wy, wz);
+            return;
+          }
+          this.addPoint(w, wx, wy, wz);
+        }
       });
     });
   }
 
-  begin(w, x, z, hint) {
-    const tr = { pts: [x, this.groundY(x, z, hint), z], n: 1, open: true };
+  begin(w, x, y, z) {
+    const tr = { pts: [x, y, z], n: 1, open: true };
     this.tracks.push(tr);
     w.tr = tr;
-    w.lx = x; w.lz = z;
+    w.lx = x; w.ly = y; w.lz = z;
   }
 
-  addPoint(w, x, z, hint) {
+  addPoint(w, x, y, z) {
     const tr = w.tr;
     if (this.segCount + 1 > MAX_SEGMENTS) this.decimate();
     if (this.segCount + 1 > MAX_SEGMENTS) return;
-    tr.pts.push(x, this.groundY(x, z, hint), z);
+    tr.pts.push(x, y, z);
     tr.n += 1;
     this.writeSegment(tr, tr.n - 2, this.segCount);
     this.segCount += 1;
-    w.lx = x; w.lz = z;
+    w.lx = x; w.ly = y; w.lz = z;
     const geo = this.mesh.geometry;
     geo.setDrawRange(0, this.segCount * 6);
     geo.attributes.position.needsUpdate = true;
