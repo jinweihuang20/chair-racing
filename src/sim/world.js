@@ -795,8 +795,22 @@ export class RaceWorld {
       if (vn > 0) {
         r.vx -= 1.35 * vn * p.nx * sign;
         r.vz -= 1.35 * vn * p.nz * sign;
-        // 沿牆摩擦（輕微）
-        r.vx *= 0.998; r.vz *= 0.998;
+        // 街機平衡：貼牆磨擦明顯降速（約每幀扣 3.4%，杜絕高速貼牆過彎）
+        const scrape = Math.exp(-2.1 * dt);
+        // 高速重撞（垂直撞牆速度 > 2.2 m/s）額外一次性扣掉 14%～35% 速度，並中斷漂移與集氣
+        const hardHit = vn > 2.2;
+        const impactMul = hardHit ? Math.max(0.65, 1 - (vn - 2.2) * 0.045 - 0.14) : 1;
+        const mul = scrape * impactMul;
+        r.vx *= mul;
+        r.vz *= mul;
+        if (hardHit && r.driftActive) {
+          r.driftActive = 0;
+          r.driftSide = 0;
+          r.driftTarget = 0;
+          r.driftEntry = 0;
+          r.driftYaw = 0;
+          r.driftRecover = DRIFT.exitTime;
+        }
         if (vn > 1.5) {
           r.hitWall = vn;
           r.wobbleV += Math.min(WOBBLE_HIT_MAX, vn * 0.3);
