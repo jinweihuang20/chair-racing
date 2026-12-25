@@ -52,6 +52,10 @@ export const DRIFT = {
   exitGrip: 4.5,
   releaseRate: 1.2,    // 漂移中兩腳都沒按（或兩腳同時按住）時，目標滑移角每秒收回的弧度（0.56 → 0.10 約 0.38 秒）
   counterHoldRate: 0.8, // 漂移中只持續按住反打腳時，目標滑移角每秒收回的弧度
+  noseMax: 0.56,     // 漂移中左右腳能把車頭轉離行進方向的最大滑移角（rad，約 32°）
+  noseRate: 2.4,       // 漂移中按住單腳時，車頭往該腳方向轉動的角速度（rad/s）
+  noseReturn: 1.6,     // 漂移中兩腳都沒按或同時按住時，車頭朝行進方向收回的角速度（rad/s）
+  noseAccel: 14,       // 車頭轉動角速度跟上目標的速度（1/s），避免突然跳動
 };
 PUSH.baseDv = 1.3;     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
@@ -467,31 +471,9 @@ export class RaceWorld {
         if (side !== 0 && movingForward) {
           r.driftSide = side;
           r.driftTarget = DRIFT.initAngle;
+          r.driftEntry = 1; // 起漂：腳已放開時，車頭仍平滑轉到起漂滑移角
+          r.driftYaw = 0;
           r.kickSide = 0;
-        }
-      } else if (kick !== 0) {
-        // 漂移中：同側腳加大滑移角，反打腳縮小滑移角
-        if (kick === r.driftSide) r.driftTarget = Math.min(DRIFT.maxAngle, r.driftTarget + DRIFT.kickAngle);
-        else r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - DRIFT.counterAngle);
-      }
-      // 漂移中看左右腳「目前是否按住」（所有玩家角色，含阿殘；阿殘漂移時 resolveFootInput 已交回玩家實際輸入）：
-      // - 只按住同側（內側）腳：維持目前目標滑移角。
-      // - 只按住反打腳：除了按下瞬間的反打，持續按住也逐漸收回滑移角（保留漂移方向，作為反打）。
-      // - 兩腳都沒按或兩腳同時按住：逐漸收回滑移角；收回到接近最小後清掉漂移方向，側向抓地逐漸恢復。
-      //   漂移鍵仍按住時，之後再按單腳即可重新起漂。
-      if (r.driftSide) {
-        const sameHeld = r.driftSide > 0 ? heldL : heldR;
-        const counterHeld = r.driftSide > 0 ? heldR : heldL;
-        if (!(sameHeld && !counterHeld)) {
-          const rate = sameHeld === counterHeld ? DRIFT.releaseRate : DRIFT.counterHoldRate;
-          r.driftTarget = Math.max(DRIFT.minAngle, r.driftTarget - rate * dt);
-          if (sameHeld === counterHeld && r.driftTarget <= DRIFT.minAngle + 1e-6) {
-            r.driftSide = 0;
-            r.driftTarget = 0;
-            r.driftRecover = DRIFT.exitTime;
-            // 清掉最近踩腳的紀錄，避免剛放開的腳在 kickWindow 內又被當成起漂方向
-            r.kickSide = 0;
-          }
         }
       }
     } else if (r.driftActive) {
@@ -500,21 +482,59 @@ export class RaceWorld {
       r.driftActive = 0;
       r.driftSide = 0;
       r.driftTarget = 0;
+      r.driftEntry = 0;
+      r.driftYaw = 0;
       r.driftRecover = hadSlide ? DRIFT.exitTime : 0;
     }
     const drifting = !!r.driftActive && !!r.driftSide;
 
     if (drifting) {
-      // 側滑中：讓椅子朝向追向「行進方向 + 側滑方向 × 目標滑移角」，
-      // 所以朝向會比行進方向多轉一個滑移角，反打則把朝向拉回行進方向。
+      // 側滑中：左右腳直接控制車頭朝向。
+      // 只按住左腳：車頭往左轉；只按住右腳：車頭往右轉；角速度平滑跟上，滑移角限制在上限內。
+      // 兩腳都沒按或同時按住：車頭朝行進方向收回，滑移角接近 0 時結束側滑。
       const speedNow = Math.hypot(vf, vl);
       const velH = speedNow > 0.05 ? Math.atan2(r.vx, r.vz) : r.heading;
       const slip = angDiff(r.heading, velH); // 正值 = 朝向偏在行進方向的左側
       const scale = clamp(speedNow / DRIFT.fullSpeed, 0, 1) * (movingForward ? 1 : 0);
-      const desired = r.driftSide * r.driftTarget * scale;
-      const yawCmd = clamp((desired - slip) * DRIFT.yawGain, -DRIFT.maxYaw, DRIFT.maxYaw) * dir;
-      r.yawRate = (r.yawRate || 0) * Math.exp(-8 * dt);
-      r.heading += (yawCmd + (r.yawRate || 0) * 0.35 * dir) * dt;
+      const lim = DRIFT.noseMax * scale;
+      let steer = heldL === heldR ? 0 : heldL ? 1 : -1;
+      if (r.driftEntry) {
+        // 反打、雙腳同按，或滑移角已到起漂角（上限）時結束起漂輔助
+        if ((heldL && heldR) || (steer !== 0 && steer !== r.driftSide) || Math.abs(slip) >= lim - 0.05) r.driftEntry = 0;
+        else steer = r.driftSide; // 起漂後腳已放開：先讓車頭轉到起漂滑移角
+      }
+      let want;
+      if (steer !== 0) {
+        want = steer * DRIFT.noseRate;
+        // 已到滑移角上限且還往外轉：不再加大滑移角，車頭跟著行進方向一起轉
+      } else {
+        want = Math.abs(slip) < 1e-4 ? 0 : -Math.sign(slip) * DRIFT.noseReturn;
+      }
+      const k = 1 - Math.exp(-DRIFT.noseAccel * dt);
+      r.driftYaw = (r.driftYaw || 0) + (want - (r.driftYaw || 0)) * k;
+      let dh = r.driftYaw * dt;
+      if (steer === 0) {
+        // 收回時不越過行進方向
+        if (slip > 0 && dh < -slip) dh = -slip;
+        if (slip < 0 && dh > -slip) dh = -slip;
+      }
+      // 幾乎停止或沒有往前移動時，行進方向不穩定，不再轉動或限制車頭，避免停下時車頭亂轉
+      const noseStable = speedNow >= 0.5 && movingForward;
+      if (noseStable) r.heading += dh * dir;
+      let slipAfter = angDiff(r.heading, velH);
+      if (noseStable && slipAfter > lim) { r.heading -= slipAfter - lim; slipAfter = lim; }
+      if (noseStable && slipAfter < -lim) { r.heading -= slipAfter + lim; slipAfter = -lim; }
+      if (steer !== 0 && Math.abs(slipAfter) > 0.05) r.driftSide = slipAfter > 0 ? 1 : -1;
+      if (steer === 0 && Math.abs(slipAfter) <= DRIFT.minAngle * 0.5) {
+        r.driftSide = 0;
+        r.driftTarget = 0;
+        r.driftRecover = DRIFT.exitTime;
+        r.driftYaw = 0;
+        r.kickSide = 0;
+      } else {
+        r.driftTarget = Math.abs(slipAfter);
+      }
+      r.yawRate = 0;
       vf -= vf * DRIFT.drag * dt;
     } else {
       r.yawRate = (r.yawRate || 0) * Math.exp(-PUSH.turnDamp * dt);
@@ -832,6 +852,8 @@ export class RaceWorld {
         // 漂移狀態（向下相容擴充欄位 51..57，客戶端預測重播需要）
         r.driftActive ? 1 : 0, r.driftSide || 0, r3(r.driftTarget), r3(r.driftRecover), r.prevDrift ? 1 : 0,
         r.kickSide || 0, r3(Math.min(r.kickAge ?? 99, 99)),
+        // 漂移車頭控制（向下相容擴充欄位 58..59，客戶端預測重播需要）
+        r3(r.driftYaw), r.driftEntry ? 1 : 0,
       ]),
     };
   }
@@ -865,6 +887,10 @@ export class RaceWorld {
       r.prevDrift = a[55] ? 1 : 0;
       r.kickSide = a[56] || 0;
       r.kickAge = a[57] ?? 99;
+    }
+    if (a.length > 58) {
+      r.driftYaw = a[58] || 0;
+      r.driftEntry = a[59] ? 1 : 0;
     }
   }
 
