@@ -495,8 +495,6 @@ export class RaceWorld {
     const downhillBoost = this.track.hasElevation ? 1.18 : 1;
 
     // 滾動阻力 + 空氣阻力：不踩的時候椅子會滑行並逐漸變慢
-    // 漂移保留速度用：記錄阻力作用前的總速度（坡度重力已計算在內）
-    const spKeep = Math.hypot(vf, vl);
     const coasting = r.pushL < 0 && r.pushR < 0;
     const roll = st.rollResist * (r.offTrack ? 2.4 : 1) * (inp.brake > 0 ? 1.6 : 1);
     const drag = 0.16 + (r.offTrack ? 1.4 : 0);
@@ -529,6 +527,9 @@ export class RaceWorld {
       maxS *= START_BOOST.capMul;
     }
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
+    // 漂移保留速度用：在一般風阻／滾阻與氮氣套用「之後」記錄總速度，
+    // 讓漂移只補償側滑抓地造成的額外掉速，保留正常滑行阻力，避免不踩腳就能靠漂移永久維持滿速。
+    const spKeep = Math.hypot(vf, vl);
 
     // 轉向：只由雙腳踩地決定（見 updateFeet 的轉向衝量），沒有另外的方向鍵。
     // 角速度隨時間衰減。倒退時左右相反（像倒車）。
@@ -709,8 +710,8 @@ export class RaceWorld {
       vl *= 1 - k;
     }
 
-    // 側滑中（未踩煞車、未離開賽道）：補回這一步被空氣阻力、滾動阻力與側向抓地消耗的速度，
-    // 讓漂移期間總速度維持在進入側滑時的速度；不會加速，也不會補到超過速度上限。
+    // 側滑中（未踩煞車、未離開賽道）：只補回這一步被側向抓地與漂移額外阻力消耗的速度，
+    // 正常空氣阻力與滾動阻力依然生效，過彎流暢但無法靠漂移當永動機。
     if (drifting && inp.brake <= 0 && !r.offTrack && spKeep > 0.05) {
       const spNow = Math.hypot(vf, vl);
       const target = Math.min(spKeep, Math.max(maxS, 0));
