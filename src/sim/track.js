@@ -41,7 +41,7 @@ export const TRACKS = {
   akina: {
     id: 'akina',
     name: '秋名山',
-    desc: '黃昏的杉木山道，單程從山腳一路爬升，經過著名的五連髮夾彎。可選正向或反向。',
+    desc: '晴朗白天的杉木山道，單程從山腳一路爬升，經過著名的五連髮夾彎。可選正向或反向。',
     laps: 1,
     halfWidth: 4.0,
     env: 'akina',

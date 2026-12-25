@@ -80,11 +80,11 @@ function canvasTex(w, h, draw, { srgb = true, repeat = true, anisotropy = 4 } = 
 
 // ---------- 賽道設定 ----------
 export const MOUNTAIN_CFG = {
-  // 秋名（榛名山）：黃昏杉木山道、榛名湖與圓錐形的榛名富士
+  // 秋名（榛名山）：晴朗白天杉木山道、榛名湖與圓錐形的榛名富士
   akina: {
     seed: 1201,
-    dusk: true,
-    sunDir: [-0.85, 0.38, 0.4],
+    dusk: false,
+    sunDir: [0.42, 1.0, 0.36],
     floor: { moss: [42, 70, 36], grass: [60, 90, 40], dirt: [84, 70, 50] },
     slopeDir: [0.15, -1],
     slope: 0.10,
@@ -97,24 +97,24 @@ export const MOUNTAIN_CFG = {
     groundMeters: 3.4,
     cut: 7.2,
     drop: 6.2,
-    // 黃昏大氣色調
-    skyZenith: 0x2c3b68,
-    skyMid: 0xc27762,
-    skyHorizon: 0xf4bd84,
-    sunGlow: 0xffe4b0,
-    fogColor: 0xcf9372,
-    fogDensity: 0.0019,
-    skyFill: [0.40, 0.44, 0.66],
-    groundBounce: [0.24, 0.20, 0.16],
-    sunBounce: [1.08, 0.78, 0.50],
-    ambientBase: 0.42,
+    // 晴朗白天大氣色調：清澈藍天、淡藍薄霧遠山
+    skyZenith: 0x3573c4,
+    skyMid: 0x8ab8e4,
+    skyHorizon: 0xd9e9f5,
+    sunGlow: 0xfffae6,
+    fogColor: 0xc6d9ea,
+    fogDensity: 0.0015,
+    skyFill: [0.58, 0.72, 0.90],
+    groundBounce: [0.27, 0.31, 0.21],
+    sunBounce: [1.05, 1.00, 0.90],
+    ambientBase: 0.44,
     ridgeLayers: [
-      { r: 680, base: -28, amp: 135, tint: 0x2e3c3c, rim: 0x7c6258, fade: 0.18, freq: 2.6 },
-      { r: 960, base: -10, amp: 195, tint: 0x3b3d54, rim: 0xa87664, fade: 0.42, freq: 3.4 },
-      { r: 1260, base: 14, amp: 245, tint: 0x5c5368, rim: 0xdca07c, fade: 0.68, freq: 4.3 },
+      { r: 680, base: -28, amp: 135, tint: 0x36543f, rim: 0x6a8a70, fade: 0.18, freq: 2.6 },
+      { r: 960, base: -10, amp: 195, tint: 0x4f6a7c, rim: 0x8ca8bd, fade: 0.42, freq: 3.4 },
+      { r: 1260, base: 14, amp: 245, tint: 0x7897b6, rim: 0xc0d6e9, fade: 0.68, freq: 4.3 },
     ],
-    waterColor: 0x23384a,
-    roadTint: 0xded8d0,
+    waterColor: 0x1f5068,
+    roadTint: 0xf2f0ec,
   },
   // 赤城：晴朗白天山頂大沼、開闊草地、落葉松與白樺混合林
   akagi: {
@@ -1800,7 +1800,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups) {
   const grassGeo = makeGrassTuftGeo();
 
   const shrubMat = new THREE.MeshStandardMaterial({
-    map: loadCutoutTex(cfg.dusk ? 'tex/broad_leaf_512.webp' : 'tex/birch_leaf_512.webp'),
+    map: loadCutoutTex(cfg.species.birch > 0 ? 'tex/birch_leaf_512.webp' : 'tex/broad_leaf_512.webp'),
     vertexColors: true,
     alphaTest: 0.42,
     side: THREE.DoubleSide,

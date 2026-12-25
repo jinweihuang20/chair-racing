@@ -248,11 +248,11 @@ export class RaceRenderer {
     sun.shadow.mapSize.set(ss, ss);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.02;
-    sun.shadow.radius = 3;
+    sun.shadow.radius = cfg.shadowRadius ?? 3;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.sun = sun;
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x555555, cfg.hemi);
+    const hemi = new THREE.HemisphereLight(cfg.hemiSky ?? 0xffffff, cfg.hemiGround ?? 0x555555, cfg.hemi);
     this.scene.add(hemi);
     this.hemi = hemi;
   }

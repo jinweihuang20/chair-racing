@@ -59,7 +59,7 @@ export const TRACK_ENV_LABEL = {
   office: '室內木地板',
   parking: '水泥柱廊',
   rooftop: '黃昏柏油',
-  akina: '黃昏杉木山道',
+  akina: '白天杉木山道',
   akagi: '白天湖畔山道',
 };
 

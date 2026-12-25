@@ -741,8 +741,8 @@ export const ENV = {
   office: { hdr: 'empty_warehouse_01', background: true, sun: { color: 0xfff1dc, intensity: 2.6, dir: [0.5, 1, 0.35] }, exposure: 0.95, hemi: 0.35 },
   parking: { hdr: 'parking_garage', background: false, sun: { color: 0xeef2ff, intensity: 2.0, dir: [0.3, 1, 0.2] }, exposure: 1.45, hemi: 2.2 },
   rooftop: { hdr: 'venice_sunset', background: true, sun: { color: 0xffb070, intensity: 3.2, dir: [-0.8, 0.45, 0.5] }, exposure: 0.9, hemi: 0.4 },
-  // 山道：秋名為黃昏、赤城為白天
-  akina: { hdr: 'venice_sunset', background: true, sun: { color: 0xffaa68, intensity: 2.6, dir: [-0.85, 0.38, 0.4] }, exposure: 0.98, hemi: 0.52, mountain: true },
+  // 山道：秋名與赤城皆為晴朗白天
+  akina: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff7e8, intensity: 3.0, dir: [0.42, 1, 0.36] }, exposure: 1.0, hemi: 0.62, hemiSky: 0xd6e8ff, hemiGround: 0x5a6648, shadowRadius: 1.6, mountain: true },
   akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff6e6, intensity: 2.8, dir: [0.45, 1, 0.3] }, exposure: 0.96, hemi: 0.58, mountain: true },
 };
 
@@ -757,7 +757,7 @@ export async function buildEnvironment(scene, track, renderer) {
     const envRT = getMountainEnvRT(renderer, env);
     scene.environment = envRT.texture;
     // 明確設定背景色，避免沿用上一條賽道的 HDR 背景貼圖
-    scene.background = new THREE.Color(env === 'akina' ? 0xcf9372 : 0xc2d6e8);
+    scene.background = new THREE.Color(env === 'akina' ? 0xc6d9ea : 0xc2d6e8);
     scene.backgroundBlurriness = 0;
     scene.backgroundIntensity = 1.0;
   } else {
