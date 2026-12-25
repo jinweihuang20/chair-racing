@@ -1,0 +1,27 @@
+/* 手機橫向觸控：左右兩側各一組「漂移＋煞車」，底部中央留空。
+   直向維持原本中央的一顆煞車與一顆漂移，橫向專用的複製按鈕預設隱藏。 */
+#touch .touch-land-dup { display: none; }
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #touch .touch-land-dup { display: flex; }
+
+  /* 左下由左至右：左腳 | 漂移 | 煞車 */
+  #touch .drift:not(.touch-land-dup) {
+    left: calc(max(16px, env(safe-area-inset-left)) + 84px + 14px);
+    right: auto;
+  }
+  #touch .brakeDup {
+    left: calc(max(16px, env(safe-area-inset-left)) + 84px + 14px + 56px + 14px);
+    right: auto;
+  }
+
+  /* 右下由左至右：煞車 | 漂移 | 右腳 */
+  #touch .brake:not(.touch-land-dup) {
+    left: auto;
+    right: calc(max(16px, env(safe-area-inset-right)) + 84px + 14px + 56px + 14px);
+  }
+  #touch .driftDup {
+    left: auto;
+    right: calc(max(16px, env(safe-area-inset-right)) + 84px + 14px);
+  }
+}

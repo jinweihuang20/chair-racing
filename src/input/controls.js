@@ -1,3 +1,4 @@
+import '../ui/touchLandscape.css';
 import { emptyInput } from '../sim/inputs.js';
 
 // 鍵盤：Q / Z = 左腳踩地（往左轉），E / X / C = 右腳踩地（往右轉）
@@ -27,14 +28,39 @@ export class Controls {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     // 開始在輸入框打字時清掉已按下的遊戲按鍵
     window.addEventListener('focusin', (e) => { if (isTypingTarget(e.target)) this.keys.clear(); });
-    window.addEventListener('blur', () => { this.keys.clear(); for (const k in this.touch) this.touch[k] = false; });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      for (const k in this.touch) this.touch[k] = false;
+      if (this.touchPointers) for (const k in this.touchPointers) this.touchPointers[k].clear();
+      if (this.touchRoot) this.touchRoot.querySelectorAll('.tbtn.active').forEach((el) => el.classList.remove('active'));
+    });
     if (touchRoot) this.bindTouch(touchRoot);
   }
 
   bindTouch(root) {
+    // 手機橫向會在左右兩側各放一組「煞車／漂移」，直向則用 CSS 隱藏這組複製按鈕。
+    this.ensureLandscapeDuplicates(root);
+    // 同一個動作可能同時被多個按鈕／手指按住：只要還有任何一個指標按著，該動作就維持 true。
+    this.touchPointers = { leftFoot: new Set(), rightFoot: new Set(), brake: new Set(), drift: new Set(), nitro: new Set() };
+    const heldOn = new Map();
     const bind = (el, name) => {
-      const on = (e) => { e.preventDefault(); this.touch[name] = true; el.classList.add('active'); try { el.setPointerCapture(e.pointerId); } catch {} };
-      const off = (e) => { e.preventDefault(); this.touch[name] = false; el.classList.remove('active'); };
+      if (!this.touchPointers[name]) this.touchPointers[name] = new Set();
+      heldOn.set(el, new Set());
+      const on = (e) => {
+        e.preventDefault();
+        heldOn.get(el).add(e.pointerId);
+        this.touchPointers[name].add(e.pointerId);
+        this.touch[name] = true;
+        el.classList.add('active');
+        try { el.setPointerCapture(e.pointerId); } catch {}
+      };
+      const off = (e) => {
+        e.preventDefault();
+        heldOn.get(el).delete(e.pointerId);
+        this.touchPointers[name].delete(e.pointerId);
+        if (heldOn.get(el).size === 0) el.classList.remove('active');
+        this.touch[name] = this.touchPointers[name].size > 0;
+      };
       el.addEventListener('pointerdown', on);
       el.addEventListener('pointerup', off);
       el.addEventListener('pointercancel', off);
@@ -43,6 +69,19 @@ export class Controls {
       el.addEventListener('contextmenu', (e) => e.preventDefault());
     };
     root.querySelectorAll('[data-touch]').forEach((el) => bind(el, el.dataset.touch));
+  }
+
+  ensureLandscapeDuplicates(root) {
+    if (root.querySelector('.touch-land-dup')) return;
+    for (const name of ['brake', 'drift']) {
+      const src = root.querySelector(`.tbtn[data-touch="${name}"]:not(.touch-land-dup)`);
+      if (!src) continue;
+      const clone = src.cloneNode(true);
+      clone.classList.add('touch-land-dup', `${name}Dup`);
+      clone.removeAttribute('id');
+      clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+      root.appendChild(clone);
+    }
   }
 
   getInput() {
