@@ -648,7 +648,7 @@ function startIntro(entry, fromSec = 0) {
   entry.introStart = performance.now();
   entry.introFrom = Math.max(0, Math.min(INTRO_SEC, fromSec));
   hideRaceEntryLoader(entry);
-  setIntroBanner(true);
+  setIntroBanner(false);
 }
 
 function finishIntro(entry) {

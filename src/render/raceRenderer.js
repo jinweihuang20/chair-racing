@@ -618,7 +618,7 @@ export class RaceRenderer {
     return Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) * 0.16;
   }
 
-  // 開場鏡頭：倒數前 5 秒掃視起跑格上的所有選手，最後平滑回到本地選手後方的追尾鏡頭。
+  // 開場鏡頭：倒數前 5 秒沿起跑格中線由前往後平滑掃視所有選手（不逐一特寫），最後接到本地選手後方追尾鏡頭。
   // progress: 0..1（以實際經過時間計算）
   applyIntroCamera(progress) {
     if (!this.world || !this.views.length) return;
@@ -632,50 +632,46 @@ export class RaceRenderer {
     const portrait = !!this.portrait;
     const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
-    // 掃視路線：從最後一排往前，依序經過每位選手（同一排由左至右）
-    const order = [];
-    for (let row = Math.floor((n - 1) / 2); row >= 0; row--) {
-      for (let col = 0; col < 2; col++) { const i = row * 2 + col; if (i < n) order.push(items[i]); }
+    // 計算起跑格中心與前後範圍（沿行進方向 +f 投影，frontAlong 在最前排、backAlong 在最後排）
+    let cx = 0, cz = 0;
+    for (const it of items) { cx += it.x; cz += it.z; }
+    cx /= n; cz /= n;
+    let frontAlong = -Infinity, backAlong = Infinity;
+    for (const it of items) {
+      const a = (it.x - cx) * fx + (it.z - cz) * fz;
+      if (a > frontAlong) frontAlong = a;
+      if (a < backAlong) backAlong = a;
     }
+    if (frontAlong - backAlong < 2.5) {
+      const mid = (frontAlong + backAlong) * 0.5;
+      frontAlong = mid + 1.4;
+      backAlong = mid - 1.4;
+    }
+
     const SWEEP_END = 0.8;
-    const u = Math.min(1, p / SWEEP_END);
-    const f = order.length > 1 ? u * (order.length - 1) : 0;
-    const i0 = Math.floor(f), i1 = Math.min(order.length - 1, i0 + 1);
-    const k = smooth(f - i0);
-    const tx = order[i0].x + (order[i1].x - order[i0].x) * k;
-    const tz = order[i0].z + (order[i1].z - order[i0].z) * k;
-    const ty = order[i0].y + (order[i1].y - order[i0].y) * k;
+    const u = smooth(Math.min(1, p / SWEEP_END));
+    // 由前往後連續掃過整條起跑格中線，鏡頭在前方高處面向選手群，讓整排玩家同時入鏡
+    const lookAlong = (frontAlong + 0.4) + ((backAlong - 0.4) - (frontAlong + 0.4)) * u;
+    const lead = (portrait ? 5.2 : 4.5) - 0.8 * u;
+    const camAlong = lookAlong + lead;
+    const side = (portrait ? 0.85 : 1.35) * (1 - 0.7 * u);
+    const height = (portrait ? 2.65 : 2.25) - 0.2 * u;
 
-    // 掃視鏡頭：在選手前方偏側，面向選手（看得到臉與名字），並隨掃視稍微改變角度與距離
-    const dist = (portrait ? 4.6 : 3.9) - 0.5 * Math.sin(u * Math.PI);
-    const side = (portrait ? 1.2 : 1.9) * Math.cos(u * Math.PI * 1.0);
-    const height = (portrait ? 1.75 : 1.55) + 0.25 * Math.sin(u * Math.PI);
-    const sweepPos = new THREE.Vector3(tx - fx * dist + rx * side, ty + height, tz - fz * dist + rz * side);
-    const sweepLook = new THREE.Vector3(tx, ty + 0.85, tz);
-
-    // 起點：整個起跑格的前方高處全景，往下推近到第一位掃視對象
-    let cx = 0, cz = 0, cy = 0;
-    for (const it of items) { cx += it.x; cz += it.z; cy += it.y; }
-    cx /= n; cz /= n; cy /= n;
-    const rows = Math.floor((n - 1) / 2) + 1;
-    const wideDist = (portrait ? 5.5 : 5) + rows * 0.6;
-    const widePos = new THREE.Vector3(cx - fx * wideDist + rx * 1.6, cy + 2.9 + rows * 0.25, cz - fz * wideDist + rz * 1.6);
-    const wideLook = new THREE.Vector3(cx, cy + 0.6, cz);
+    const lx = cx + fx * lookAlong, lz = cz + fz * lookAlong;
+    const ly = trkY(track, lx, lz);
+    const px = cx + fx * camAlong + rx * side, pz = cz + fz * camAlong + rz * side;
+    const py = trkY(track, px, pz);
+    const sweepPos = new THREE.Vector3(px, py + height, pz);
+    const sweepLook = new THREE.Vector3(lx, ly + 0.8, lz);
+    const sweepFov = portrait ? 64 : 56;
 
     let pos, look, fov;
-    const wideFov = portrait ? 66 : 58;
-    const sweepFov = portrait ? 60 : 50;
-    if (p < 0.16) {
-      const t = smooth(p / 0.16);
-      // 全景本身也緩慢向前推進
-      const drift = 0.12 * t;
-      pos = widePos.clone().lerp(sweepPos, t * 0.85).add(new THREE.Vector3(-fx * drift, -drift * 0.3, -fz * drift));
-      look = wideLook.clone().lerp(sweepLook, t);
-      fov = wideFov + (sweepFov - wideFov) * t;
-    } else if (p < SWEEP_END) {
-      pos = sweepPos; look = sweepLook; fov = sweepFov;
+    if (p < SWEEP_END) {
+      pos = sweepPos;
+      look = sweepLook;
+      fov = sweepFov;
     } else {
-      // 最後 1 秒：繞到本地選手後方，接到追尾鏡頭的起始位置
+      // 最後 1 秒：從掃視終點平順繞到本地選手後方的追尾鏡頭
       const t = smooth((p - SWEEP_END) / (1 - SWEEP_END));
       const li = this.localViewIndex();
       const lp = items[li] || items[0];
@@ -685,7 +681,6 @@ export class RaceRenderer {
       const lookY = trkY(track, lp.x + fx * 7, lp.z + fz * 7);
       const chasePos = new THREE.Vector3(lp.x - fx * back, ch + camY, lp.z - fz * back);
       const chaseLook = new THREE.Vector3(lp.x + fx * 7, 0.3 + lookY, lp.z + fz * 7);
-      // 先從最後掃視的位置稍微拉高再繞回後方
       const mid = sweepPos.clone().lerp(chasePos, 0.5); mid.y += 1.2;
       const a = sweepPos.clone().lerp(mid, t);
       const b = mid.clone().lerp(chasePos, t);
