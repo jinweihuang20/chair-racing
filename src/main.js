@@ -245,7 +245,7 @@ app.innerHTML = `
 
   <div class="push-hint hidden" id="pushHint"></div>
 
-  <div class="nitro-hud" id="nitroHud" aria-label="氮氣">
+  <div class="nitro-hud hidden" id="nitroHud" aria-label="氮氣">
     <div class="nitro-row">
       <div class="nitro-title">氮氣</div>
       <div class="nitro-gauge"><i id="nitroFill"></i></div>
@@ -850,6 +850,8 @@ function show(id) {
     $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
   }
   if (id !== 'race' && raceRenderer.speedFxEl) raceRenderer.speedFxEl.style.opacity = '0';
+  // 氮氣介面與完美起步提示只在比賽畫面出現；離開比賽時立刻收起（選單、車庫、大廳不會再跑 updateHUD）
+  if (id !== 'race' && id !== 'pause') hideNitroHud();
 
   syncChatMode(id);
 }
@@ -2543,9 +2545,26 @@ function trackLapBanner(world) {
 
 // 第一名抵達終點後的結算倒數：所有玩家（包含仍在比賽中的人）都看得到
 
+function hideNitroHud() {
+  for (const id of ['nitroHud', 'startHint', 'perfectBanner']) {
+    const el = $(id);
+    if (el) el.classList.add('hidden');
+  }
+}
+
 function updateNitroHud(world, p) {
   const hud = $('nitroHud');
   if (!hud) return;
+  // 只在進行中的比賽（倒數或比賽中）顯示；結算前的 finished、選單等一律隱藏
+  const inRace = (state === 'race' || state === 'pause') && (world.phase === 'countdown' || world.phase === 'racing');
+  hud.classList.toggle('hidden', !inRace);
+  if (!inRace) {
+    const hint = $('startHint');
+    if (hint) hint.classList.add('hidden');
+    const banner = $('perfectBanner');
+    if (banner) banner.classList.add('hidden');
+    return;
+  }
   const charge = Math.max(0, Math.min(1, p.nitroCharge || 0));
   const count = p.nitroCount || 0;
   const boosting = (p.nitroTimer || 0) > 0;
