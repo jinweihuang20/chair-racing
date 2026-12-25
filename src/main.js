@@ -363,12 +363,10 @@ const $ = (id) => document.getElementById(id);
   for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
     document.addEventListener(ev, stopAll, { passive: false, capture: true });
   }
-  // 2. Chrome / Safari 多指觸控起手與拖曳捏合縮放：全畫面禁止（不影響 Pointer Events 多指同時按左右腳）
-  const stopMultiTouch = (e) => {
+  // 2. Chrome / Safari 兩指拖曳捏合縮放：攔截 touchmove（不攔 touchstart，避免 iOS Safari 多指操作漏掉 pointerup 卡鍵）
+  document.addEventListener('touchmove', (e) => {
     if (e.touches && e.touches.length > 1 && e.cancelable) e.preventDefault();
-  };
-  document.addEventListener('touchstart', stopMultiTouch, { passive: false, capture: true });
-  document.addEventListener('touchmove', stopMultiTouch, { passive: false, capture: true });
+  }, { passive: false, capture: true });
   // 3. 連點雙擊縮放（iOS Safari / Chrome 在快速連按左右腳或按鈕邊緣時會觸發）
   let lastTouchEnd = 0;
   document.addEventListener('touchend', (e) => {
