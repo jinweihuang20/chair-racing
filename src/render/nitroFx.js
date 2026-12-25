@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // 氮氣與完美起步的輕量特效：每台椅子後方兩道青藍噴焰，加上少量火花。
 // 幾何與材質共用，每幀只改縮放與透明度，不重新配置。
-// 椅子模型局部 +Z 是行進方向（椅背朝前），所以噴焰放在 -Z。
+// 噴焰幾何預設朝群組局部 -Z；椅背在前時椅子模型繞 Y 轉了 180 度，因此將特效群組再轉 180 度對齊車尾後方。
 
 const SPARKS = 10;
 
@@ -37,6 +37,9 @@ export class NitroFx {
     for (const v of views) {
       const group = new THREE.Group();
       group.visible = false;
+      if (v.model.userData?.backrestFront !== false) {
+        group.rotation.y = Math.PI;
+      }
       const flames = [];
       for (const x of [-0.16, 0.16]) {
         const outer = new THREE.Mesh(this.flameGeo, this.flameMat);
