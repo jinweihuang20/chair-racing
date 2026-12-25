@@ -31,6 +31,7 @@ import {
 } from './net/records.js';
 import { createGameAudio } from './audio/gameAudio.js';
 import { createGameMusic } from './audio/music.js';
+import { normalizeSettings, settingsModalHtml, createSettingsUI } from './ui/settings.js';
 
 const gameAudio = createGameAudio();
 const gameMusic = createGameMusic(gameAudio); // 背景音樂與音效共用同一個 AudioContext
@@ -54,11 +55,12 @@ function loadSave() {
         direction: d.direction === 'reverse' ? 'reverse' : 'forward',
         best: migrateBestRecords(d.best),
         progress,
+        settings: normalizeSettings(d.settings),
       };
     }
   } catch (e) { /* 忽略損毀的存檔 */ }
   const progress = defaultProgress();
-  return { version: 2, playerName: '', custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', direction: 'forward', best: {}, progress };
+  return { version: 2, playerName: '', custom: sanitizeEquipped(DEFAULT_CUSTOM, progress), trackId: 'office', direction: 'forward', best: {}, progress, settings: normalizeSettings(null) };
 }
 function persist() {
   try {
@@ -128,6 +130,7 @@ app.innerHTML = `
           <div class="deck-head-left">
             <div class="eyebrow">選擇賽道</div>
             <button class="records-open-btn" id="btnRecords" type="button">${ICONS.trophy}<span>最佳紀錄</span></button>
+            <button class="records-open-btn settings-open-btn" id="btnSettings" type="button" aria-label="設定">${ICONS.settings}<span>設定</span></button>
           </div>
           <div class="deck-desc" id="trackDesc"></div>
         </div>
@@ -277,6 +280,7 @@ app.innerHTML = `
       <div class="key-grid" id="pauseControls"></div>
       <div class="pause-actions">
         <button class="btn primary" id="btnResume" type="button">${ICONS.play}<span>繼續比賽</span></button>
+        <button class="btn" id="btnPauseSettings" type="button">${ICONS.settings}<span>設定</span></button>
         <button class="btn" id="btnRestart" type="button">${ICONS.restart}<span>重新開始</span></button>
         <button class="btn ghost" id="btnQuit" type="button">${ICONS.home}<span>回到主選單</span></button>
       </div>
@@ -319,6 +323,8 @@ app.innerHTML = `
       <div class="records-body" id="recordsBody"></div>
     </div>
   </div>
+
+  ${settingsModalHtml(ICONS)}
 
   ${MP_OVERLAY_HTML}
   ${RACE_CHAT_HTML}
@@ -2424,6 +2430,21 @@ $('btnPause').onclick = () => togglePause();
 $('btnResume').onclick = () => togglePause(false);
 $('btnRestart').onclick = () => { if (!isMultiplayerRace) startRace(); };
 $('btnQuit').onclick = handleQuitFromRace;
+// ---------- 設定（鏡頭距離、背景音樂與音效音量） ----------
+function applySetting(key, st = save.settings) {
+  if (key === undefined || key === 'cameraDist') raceRenderer.setCameraDist(st.cameraDist);
+  if (key === undefined || key === 'musicVol') gameMusic.setVolume(st.musicVol / 100);
+  if (key === undefined || key === 'sfxVol') gameAudio.setVolume(st.sfxVol / 100);
+}
+const settingsUI = createSettingsUI({
+  settings: save.settings,
+  onChange: (key) => { applySetting(key); persist(); },
+  onReset: () => { applySetting(); persist(); },
+});
+$('btnSettings').onclick = () => settingsUI.open();
+$('btnPauseSettings').onclick = () => settingsUI.open();
+applySetting(); // 套用存檔中的設定
+
 $('btnRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
 $('btnRecordsClose').onclick = closeRecordsModal;
 $('recordsModal').addEventListener('click', (e) => { if (e.target === $('recordsModal')) closeRecordsModal(); });

@@ -26,6 +26,7 @@ export function createGameAudio() {
   let unlocked = false;
   let preparing = null;
   let hidden = false;
+  let volume = 1;            // 設定「音效音量」0～1（主音量倍率）
 
   // 循環聲
   let roll = null;   // { src, gain }
@@ -101,7 +102,7 @@ export function createGameAudio() {
     if (!ctx) {
       try { ctx = new AC(); } catch (e) { return; }
       master = ctx.createGain();
-      master.gain.value = 1;
+      master.gain.value = volume;
       // 多個聲音疊在一起時避免爆音
       let tail = master;
       if (ctx.createDynamicsCompressor) {
@@ -353,5 +354,20 @@ export function createGameAudio() {
 
   prepare();
 
-  return { update: updateWithBoost, handleEvents, resetRace, unlock, buffers, get context() { return ctx; } };
+  // 設定音效音量（0～1），平滑過渡。分頁隱藏時是暫停整個 AudioContext，回來後仍維持使用者設定的音量。
+  function setVolume(v) {
+    const n = Number(v);
+    volume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+    if (!master || !ctx) return;
+    try {
+      const t = ctx.currentTime;
+      master.gain.cancelScheduledValues(t);
+      if (ctx.state === 'running') master.gain.setTargetAtTime(volume, t, 0.03);
+      else master.gain.setValueAtTime(volume, t);
+    } catch (e) {
+      master.gain.value = volume;
+    }
+  }
+
+  return { update: updateWithBoost, handleEvents, resetRace, unlock, setVolume, buffers, get context() { return ctx; } };
 }

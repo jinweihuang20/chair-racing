@@ -111,7 +111,26 @@ function makeNameplateSprite(name, { color = '#f0b840', isAI = false, isBotFill 
   return sp;
 }
 
+// 追尾鏡頭距離（設定「鏡頭距離」）
+export const CHASE_DIST_DEFAULT = 3.3;
+export const CHASE_DIST_MIN = 2.6;
+export const CHASE_DIST_MAX = 7.0;
+
 export class RaceRenderer {
+  setCameraDist(dist) {
+    const d = Number(dist);
+    this.cameraDist = Number.isFinite(d) ? Math.min(CHASE_DIST_MAX, Math.max(CHASE_DIST_MIN, d)) : CHASE_DIST_DEFAULT;
+  }
+
+  // 依鏡頭距離算出追尾鏡頭的後方距離、高度與前視距離；拉遠時鏡頭稍微抬高、看得更前面
+  chaseCameraParams(speed = 0) {
+    const baseBack = this.cameraDist;
+    const distDelta = baseBack - CHASE_DIST_DEFAULT;
+    const height = Math.max(1.4, (this.portrait ? 2.25 : 2.05) + distDelta * 0.28 + speed * 0.006);
+    const lookAhead = 7 + Math.max(0, distDelta) * 0.6;
+    return { back: baseBack + speed * 0.02, height, lookAhead };
+  }
+
   constructor(renderer, scene, camera) {
     this.renderer = renderer;
     this.scene = scene;
@@ -125,6 +144,7 @@ export class RaceRenderer {
     this.camInit = false;
     this.camFollowInit = false;
     this.shake = 0;
+    this.cameraDist = CHASE_DIST_DEFAULT; // 設定「鏡頭距離」：追尾鏡頭在選手後方的基本距離（公尺）
     this.time = 0;
     this.victoryTime = 0;
     this.isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500;
@@ -549,8 +569,7 @@ export class RaceRenderer {
       this.camera.fov = lerp(this.camera.fov, 54, 1 - Math.exp(-dt * 3));
       this.camera.updateProjectionMatrix();
     } else if (mode === 'race') {
-      const back = 3.3 + speed * 0.02;
-      const height = (this.portrait ? 2.25 : 2.05) + speed * 0.006;
+      const { back, height, lookAhead } = this.chaseCameraParams(speed);
       const velH = speed > 2 ? Math.atan2(r.vx, r.vz) : ps.h;
       const targetH = lerpAngle(ps.h, velH, 0.35 * (r.driftAmount || 0) + 0.15);
       if (this.camHeading === undefined || !this.camInit) this.camHeading = targetH;
@@ -563,9 +582,9 @@ export class RaceRenderer {
       // 追尾鏡頭跟著路面高度：鏡頭在選手後方的路面上方，視線看向前方路面，上下坡都能看到路
       // 視線沿鏡頭朝向往前看，而不是沿車頭：飄移時車頭會偏離行進方向，沿車頭看會把騎士甩到畫面側邊（直向手機更明顯）
       const camY = trkY(this.world.track, ps.x - fx * back, ps.z - fz * back);
-      const lookY2 = trkY(this.world.track, ps.x + fx * 7, ps.z + fz * 7);
+      const lookY2 = trkY(this.world.track, ps.x + fx * lookAhead, ps.z + fz * lookAhead);
       const desired = new THREE.Vector3(ps.x - fx * back, height + camY, ps.z - fz * back);
-      const look = new THREE.Vector3(ps.x + fx * 7, 0.3 + lookY2, ps.z + fz * 7);
+      const look = new THREE.Vector3(ps.x + fx * lookAhead, 0.3 + lookY2, ps.z + fz * lookAhead);
       if (!this.camInit) {
         this.camPos.copy(desired); this.camLook.copy(look);
         this.camDesiredPrev.copy(desired); this.camLookPrev.copy(look);
@@ -731,12 +750,13 @@ export class RaceRenderer {
       const t = smooth((p - SWEEP_END) / (1 - SWEEP_END));
       const li = this.localViewIndex();
       const lp = items[li] || items[0];
-      const back = 3.3;
-      const ch = (this.portrait ? 2.25 : 2.05);
+      const chase = this.chaseCameraParams(0);
+      const back = chase.back;
+      const ch = chase.height;
       const camY = trkY(track, lp.x - fx * back, lp.z - fz * back);
-      const lookY = trkY(track, lp.x + fx * 7, lp.z + fz * 7);
+      const lookY = trkY(track, lp.x + fx * chase.lookAhead, lp.z + fz * chase.lookAhead);
       const chasePos = new THREE.Vector3(lp.x - fx * back, ch + camY, lp.z - fz * back);
-      const chaseLook = new THREE.Vector3(lp.x + fx * 7, 0.3 + lookY, lp.z + fz * 7);
+      const chaseLook = new THREE.Vector3(lp.x + fx * chase.lookAhead, 0.3 + lookY, lp.z + fz * chase.lookAhead);
       const mid = sweepPos.clone().lerp(chasePos, 0.5); mid.y += 1.2;
       const a = sweepPos.clone().lerp(mid, t);
       const b = mid.clone().lerp(chasePos, t);

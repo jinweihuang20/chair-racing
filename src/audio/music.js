@@ -26,6 +26,7 @@ export function createGameMusic(gameAudio) {
   let current = null;     // 正在播放：{ trackId, session, src, gain, startedAt, offset, buffer }
   let pausedAt = null;    // 暫停時保留的位置：{ trackId, session, offset }
   let wanted = null;      // { trackId, session, mode: 'play' | 'pause' }
+  let volume = 1;         // 設定「背景音樂音量」0～1；實際匯流排增益為 MUSIC_GAIN * volume
 
   function decode(ctx, data) {
     return new Promise((resolve, reject) => {
@@ -63,7 +64,7 @@ export function createGameMusic(gameAudio) {
   function ensureBus(ctx) {
     if (bus && busCtx === ctx) return bus;
     bus = ctx.createGain();
-    bus.gain.value = MUSIC_GAIN;
+    bus.gain.value = MUSIC_GAIN * volume;
     bus.connect(ctx.destination);
     busCtx = ctx;
     return bus;
@@ -154,5 +155,21 @@ export function createGameMusic(gameAudio) {
     startCurrent(trackId, session, buffer, offset);
   }
 
-  return { update };
+  // 設定背景音樂音量（0～1），平滑過渡；0 時完全靜音。AudioContext 尚未建立時先記住，建立匯流排時套用。
+  function setVolume(v) {
+    const n = Number(v);
+    volume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+    if (!bus || !busCtx) return;
+    const target = MUSIC_GAIN * volume;
+    try {
+      const t = busCtx.currentTime;
+      bus.gain.cancelScheduledValues(t);
+      if (busCtx.state === 'running') bus.gain.setTargetAtTime(target, t, 0.03);
+      else bus.gain.setValueAtTime(target, t);
+    } catch (e) {
+      bus.gain.value = target;
+    }
+  }
+
+  return { update, setVolume };
 }
