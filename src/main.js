@@ -13,6 +13,7 @@ import {
 import { createSession } from './session/index.js';
 import { Controls } from './input/controls.js';
 import { RaceRenderer } from './render/raceRenderer.js';
+import { StudioShowroom } from './render/studioShowroom.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
@@ -405,6 +406,8 @@ async function ensureRendererReady() {
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
 const raceRenderer = new RaceRenderer(renderer, scene, camera);
+const studio = new StudioShowroom(scene, renderer, camera);
+let studioEnvRT = null;
 raceRenderer.baseFov = 62;
 
 let lastResizeW = 0;
@@ -794,6 +797,14 @@ function poseShowScene() {
   let radius = isGarage ? 2.65 : 4.05;
   let height = isGarage ? 1.28 : 1.78;
   let targetY = isGarage && portrait ? 0.08 : 0.72;
+  if (studio.active && !isGarage) {
+    // 攝影棚：略低的英雄視角，展示台完整入鏡
+    radius = portrait ? 4.35 : 3.9;
+    height = portrait ? 1.12 : 1.05;
+    targetY = 0.62;
+  } else if (studio.active && isGarage && camMode === 'full') {
+    height = portrait ? height : 1.05;
+  }
 
   if (camMode === 'head') {
     radius = portrait ? 2.65 : 1.98;
@@ -810,7 +821,8 @@ function poseShowScene() {
   } else if (isGarage && portrait) {
     radius = 3.2;
     height = 1.35;
-    targetY = -0.18;
+    // 攝影棚：直向車庫把椅子與展示台往上移，避免滾輪被鏡頭按鈕與下方改裝抽屜蓋住
+    targetY = studio.active ? -0.42 : -0.18;
   }
 
   const baseYaw = base + (showChair.userData.backrestFront === false ? 0 : Math.PI);
@@ -841,7 +853,7 @@ function poseShowScene() {
     tx += rx * shiftRight;
     tz += rz * shiftRight;
   } else if (!isGarage && portrait) {
-    targetY = 0.48;
+    targetY = studio.active ? 0.5 : 0.48;
   }
 
   camera.lookAt(tx, targetY, tz);
@@ -852,7 +864,8 @@ function poseShowScene() {
     raceRenderer.sun.target.position.set(cx, 0, cz);
   }
   const showRider = showChair.userData.rider;
-  if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor(showChair.position.y);
+  if (showRider && showRider.userData.keepFeetAboveFloor) showRider.userData.keepFeetAboveFloor(studio.active ? 0 : showChair.position.y);
+  if (studio.active) studio.update(cx, cz);
   raceRenderer.updateAtmosphereAndCull();
 }
 
@@ -923,29 +936,11 @@ function renderDirectionChoice() {
     [['forward', '正向', '地圖 START → FINISH'], ['reverse', '反向', '地圖 FINISH → START']].map(([v, name, note]) =>
       `<button type="button" class="direction-btn${dir === v ? ' active' : ''}" data-dir="${v}" aria-pressed="${dir === v}">${name}<small>${note}</small></button>`).join('');
   box.querySelectorAll('[data-dir]').forEach((b) => {
-    b.onclick = async () => {
+    b.onclick = () => {
       const v = b.dataset.dir === 'reverse' ? 'reverse' : 'forward';
       if (v === localDirection()) return;
-      const targetTrackId = save.trackId;
+      // 選賽道畫面背景是攝影棚，切換方向不必重建 3D 賽道
       save.direction = v; persist(); renderTrackSelect();
-      const targetEid = envIdFor(targetTrackId, v);
-      if (foregroundWaiting === 0 && envKey === targetEid) return;
-      foregroundWaiting++;
-      foregroundTrack = targetTrackId;
-      const needLoader = !isEnvPreloaded(targetEid);
-      if (needLoader) showLoading();
-      const token = loadingToken;
-      try {
-        await withEnvLock(async () => {
-          await ensureEnvironment(targetTrackId, v, { showLoader: false });
-          await finishShowScreen(token, { hideLoader: needLoader });
-        });
-      } catch (e) {
-        console.warn(e);
-        if (needLoader && token === loadingToken) hideLoading();
-      } finally {
-        foregroundWaiting--;
-      }
     };
   });
 }
@@ -1223,24 +1218,8 @@ function renderTrackSelect() {
         return;
       }
       lastTrackTap = { id: t.id, at: now };
-      const targetDir = normalizeDirection(t.id, save.direction);
+      // 選賽道畫面背景是攝影棚，切換賽道不必重建 3D 賽道，選擇即時生效
       save.trackId = t.id; persist(); renderTrackSelect();
-      const targetEid = envIdFor(t.id, targetDir);
-      if (foregroundWaiting === 0 && envKey === targetEid) return;
-      foregroundWaiting++;
-      foregroundTrack = t.id;
-      const needLoader = !isEnvPreloaded(targetEid);
-      if (needLoader) showLoading();
-      const token = loadingToken;
-      try {
-        await withEnvLock(async () => {
-          await ensureEnvironment(t.id, targetDir, { showLoader: false });
-          await finishShowScreen(token, { hideLoader: needLoader });
-        });
-      } catch (e) {
-        console.warn(e);
-        if (needLoader && token === loadingToken) hideLoading();
-      } finally { foregroundWaiting--; }
     };
     box.appendChild(b);
   }
@@ -1757,11 +1736,60 @@ function rebuildShowChair() {
   placeShowChair();
 }
 let showTrack = null;
+// 展示台台面在 y = 0；把椅子抬到滾輪最低點剛好貼齊台面（不懸空、不陷入）
+const _groundBox = new THREE.Box3();
+function groundChairOnStudio(ch) {
+  ch.position.y = 0;
+  ch.updateMatrixWorld(true);
+  let minY = Infinity;
+  const casters = ch.userData.casters || [];
+  for (const c of casters) {
+    _groundBox.setFromObject(c);
+    if (!_groundBox.isEmpty()) minY = Math.min(minY, _groundBox.min.y);
+  }
+  if (!Number.isFinite(minY)) {
+    _groundBox.setFromObject(ch);
+    minY = _groundBox.min.y;
+  }
+  ch.position.y = Number.isFinite(minY) ? -minY : 0;
+  ch.updateMatrixWorld(true);
+}
 function placeShowChair() {
-  if (!showChair || !showTrack) return;
+  if (!showChair) return;
+  if (studio.active) {
+    showChair.position.set(0, 0, 0);
+    showChair.userData.baseHeading = 0;
+    groundChairOnStudio(showChair);
+    studio.setStageRadius(1.62);
+    studio.setContact(0, 0, 1.25, true);
+    return;
+  }
+  if (!showTrack) return;
   const p = showTrack.pointAtS(showTrack.length - 6, -showTrack.halfWidth * 0.42);
   showChair.position.set(p.x, 0, p.z);
   showChair.userData.baseHeading = p.heading;
+}
+
+// 進入極簡攝影棚：收起（快取）目前賽道與其燈光，換上攝影棚背景、霧與打光
+function enterStudio() {
+  if (raceRenderer.envGroup || raceRenderer.views.length) raceRenderer.clear();
+  if (!studio.studioEnv) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 16), new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: 'varying vec3 vP; void main(){ float h = normalize(vP).y; vec3 top = vec3(0.20,0.24,0.34); vec3 mid = vec3(0.42,0.36,0.28); vec3 bot = vec3(0.03,0.035,0.05); vec3 c = h > 0.0 ? mix(mid, top, smoothstep(0.0, 0.8, h)) : mix(mid, bot, smoothstep(0.0, -0.6, h)); gl_FragColor = vec4(c, 1.0); }',
+      }));
+      envScene.add(dome);
+      studioEnvRT = pmrem.fromScene(envScene, 0.04);
+      pmrem.dispose();
+      studio.studioEnv = studioEnvRT.texture;
+    } catch (e) { console.warn('攝影棚環境反射建立失敗', e); }
+  }
+  studio.enter();
+  envKey = 'studio';
 }
 
 // ---------- 背景預先建立其他賽道 ----------
@@ -1918,7 +1946,8 @@ function clearLobbyLineup() {
 }
 
 function buildLobbyLineup(room) {
-  if (!room || !showTrack) return;
+  if (!room) return;
+  if (!studio.active && !showTrack) return;
   if (state !== 'mpLobby') return; // 不在等候室就不建立排隊展示
   const key = room.players.map((p) => `${p.id}:${p.name}:${JSON.stringify(p.custom)}:${p.connected ? 1 : 0}`).join('|');
   if (lobbyLineupKey === key && lobbyGroup) return;
@@ -1928,7 +1957,7 @@ function buildLobbyLineup(room) {
   const list = room.players;
   const n = list.length;
   const spacing = n <= 3 ? 1.55 : n <= 5 ? 1.32 : 1.15;
-  const basePt = showTrack.pointAtS(showTrack.length - 7, 0);
+  const basePt = studio.active ? { x: 0, z: 0, heading: 0 } : showTrack.pointAtS(showTrack.length - 7, 0);
   const rightX = Math.cos(basePt.heading);
   const rightZ = -Math.sin(basePt.heading);
 
@@ -1939,6 +1968,7 @@ function buildLobbyLineup(room) {
     const ch = buildChair(p.custom, { riderVariant: p.custom?.riderIndex ?? 0 });
     ch.position.set(basePt.x + rightX * off + fx * depth, 0, basePt.z + rightZ * off + fz * depth);
     ch.rotation.y = basePt.heading + (ch.userData.backrestFront === false ? 0 : Math.PI);
+    if (studio.active) groundChairOnStudio(ch);
     const cv = document.createElement('canvas');
     cv.width = 256; cv.height = 60;
     const g = cv.getContext('2d');
@@ -1966,6 +1996,11 @@ function buildLobbyLineup(room) {
   grp.userData.count = n;
   lobbyGroup = grp;
   scene.add(grp);
+  if (studio.active) {
+    const halfSpan = ((n - 1) / 2) * spacing + 0.6;
+    studio.setStageRadius(Math.max(1.62, halfSpan + 0.35));
+    studio.setContact(0, 0, 1.25, false);
+  }
 }
 
 // 直向手機的等候大廳：房間面板疊在下方，把 3D 排隊畫面（含頭頂名字）框進面板上方的可見區域。
@@ -2077,17 +2112,17 @@ function poseLobbyScene() {
     const band = lobbyPortraitVisibleBand();
     if (band) fitLobbyLineupToBand(band, camAngle, dist);
   }
-  if (raceRenderer.sun) {
+  if (raceRenderer.sun && !studio.active) {
     const d = raceRenderer.cfg.sun.dir;
     raceRenderer.sun.position.set(c.x + d[0] * 30, d[1] * 30, c.z + d[2] * 30);
     raceRenderer.sun.target.position.set(c.x, 0, c.z);
   }
+  if (studio.active) studio.update(c.x, c.z);
 }
 
 async function syncLobbyEnvironmentAndLineup(room) {
   if (!room || state !== 'mpLobby') return;
-  const targetEid = envIdFor(room.trackId, room.direction);
-  if (envTrackId !== targetEid) {
+  if (!studio.active) {
     foregroundWaiting++;
     foregroundTrack = room.trackId;
     let showedLoader = false;
@@ -2095,7 +2130,7 @@ async function syncLobbyEnvironmentAndLineup(room) {
       const epoch = lobbyEpoch;
       await withEnvLock(async () => {
         if (epoch !== lobbyEpoch || state !== 'mpLobby') return; // 等待期間已離開等候室
-        showedLoader = await ensureEnvironment(room.trackId, room.direction);
+        enterStudio();
         if (epoch !== lobbyEpoch || state !== 'mpLobby') return;
         if (showChair) showChair.visible = false;
         buildLobbyLineup(room);
@@ -2119,7 +2154,10 @@ async function goMpHub() {
   state = 'mpHub';
   cancelRaceEntry();
   endRace();
-  if (showChair) showChair.visible = true;
+  enterStudio();
+  if (!showChair) rebuildShowChair();
+  else placeShowChair();
+  showChair.visible = true;
   show('mpHub');
   mpUI.enterHub();
   $('touch').classList.remove('show');
@@ -2135,8 +2173,7 @@ async function goMpLobby(room) {
   garageReturnTo = 'menu';
   foregroundWaiting++;
   foregroundTrack = room.trackId;
-  const needLoader = !isEnvPreloaded(envIdFor(room.trackId, room.direction));
-  if (needLoader) showLoading();
+  const needLoader = false;
   const token = loadingToken;
   const epoch = lobbyEpoch;
   try {
@@ -2151,7 +2188,7 @@ async function goMpLobby(room) {
       isMultiplayerRace = false;
       cancelRaceEntry();
       endRace();
-      await ensureEnvironment(room.trackId, room.direction, { showLoader: false });
+      enterStudio();
       if (epoch !== lobbyEpoch) {
         preparing = false;
         if (needLoader && token === loadingToken) hideLoading();
@@ -2210,6 +2247,7 @@ async function startMultiplayerRace(msg) {
       endRace();
       show('race');
       if (showChair) showChair.visible = false;
+      studio.leave();
       const reuse = envTrackId === targetEid && !!raceRenderer.envGroup;
       if (!reuse) raceRenderer.clear();
       envKey = null;
@@ -2272,7 +2310,7 @@ async function goMenu() {
   manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
-  const needLoader = !isEnvPreloaded(localEnvId());
+  const needLoader = false;
   if (needLoader) showLoading();
   const token = loadingToken;
   try { await withEnvLock(() => goMenuLocked(token, { hideLoader: needLoader })); }
@@ -2291,7 +2329,7 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   cancelRaceEntry();
   endRace();
   $('hudNetBadge').classList.add('hidden');
-  await ensureEnvironment(save.trackId, localDirection(), { showLoader: false });
+  enterStudio();
   rebuildShowChair();
   showChair.visible = true;
   renderTrackSelect();
@@ -2309,7 +2347,7 @@ async function goGarage() {
   manualOrbitActive = false;
   foregroundWaiting++;
   foregroundTrack = save.trackId;
-  const needLoader = !isEnvPreloaded(localEnvId());
+  const needLoader = false;
   if (needLoader) showLoading();
   const token = loadingToken;
   try { await withEnvLock(() => goGarageLocked(token, { hideLoader: needLoader })); }
@@ -2323,7 +2361,7 @@ async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) 
   state = 'garage';
   cancelRaceEntry();
   endRace();
-  await ensureEnvironment(save.trackId, localDirection(), { showLoader: false });
+  enterStudio();
   rebuildShowChair();
   showChair.visible = true;
   renderGarage();
@@ -2371,6 +2409,7 @@ async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
   show('race');
   $('hudNetBadge').classList.add('hidden');
   if (showChair) showChair.visible = false;
+  studio.leave();
   const reuse = envTrackId === localEnvId() && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   envKey = null;
@@ -3026,7 +3065,7 @@ function buildPreloadEnvList(initialEid) {
   const W_RIDERS = 15;
   const W_ASSETS = 20;
   const W_FINAL = 1;
-  const W_ENVS = envList.reduce((s, e) => s + e.weight, 0);
+  const W_ENVS = 0; // 啟動不再預先建立賽道
   const TOTAL_W = W_SYS + W_RIDERS + W_ASSETS + W_ENVS + W_FINAL;
 
   let doneSys = 0;
@@ -3065,37 +3104,8 @@ function buildPreloadEnvList(initialEid) {
     doneRiders = W_RIDERS;
     doneAssets = W_ASSETS;
 
+    // 啟動時不預先建立 3D 賽道：主畫面直接進入輕量的極簡攝影棚，賽道在按「開始比賽」時才載入
     preparing = true;
-    for (let i = 0; i < envList.length; i++) {
-      const target = envList[i];
-      pushProgress(`正在建立賽道：${target.label}… (${i + 1}/${envList.length})`);
-      await nextPaint();
-      try {
-        const track = getOrCreateTrack(target.trackId, target.dir);
-        await raceRenderer.load({ track, racers: [] });
-        const s0 = Math.max(0, track.length - 6);
-        const p = track.pointAtS(s0, 0);
-        const py = track.hasElevation ? track.heightAtS(s0) : 0;
-        camera.position.set(p.x - p.tx * 5, py + 2.4, p.z - p.tz * 5);
-        camera.lookAt(p.x + p.tx * 12, py + 0.8, p.z + p.tz * 12);
-        raceRenderer.updateAtmosphereAndCull();
-        await prepareSceneForRender(renderer, scene, camera);
-        preparedEnvs.add(target.eid);
-        if (target.eid === initialEid) {
-          envTrackId = target.eid;
-          showTrack = track;
-          envKey = null;
-          envPrepared = true;
-        } else {
-          raceRenderer.parkEnv();
-        }
-      } catch (e) {
-        console.warn('預先建立賽道失敗', target.eid, e);
-        if (raceRenderer.envGroup && raceRenderer.envTrackId === target.eid) raceRenderer.parkEnv();
-      }
-      doneEnvs += target.weight;
-      pushProgress(`已完成賽道：${target.label} (${i + 1}/${envList.length})`);
-    }
 
     pushProgress('準備主畫面…');
     await nextPaint();

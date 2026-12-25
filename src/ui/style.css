@@ -2260,7 +2260,11 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
 /* 大廳主要入口：桌機與橫向靠右下，直向在底部 */
 .lobby-bottom { justify-content: flex-end; }
 .lobby-bottom .menu-cta { min-width: 240px; }
-#menu .lobby-view .orbit-hint { margin-top: auto; margin-bottom: auto; }
+/* 旋轉提示放在展示台前緣下方、主要按鈕上方，不遮住騎士與椅子 */
+#menu .lobby-view .orbit-hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-b) + 8px); margin: 0; }
+@media (max-width: 760px) and (orientation: portrait) {
+  #menu .lobby-view .orbit-hint { bottom: calc(var(--safe-b) + 128px); }
+}
 
 /* 選賽道畫面 */
 .ts-top { display: flex; align-items: center; gap: 12px; }
