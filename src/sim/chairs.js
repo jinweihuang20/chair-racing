@@ -194,6 +194,8 @@ export const DEFAULT_CUSTOM = {
   helmetColor: '#24272c',
   victoryPose: 'nod',
   title: 'rookie',
+  // 椅背方向：true＝椅背在前（目前模式，預設）；false＝椅背在後（正向乘坐）
+  backrestFront: true,
 };
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -217,6 +219,8 @@ export function sanitizeCustom(c) {
   if (out.pantsColor !== '' && !HEX_RE.test(out.pantsColor)) out.pantsColor = '';
   if (out.shoesColor !== '' && !HEX_RE.test(out.shoesColor)) out.shoesColor = '';
   if (!HEX_RE.test(out.helmetColor)) out.helmetColor = DEFAULT_CUSTOM.helmetColor;
+  // 只有明確選「椅背在後」才關閉；舊存檔或舊客戶端沒有這個欄位時維持椅背在前
+  out.backrestFront = !(out.backrestFront === false || out.backrestFront === 0 || out.backrestFront === 'false' || out.backrestFront === 'back');
   return out;
 }
 

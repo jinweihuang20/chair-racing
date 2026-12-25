@@ -323,12 +323,12 @@ export class RaceRenderer {
       if (!v.prev) {
         v.prev = {
           x: r.x, z: r.z, heading: r.heading,
-          lean: r.lean || 0, pitch: r.pitch || 0, wobble: r.wobble || 0, seatSpin: r.seatSpin || 0,
+          lean: r.lean || 0, pitch: r.pitch || 0, wobble: r.wobble || 0, seatSpin: r.seatSpin || 0, steerVis: r.steerVis || 0,
         };
       } else {
         v.prev.x = r.x; v.prev.z = r.z; v.prev.heading = r.heading;
         v.prev.lean = r.lean || 0; v.prev.pitch = r.pitch || 0;
-        v.prev.wobble = r.wobble || 0; v.prev.seatSpin = r.seatSpin || 0;
+        v.prev.wobble = r.wobble || 0; v.prev.seatSpin = r.seatSpin || 0; v.prev.steerVis = r.steerVis || 0;
       }
     }
   }
@@ -368,8 +368,10 @@ export class RaceRenderer {
         slopePitch = Math.atan(trk.gradeAtS(nr.s) * along);
       }
       m.position.set(x, gy, z);
-      const baseYaw = h + Math.PI;
       const ud = m.userData;
+      // 椅背在前（預設）：整個椅子轉 180 度；椅背在後：椅子與正向騎士直接朝行進方向
+      const backFront = ud.backrestFront !== false;
+      const baseYaw = backFront ? h + Math.PI : h;
       const speed = Math.hypot(r.vx, r.vz);
 
       if (v.nameplate) {
@@ -396,7 +398,7 @@ export class RaceRenderer {
         m.rotation.order = 'YXZ';
         m.rotation.y = baseYaw;
         // 模型繞 Y 轉了 180 度，前後傾斜的正負號跟著反過來；上坡時椅背（前方）抬高
-        m.rotation.x = -slopePitch;
+        m.rotation.x = backFront ? -slopePitch : slopePitch;
         ud.lean.rotation.z = 0;
         ud.lean.rotation.x = 0;
         const swayK = ud.swayFactor ?? 1;
@@ -414,6 +416,15 @@ export class RaceRenderer {
           const upper = ud.rider.userData.upper;
           upper.rotation.z = -(lean + wobble) * 0.8 * swayK;
           upper.rotation.x = -pitch * 1.3 + this.pushLean(v, r, dt);
+          if (!backFront) {
+            // 正向乘坐：頭部與上身隨轉向／漂移往彎內看，加速時略前傾
+            const sv = (interpPrev && v.prev.steerVis !== undefined ? lerp(v.prev.steerVis, r.steerVis || 0, alpha) : (r.steerVis || 0));
+            upper.rotation.y = sv * 0.32;
+            const boost = ((r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0.3) ? 0.08 : 0;
+            upper.rotation.x += boost;
+          } else if (upper.rotation.y !== 0) {
+            upper.rotation.y = 0;
+          }
           if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
           if (ud.rider.userData.keepFeetAboveFloor) {
             if (slopePitch !== 0) {

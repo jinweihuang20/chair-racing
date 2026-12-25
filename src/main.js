@@ -786,7 +786,7 @@ function poseShowScene() {
     targetY = -0.18;
   }
 
-  const baseYaw = base + Math.PI;
+  const baseYaw = base + (showChair.userData.backrestFront === false ? 0 : Math.PI);
   if (isGarage && garageTab === 'pose') {
     const ec = effectiveCustom();
     applyVictoryPose(showChair, ec.victoryPose, previewPoseTime, ec.chairType, baseYaw);
@@ -850,6 +850,7 @@ function show(id) {
     $(s).classList.toggle('hidden', s !== id && !(id === 'race' && s === 'hud') && !(id === 'pause' && s === 'hud'));
   }
   if (id !== 'race' && raceRenderer.speedFxEl) raceRenderer.speedFxEl.style.opacity = '0';
+
   syncChatMode(id);
 }
 
@@ -1498,6 +1499,32 @@ function renderGarage() {
     desc.textContent = CHAIR_TYPES[c.chairType].desc;
     secC.appendChild(desc);
 
+    const secO = makeSection('乘坐方向', '純外觀');
+    const oGrid = document.createElement('div');
+    oGrid.className = 'rider-grid orient-grid';
+    const orientOpts = [
+      { front: true, name: '椅背在前', small: '目前模式・側身回頭' },
+      { front: false, name: '椅背在後', small: '正向乘坐・向前踩地' },
+    ];
+    for (const o of orientOpts) {
+      const active = (c.backrestFront !== false) === o.front;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chair-card' + (active ? ' selected' : '');
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.innerHTML = `<b>${o.name}</b><small>${o.small}</small>`;
+      b.onclick = () => { save.custom.backrestFront = o.front; previewLock = null; onCustomChanged(); };
+      oGrid.appendChild(b);
+    }
+    secO.appendChild(oGrid);
+    const oDesc = document.createElement('div');
+    oDesc.className = 'info-strip';
+    oDesc.textContent = c.backrestFront !== false
+      ? '椅背在前：維持目前的乘坐方式，騎士側身回頭望向前方。'
+      : '椅背在後：椅背在騎士身後，騎士正向面對前方，雙腳向前踩地推進。';
+    secO.appendChild(oDesc);
+    body.appendChild(secO);
+
     const st = deriveStats(c);
     const stats = document.createElement('div');
     stats.className = 'stats-card';
@@ -1868,7 +1895,7 @@ function buildLobbyLineup(room) {
     const fx = Math.sin(basePt.heading), fz = Math.cos(basePt.heading);
     const ch = buildChair(p.custom, { riderVariant: p.custom?.riderIndex ?? 0 });
     ch.position.set(basePt.x + rightX * off + fx * depth, 0, basePt.z + rightZ * off + fz * depth);
-    ch.rotation.y = basePt.heading + Math.PI;
+    ch.rotation.y = basePt.heading + (ch.userData.backrestFront === false ? 0 : Math.PI);
     const cv = document.createElement('canvas');
     cv.width = 256; cv.height = 60;
     const g = cv.getContext('2d');

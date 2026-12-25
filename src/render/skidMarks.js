@@ -132,7 +132,7 @@ export class SkidMarks {
         }
         return;
       }
-      const yaw = st.h + Math.PI;
+      const yaw = (r.custom && r.custom.backrestFront === false) ? st.h : st.h + Math.PI;
       const c = Math.cos(yaw), s = Math.sin(yaw);
       if (!sk.wheels) sk.wheels = sk.locals.map(() => ({ tr: null, lx: 0, lz: 0, cx: 0, cz: 0 }));
       sk.locals.forEach(([lx, lz], k) => {

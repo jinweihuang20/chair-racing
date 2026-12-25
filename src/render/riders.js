@@ -20,6 +20,7 @@ const VARIANTS = [
 ];
 export const RIDER_COUNT = VARIANTS.length;
 const loaded = [];
+const loadedFwd = []; // 椅背在後：正向坐姿與向前踩地的形態鍵
 const masks = [];
 const gearMasks = [];
 let counter = 0;
@@ -56,6 +57,31 @@ export async function preloadRiders(onProgress) {
         }
       });
       loaded[i] = root;
+      try {
+        const gf = await loader.loadAsync(base + v.file.replace('.glb', '_fwd.glb'));
+        const rf = gf.scene;
+        rf.traverse((o) => {
+          if (!o.isMesh) return;
+          o.castShadow = true;
+          o.receiveShadow = true;
+          for (const m of [].concat(o.material)) {
+            m.roughness = /head/.test(m.name) ? 0.62 : 0.85;
+            m.metalness = 0;
+            m.envMapIntensity = 0.8;
+            if (/opacity/.test(m.name)) {
+              m.transparent = false;
+              m.alphaTest = 0.45;
+              m.depthWrite = true;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.7;
+            }
+            if (m.normalMap) m.normalScale.set(0.8, 0.8);
+          }
+        });
+        loadedFwd[i] = rf;
+      } catch (e) {
+        console.warn('正向騎士模型載入失敗', v.file, e);
+      }
       const [sm, gm] = await Promise.all([maskPromises[i], gearPromises[i]]);
       masks[i] = sm;
       gearMasks[i] = gm;
@@ -84,12 +110,13 @@ function cloneModel(src) {
 
 // 建立一位騎士。variant 未指定時輪流使用不同人物。
 // outfit 可傳入舊格式（上衣顏色字串）或物件 { shirtColor, pantsColor, shoesColor, helmet, helmetColor }。
-export function createRealisticRider(seatTop, variant, outfit) {
+export function createRealisticRider(seatTop, variant, outfit, forward = false) {
   const avail = VARIANTS.map((_, i) => i).filter((i) => loaded[i]);
   if (!avail.length) return null;
   const vi = variant === undefined ? avail[counter++ % avail.length] : (loaded[variant] ? variant : avail[Math.abs(variant) % avail.length]);
   const opts = typeof outfit === 'string' ? { shirtColor: outfit } : (outfit || {});
-  const model = cloneModel(loaded[vi]);
+  const useFwd = !!forward && !!loadedFwd[vi];
+  const model = cloneModel(useFwd ? loadedFwd[vi] : loaded[vi]);
   model.traverse((o) => {
     if (!o.isMesh) return;
     const tintOne = (m) => (m && /_body$/.test(m.name))
@@ -105,12 +132,12 @@ export function createRealisticRider(seatTop, variant, outfit) {
   // 頭盔掛在 model 底下（不含形態鍵），跟著滑行姿勢與上半部傾斜移動，不會影響頭部/頭髮網格
   let helmet = null;
   if (opts.helmet && opts.helmet !== 'none') {
-    helmet = buildHelmet(opts.helmet, opts.helmetColor || '#24272c', vi);
+    helmet = buildHelmet(opts.helmet, opts.helmetColor || '#24272c', vi, useFwd);
     if (helmet) model.add(helmet);
   }
   // 自動油門角色（阿殘）加上專用運動護目鏡與頭帶（戴頭盔時隱藏頭帶，避免穿模）
   if (opts.autoRider) {
-    const autoGear = buildAutoGear({ riderVariant: vi, withHeadband: !helmet });
+    const autoGear = buildAutoGear({ riderVariant: vi, withHeadband: !helmet, forward: useFwd });
     if (autoGear) model.add(autoGear);
   }
 
@@ -125,6 +152,7 @@ export function createRealisticRider(seatTop, variant, outfit) {
   rider.userData.model = model;
   rider.userData.variant = vi;
   rider.userData.helmet = helmet;
+  rider.userData.forward = useFwd;
 
   const morphMeshes = [];
   model.traverse((o) => {

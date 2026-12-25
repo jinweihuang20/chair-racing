@@ -4,6 +4,13 @@ import * as THREE from 'three';
 // 頭盔為 model 的獨立子群組（不含形態鍵），不會影響 keepFeetAboveFloor 對頭部/頭髮的略過條件。
 // 座標系（頭盔局部空間）：原點在眉骨/太陽穴高度的頭顱中心，+Z 為臉部朝向，+Y 向上。
 
+// 椅背在後的正向坐姿：頭部面向 +Z，位置依正向模型的頭部範圍量測
+const HEAD_ANCHORS_FWD = [
+  { pos: [0.0, 1.408, -0.130], yaw: 0, scale: [1.0, 1.0, 1.0] },
+  { pos: [0.0, 1.390, -0.124], yaw: 0, scale: [0.985, 0.99, 0.978] },
+  { pos: [0.0, 1.309, -0.170], yaw: 0, scale: [0.945, 0.96, 0.944] },
+];
+
 const HEAD_ANCHORS = [
   // rider_0 (Male_Adult_01): ymax=1.514, hair_top=1.524, 頭部面朝 +140°
   { pos: [-0.0405, 1.416, -0.0565], yaw: Math.PI * 140 / 180, scale: [1.0, 1.0, 1.0] },
@@ -327,7 +334,7 @@ function buildFullFace(color) {
   return g;
 }
 
-export function buildHelmet(kind, color = '#24272c', riderVariant = 0) {
+export function buildHelmet(kind, color = '#24272c', riderVariant = 0, forward = false) {
   if (!kind || kind === 'none') return null;
   let inner = null;
   if (kind === 'commuter') inner = buildCommuter(color);
@@ -337,7 +344,8 @@ export function buildHelmet(kind, color = '#24272c', riderVariant = 0) {
   else if (kind === 'fullFace') inner = buildFullFace(color);
   if (!inner) return null;
 
-  const anchor = HEAD_ANCHORS[riderVariant] || HEAD_ANCHORS[0];
+  const anchors = forward ? HEAD_ANCHORS_FWD : HEAD_ANCHORS;
+  const anchor = anchors[riderVariant] || anchors[0];
   const wrap = new THREE.Group();
   wrap.name = `helmet_${kind}`;
   wrap.position.set(...anchor.pos);
@@ -349,8 +357,9 @@ export function buildHelmet(kind, color = '#24272c', riderVariant = 0) {
 
 // 阿殘（自動油門角色）專用外觀識別：沿用 rider_0 頭骨定位加上運動風青藍護目鏡，
 // 未戴頭盔時額外加上青／橘雙色運動頭帶與小「AUTO」標章（不含形態鍵，不影響踩地貼地修正）。
-export function buildAutoGear({ riderVariant = 0, withHeadband = true } = {}) {
-  const anchor = HEAD_ANCHORS[riderVariant] || HEAD_ANCHORS[0];
+export function buildAutoGear({ riderVariant = 0, withHeadband = true, forward = false } = {}) {
+  const anchors = forward ? HEAD_ANCHORS_FWD : HEAD_ANCHORS;
+  const anchor = anchors[riderVariant] || anchors[0];
   const wrap = new THREE.Group();
   wrap.name = 'auto_rider_gear';
   wrap.position.set(...anchor.pos);

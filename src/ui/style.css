@@ -2122,3 +2122,6 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
 @media (pointer: coarse) and (min-width: 761px) {
   .nitro-hud { bottom: 156px; right: calc(var(--safe-r) + 128px); }
 }
+
+.orient-grid { grid-template-columns: repeat(2, 1fr); margin-top: 4px; }
+.orient-grid .chair-card { min-height: 52px; }

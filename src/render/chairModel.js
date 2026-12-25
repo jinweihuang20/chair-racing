@@ -839,7 +839,7 @@ function buildRider(c, seatTop, type, variant) {
     helmet: c.helmet || 'none',
     helmetColor: c.helmetColor || '#24272c',
     autoRider: !!RIDERS[variant]?.autoThrottle,
-  });
+  }, c.backrestFront === false);
   if (real) return real;
   const M = riderMaterials(c.riderColor || '#3b5b8c');
   const rider = new THREE.Group();
@@ -940,7 +940,7 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
     accessory.position.set(...m);
     parts.swivel.add(accessory);
   }
-  root.userData = { lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, seatPad, backStyle, casters: parts.base.userData.casters || [] };
+  root.userData = { lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, seatPad, backStyle, casters: parts.base.userData.casters || [], backrestFront: c.backrestFront !== false };
   return root;
 }
 
