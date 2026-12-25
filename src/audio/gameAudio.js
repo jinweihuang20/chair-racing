@@ -7,7 +7,7 @@ import { postProcessSfx } from './sfxPost.js';
 
 const VOL = {
   light_push: 0.22, strong_push: 1.0, // 踩地聲要比背景音樂小
-  rolling_loop: 0.9, drift_skid: 0.8,
+  rolling_loop: 0.25, drift_skid: 0.8,
   chair_collision: 1.0, wall_hit: 1.0,
   countdown_beep: 0.9, go: 1.0,
   lap_chime: 0.9, finish_fanfare: 1.0,
@@ -332,7 +332,7 @@ export function createGameAudio() {
     f.frequency.exponentialRampToValueAtTime(kind === 'start' ? 1800 : 2400, ctx.currentTime + dur * 0.7);
     f.Q.value = 0.8;
     const g = ctx.createGain();
-    g.gain.value = kind === 'start' ? 0.16 : 0.2;
+    g.gain.value = kind === 'start' ? 0.10 : 0.12;
     src.connect(f); f.connect(g); g.connect(master);
     src.start();
     src.onended = () => { try { src.disconnect(); f.disconnect(); g.disconnect(); } catch (e) {} };
