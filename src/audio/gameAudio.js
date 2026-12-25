@@ -5,12 +5,20 @@
 import { renderSfx, SFX_NAMES, SFX_SAMPLE_RATE } from './sfxSynth.js';
 import { postProcessSfx } from './sfxPost.js';
 
+const SFX_BASE = import.meta.env.BASE_URL || './';
+// 使用外部 CC0 實錄／成品音效覆蓋合成聲；載入失敗時自動退回原本的合成音效
+const SFX_FILE_OVERRIDES = {
+  chair_collision: 'audio/sfx/collision.mp3', // OpenGameArt qubodup (CC0)
+  wall_hit: 'audio/sfx/collision.mp3',        // 同來源，撞牆時音高略降做出區別
+  finish_fanfare: 'audio/sfx/finish.mp3',     // OpenGameArt MintoDog Best (CC0)
+};
+
 const VOL = {
   light_push: 0.22, strong_push: 1.0, // 踩地聲要比背景音樂小
   rolling_loop: 0.25, drift_skid: 0.8,
-  chair_collision: 1.0, wall_hit: 1.0,
+  chair_collision: 0.9, wall_hit: 0.85,
   countdown_beep: 0.9, go: 1.0,
-  lap_chime: 0.9, finish_fanfare: 1.0,
+  lap_chime: 0.9, finish_fanfare: 0.95,
   ui_click: 0.7,
 };
 const OTHER_GAIN = 0.45;       // 其他選手（AI／其他玩家）的聲音
@@ -57,6 +65,30 @@ export function createGameAudio() {
         }
       }
       if (buffers.drift_skid) findDriftLoop(buffers.drift_skid);
+      // 載入外部音效覆蓋（同一檔案只抓與解碼一次）
+      const byPath = new Map();
+      for (const [name, rel] of Object.entries(SFX_FILE_OVERRIDES)) {
+        if (!byPath.has(rel)) byPath.set(rel, []);
+        byPath.get(rel).push(name);
+      }
+      const decodeBuf = (decCtx, arr) => new Promise((resolve, reject) => {
+        const r = decCtx.decodeAudioData(arr, resolve, reject);
+        if (r && typeof r.then === 'function') r.then(resolve, reject);
+      });
+      await Promise.all([...byPath.entries()].map(async ([rel, names]) => {
+        try {
+          const res = await fetch(SFX_BASE + rel);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const arr = await res.arrayBuffer();
+          const decCtx = ctx || new OC(1, 1, SFX_SAMPLE_RATE);
+          const decoded = await decodeBuf(decCtx, arr);
+          if (decoded) {
+            for (const name of names) buffers[name] = decoded;
+          }
+        } catch (e) {
+          console.warn('[audio] 外部音效載入失敗，沿用合成聲', rel, e);
+        }
+      }));
     })();
     return preparing;
   }
@@ -304,7 +336,7 @@ export function createGameAudio() {
           if (now() - (hitLast.get(key) || -1) < HIT_COOLDOWN) break;
           hitLast.set(key, now());
           const k = Math.min(1, Math.max(0.35, (e.impulse || 0) / 8));
-          play('wall_hit', g * k);
+          play('wall_hit', g * k, 0.88);
           break;
         }
         case 'lap':
