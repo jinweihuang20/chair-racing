@@ -12,4 +12,8 @@
 赤城山        Blossom Mountain [Remake] (Climax)        MintoDog             https://opengameart.org/content/blossom-mountainremake  CC0 1.0
 （正向／反向）
 
+非比賽畫面  曲名                                      作者                 來源                                                    授權
+選單音樂    Funky Menu Loop                           iamoneabe            https://opengameart.org/content/funky-menu-loop         CC0 1.0
+（menu.m4a：主選單、車庫、選賽道、紀錄、多人房間列表／大廳／等候室、結算畫面等）
+
 CC0 1.0：https://creativecommons.org/publicdomain/zero/1.0/

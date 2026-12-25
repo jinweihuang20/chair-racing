@@ -34,6 +34,7 @@ import { createGameMusic } from './audio/music.js';
 
 const gameAudio = createGameAudio();
 const gameMusic = createGameMusic(gameAudio); // 背景音樂與音效共用同一個 AudioContext
+const MENU_MUSIC_SESSION = {}; // 選單音樂固定使用同一個 session，在各非比賽畫面之間切換時不會從頭重播
 
 const SAVE_KEY = 'chair-racing:save:v1';
 
@@ -2844,8 +2845,23 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  // 不在比賽畫面（選單、車庫、大廳、等候室、載入中）時，背景音樂淡出停止
-  if (preparing || !session || (state !== 'race' && state !== 'pause' && state !== 'results')) gameMusic.update(null, null, 'stop');
+  // 背景音樂：比賽進行中（開場鏡頭、倒數、比賽中；單機暫停時暫停並保留位置）播放該賽道的音樂並循環；
+  // 其餘非比賽畫面（載入中、主選單、車庫、選賽道、紀錄、多人房間列表／大廳／等候室、開賽前等待其他玩家、
+  // 比賽結束與結算畫面、離開比賽回到選單或大廳）循環播放選單音樂。切換時舊的一首淡出、新的一首淡入，不會同時播放。
+  // 放在 preparing 提早返回之前，背景預載賽道時選單音樂不會中斷；尚未點擊解鎖或分頁隱藏時由 music.js 等待。
+  {
+    let raceTrackMusic = null;
+    if (session && (state === 'race' || state === 'pause')) {
+      const world = session.world;
+      const entryWaiting = raceEntry && (raceEntry.phase === 'loading' || raceEntry.phase === 'waiting');
+      if (world.phase !== 'finished' && !entryWaiting) raceTrackMusic = world.track && world.track.id;
+    }
+    if (raceTrackMusic) {
+      gameMusic.update(raceTrackMusic, session, state === 'pause' && !isMultiplayerRace ? 'pause' : 'play');
+    } else {
+      gameMusic.update('menu', MENU_MUSIC_SESSION, 'play');
+    }
+  }
   if (preparing) return;
 
   if (state === 'mpLobby' && lobbyGroup) {
@@ -2900,18 +2916,6 @@ function frame(now) {
     if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
     // 音效：踩地、滾輪、漂移依目前狀態更新；暫停或結算畫面時停止循環聲
     gameAudio.update(world, activeLocalPlayerId, { active: state === 'race' && (!paused || isMultiplayerRace) });
-    // 背景音樂：開場鏡頭、倒數與比賽中播放該賽道的音樂並循環；單機暫停時暫停並保留位置；
-    // 比賽結束（結算）、離開比賽、回到選單或大廳時淡出停止。音樂依賽道 id 選擇，山道正反向同一首。
-    {
-      let musicMode = 'stop';
-      if (state === 'race' || state === 'pause') {
-        const entryWaiting = raceEntry && (raceEntry.phase === 'loading' || raceEntry.phase === 'waiting');
-        if (world.phase === 'finished' || entryWaiting) musicMode = 'stop';
-        else if (state === 'pause' && !isMultiplayerRace) musicMode = 'pause';
-        else musicMode = 'play';
-      }
-      gameMusic.update(world.track && world.track.id, session, musicMode);
-    }
     if (world.phase === 'finished' && !resultsShown) showResults(world);
   }
 }

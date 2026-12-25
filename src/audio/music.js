@@ -1,4 +1,4 @@
-// 椅上拉力賽背景音樂：每條賽道一首，比賽期間循環播放。
+// 椅上拉力賽背景音樂：每條賽道一首，比賽期間循環播放；非比賽畫面（選單、車庫、大廳、等候室、結算等）循環播放選單音樂。
 // 與音效共用同一個 AudioContext（由 gameAudio 在第一次點擊／觸控後建立並解鎖），
 // 因此 iOS Safari 的解鎖規則與音效相同；分頁隱藏時 gameAudio 會 suspend AudioContext，音樂也會一起暫停。
 // 音樂直接接到輸出，不經過音效的壓縮器，音量固定比音效低。
@@ -10,6 +10,7 @@ const MUSIC_FILES = {
   rooftop: 'audio/music/rooftop.m4a', // 頂樓：Hot Roadway
   akina: 'audio/music/akina.m4a',     // 秋名山（正向／反向同一首）：Fever Stadium
   akagi: 'audio/music/akagi.m4a',     // 赤城山（正向／反向同一首）：Blossom Mountain [Remake] (Climax)
+  menu: 'audio/music/menu.m4a',       // 非比賽畫面：Funky Menu Loop
 };
 const MUSIC_GAIN = 0.32;   // 音樂音量（音效主音量為 1），避免蓋過踩地聲
 const FADE_IN = 0.8;       // 淡入秒數
@@ -45,8 +46,13 @@ export function createGameMusic(gameAudio) {
       const buf = await decode(ctx, data);
       if (!buf) throw new Error('decode failed');
       buffers.set(trackId, buf);
-      // 只保留目前這首解碼後的資料（每首解碼後約 30～50 MB），避免手機記憶體累積
-      for (const k of [...buffers.keys()]) if (k !== trackId) buffers.delete(k);
+      // 只保留目前這首與正在播放／需要的那首解碼後資料（每首解碼後約 10～50 MB），避免手機記憶體累積。
+      // 若這首載入完成時已經換成別首（例如選單音樂載入中就開始比賽），保留需要的那首，丟掉這首過期的資料。
+      const keep = new Set([trackId]);
+      if (wanted) keep.add(wanted.trackId);
+      if (current) keep.add(current.trackId);
+      if (wanted && wanted.trackId !== trackId) keep.delete(trackId);
+      for (const k of [...buffers.keys()]) if (!keep.has(k)) buffers.delete(k);
     })().catch((e) => {
       console.warn('[music] 背景音樂載入失敗', trackId, e);
       failedFor.set(trackId, session);
