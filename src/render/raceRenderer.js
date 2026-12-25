@@ -33,6 +33,40 @@ function lerpAngle(a, b, t) {
   while (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
 }
+function angleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+const _frameRider = new THREE.Vector3();
+const _frameTarget = new THREE.Vector3();
+const _frameFwd = new THREE.Vector3();
+const _frameUp = new THREE.Vector3(0, 1, 0);
+// 畫面座標框景保護：若騎士投影的水平位置超出安全範圍，繞垂直軸把視線轉回騎士，避免急彎飄移時滑出左右邊緣。
+// 安全範圍內不作用，所以直線與一般過彎維持原本的平滑跟隨。
+function frameRiderHorizontally(camera, rider, state, dt, limit = 0.42) {
+  camera.updateMatrixWorld(true);
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  _frameRider.copy(rider).project(camera);
+  const ax = Math.abs(_frameRider.x);
+  let want = 0;
+  if (_frameRider.z < 1 && ax > limit) {
+    camera.getWorldDirection(_frameFwd);
+    const camYaw = Math.atan2(_frameFwd.x, _frameFwd.z);
+    const riderYaw = Math.atan2(rider.x - camera.position.x, rider.z - camera.position.z);
+    const off = angleDiff(riderYaw, camYaw);
+    const targetOff = off * (limit / ax);
+    want = off - targetOff;
+  }
+  const prev = state.yaw || 0;
+  const k = Math.abs(want) > Math.abs(prev) ? 16 : 7;
+  state.yaw = prev + (want - prev) * (1 - Math.exp(-dt * k));
+  if (Math.abs(state.yaw) > 1e-4) {
+    camera.rotateOnWorldAxis(_frameUp, state.yaw);
+    camera.updateMatrixWorld(true);
+  }
+}
 
 function makeNameplateSprite(name, { color = '#f0b840', isAI = false, isBotFill = false } = {}) {
   const cv = document.createElement('canvas');
@@ -520,13 +554,18 @@ export class RaceRenderer {
       const velH = speed > 2 ? Math.atan2(r.vx, r.vz) : ps.h;
       const targetH = lerpAngle(ps.h, velH, 0.35 * (r.driftAmount || 0) + 0.15);
       if (this.camHeading === undefined || !this.camInit) this.camHeading = targetH;
-      this.camHeading = lerpAngle(this.camHeading, targetH, 1 - Math.exp(-dt * 5));
+      // 髮夾彎／大角度飄移時朝向誤差變大，加快跟隨，讓鏡頭繞著彎跟著轉，而不是落後在外側
+      const headErr = Math.abs(angleDiff(targetH, this.camHeading));
+      const headCatch = Math.min(1, Math.max(0, (headErr - 0.04) / 0.30));
+      const headK = 5 + 16 * headCatch;
+      this.camHeading = lerpAngle(this.camHeading, targetH, 1 - Math.exp(-dt * headK));
       const fx = Math.sin(this.camHeading), fz = Math.cos(this.camHeading);
       // 追尾鏡頭跟著路面高度：鏡頭在選手後方的路面上方，視線看向前方路面，上下坡都能看到路
+      // 視線沿鏡頭朝向往前看，而不是沿車頭：飄移時車頭會偏離行進方向，沿車頭看會把騎士甩到畫面側邊（直向手機更明顯）
       const camY = trkY(this.world.track, ps.x - fx * back, ps.z - fz * back);
-      const lookY2 = trkY(this.world.track, ps.x + Math.sin(ps.h) * 7, ps.z + Math.cos(ps.h) * 7);
+      const lookY2 = trkY(this.world.track, ps.x + fx * 7, ps.z + fz * 7);
       const desired = new THREE.Vector3(ps.x - fx * back, height + camY, ps.z - fz * back);
-      const look = new THREE.Vector3(ps.x + Math.sin(ps.h) * 7, 0.3 + lookY2, ps.z + Math.cos(ps.h) * 7);
+      const look = new THREE.Vector3(ps.x + fx * 7, 0.3 + lookY2, ps.z + fz * 7);
       if (!this.camInit) {
         this.camPos.copy(desired); this.camLook.copy(look);
         this.camDesiredPrev.copy(desired); this.camLookPrev.copy(look);
@@ -563,6 +602,10 @@ export class RaceRenderer {
       const targetFov = this.baseFov + Math.min(12, speed * 0.45) + localBoost + localStart;
       this.camera.fov = lerp(this.camera.fov, targetFov, 1 - Math.exp(-dt * 3));
       this.camera.updateProjectionMatrix();
+      // 視野更新後再做框景保護，投影結果才與這一幀實際畫面一致
+      if (!this.camFrame) this.camFrame = { yaw: 0 };
+      const riderY = 0.8 + trkY(this.world.track, ps.x, ps.z);
+      frameRiderHorizontally(this.camera, _frameTarget.set(ps.x, riderY, ps.z), this.camFrame, dt, 0.42);
     }
 
     if (this.sun) {
