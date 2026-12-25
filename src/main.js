@@ -3036,7 +3036,11 @@ function frame(now) {
     if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
     // 音效：踩地、滾輪、漂移依目前狀態更新；暫停或結算畫面時停止循環聲
     gameAudio.update(world, activeLocalPlayerId, { active: state === 'race' && (!paused || isMultiplayerRace) });
-    if (world.phase === 'finished' && !resultsShown) showResults(world);
+    const localRacer = !isMultiplayerRace ? (world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0]) : null;
+    if (!resultsShown && (world.phase === 'finished' || (localRacer && localRacer.finished))) {
+      world.phase = 'finished';
+      showResults(world);
+    }
   }
 }
 
