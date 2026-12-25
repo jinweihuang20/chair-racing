@@ -2199,3 +2199,181 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
   .settings-foot { padding: 8px 12px 10px; }
   .settings-foot .btn { min-height: 38px; }
 }
+
+
+/* ========== 大廳分層：乾淨主畫面 + 獨立選賽道畫面 ========== */
+#menu > .lobby-view,
+#menu > .track-select-view {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  pointer-events: none; /* 空白處可直接拖曳旋轉 3D 預覽 */
+}
+#menu > .lobby-view > *,
+#menu > .track-select-view > * { pointer-events: auto; }
+#menu .orbit-hint { pointer-events: none; }
+
+/* 右上角：合併玩家名牌 + 最佳紀錄 + 設定 */
+.lobby-cluster { display: flex; flex-direction: row; align-items: stretch; justify-content: flex-end; gap: 8px; }
+.player-card {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px;
+  min-height: 48px; padding: 7px 12px 8px; text-align: right;
+}
+.player-id-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; }
+.player-id-label {
+  font-size: 10.5px; font-weight: 900; letter-spacing: 0.08em; color: #161004;
+  background: var(--accent); border-radius: 4px; padding: 1px 5px; line-height: 1.35;
+}
+.player-id {
+  font-size: 15px; font-weight: 900; letter-spacing: 0.03em; color: #fce297;
+  max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.player-id-edit {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: rgba(240,184,64,0.16); border: 1px solid var(--accent-line); color: var(--accent);
+}
+.player-id-edit svg { width: 12px; height: 12px; }
+.player-card.unset { border-color: rgba(240,184,64,0.55); }
+.player-card .driver-top { justify-content: flex-end; }
+.player-card .driver-name { font-size: 13px; }
+.player-card .driver-meta { justify-content: flex-end; font-size: 11.5px; }
+
+.lobby-utils { display: flex; flex-direction: row; align-items: stretch; gap: 8px; }
+.lobby-util-btn {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 60px; min-height: 48px; padding: 6px 10px;
+  border: 1px solid rgba(240,184,64,0.55); border-top: 2px solid var(--accent);
+  background: var(--panel); color: #f6d378;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  clip-path: var(--chamfer-sm);
+  font-size: 12px; font-weight: 800; letter-spacing: 0.04em; white-space: nowrap;
+  cursor: pointer; transition: border-color .15s, background .15s, transform .1s, color .15s;
+}
+.lobby-util-btn svg { width: 22px; height: 22px; }
+.lobby-util-btn:hover, .lobby-util-btn:focus-visible {
+  background: rgba(240,184,64,0.2); border-color: var(--accent); color: #ffe6a3; outline: none;
+}
+.lobby-util-btn:focus-visible { box-shadow: inset 0 0 0 2px rgba(240,184,64,0.8); }
+.lobby-util-btn:active { transform: scale(0.96); }
+
+/* 大廳主要入口：桌機與橫向靠右下，直向在底部 */
+.lobby-bottom { justify-content: flex-end; }
+.lobby-bottom .menu-cta { min-width: 240px; }
+#menu .lobby-view .orbit-hint { margin-top: auto; margin-bottom: auto; }
+
+/* 選賽道畫面 */
+.ts-top { display: flex; align-items: center; gap: 12px; }
+.ts-back { min-height: 44px; min-width: 88px; }
+.ts-heading { flex: 1 1 auto; min-width: 0; }
+.ts-heading .eyebrow { font-size: 11px; letter-spacing: 0.18em; color: var(--accent); font-weight: 800; }
+.ts-heading h2 {
+  margin: 0; font-size: clamp(22px, 3vw, 32px); font-weight: 900; letter-spacing: 0.08em; line-height: 1.05;
+  text-shadow: 0 4px 18px rgba(0,0,0,0.75);
+}
+.ts-records { flex-direction: row; gap: 6px; min-height: 44px; }
+.ts-records svg { width: 18px; height: 18px; }
+
+.ts-panel {
+  align-self: flex-start; width: min(640px, 100%); min-width: 0;
+  margin-top: auto; margin-bottom: auto;
+  padding: 12px;
+  background: var(--panel-strong); border: 1px solid var(--line);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  clip-path: var(--chamfer);
+  max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+.ts-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
+.ts-panel-hint { font-size: 12px; font-weight: 700; color: #d5dce6; white-space: nowrap; }
+.ts-panel .deck-desc { text-align: right; }
+.ts-panel .track-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ts-panel .track-svg { height: 64px; }
+.ts-panel .direction-choice { margin: 0 0 9px; }
+
+.ts-actions {
+  align-self: flex-end; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  min-width: 250px;
+}
+.ts-selected {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  font-size: 13px; white-space: nowrap;
+}
+.ts-selected-label { color: var(--muted); font-weight: 700; font-size: 11.5px; }
+.ts-selected-name { font-weight: 900; color: #fce297; flex: 1 1 auto; }
+.ts-selected-laps { color: var(--muted); font-weight: 700; font-size: 12px; }
+.ts-actions .btn.cta-lg { min-height: 58px; font-size: 21px; }
+
+/* 橫向：選賽道面板放左側，開始比賽在右下 */
+@media (min-width: 761px), (orientation: landscape) {
+  .track-select-view { display: grid !important; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); }
+  .track-select-view.hidden { display: none !important; }
+  .track-select-view .ts-top { grid-column: 1 / -1; }
+  .track-select-view .ts-panel { grid-column: 1; grid-row: 2; align-self: end; margin: 0; }
+  .track-select-view .ts-actions { grid-column: 2; grid-row: 2; align-self: end; }
+}
+
+/* 設定視窗底部版本號 */
+.settings-version { text-align: center; padding: 0 14px 10px; font-size: 11px; }
+
+@media (max-width: 760px) and (orientation: portrait) {
+  #menu > .lobby-view, #menu > .track-select-view { gap: 8px; }
+  .menu-top { flex-direction: column; align-items: stretch; gap: 8px; }
+  .lobby-cluster { width: 100%; justify-content: stretch; }
+  .player-card {
+    flex: 1 1 auto; min-width: 0; flex-direction: column; align-items: flex-start; text-align: left;
+    padding: 6px 10px; gap: 3px;
+  }
+  .player-id-row, .player-card .driver-top, .player-card .driver-meta { justify-content: flex-start; }
+  .player-id { max-width: 120px; font-size: 14px; }
+  .player-card .driver-top { flex-wrap: wrap; gap: 6px; }
+  .lobby-utils { flex: 0 0 auto; }
+  .lobby-util-btn { min-width: 54px; min-height: 52px; padding: 5px 7px; font-size: 11px; }
+  .lobby-bottom { justify-content: stretch; }
+  .lobby-bottom .menu-cta { width: 100%; }
+
+  .ts-top { gap: 8px; }
+  .ts-heading h2 { font-size: 22px; }
+  .ts-records span { display: none; }
+  .ts-records { min-width: 44px; padding: 6px; }
+  .ts-panel { align-self: stretch; width: 100%; margin: 0; flex: 0 1 auto; padding: 9px; }
+  .ts-panel .track-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ts-panel .track-svg { height: 58px; }
+  .ts-panel .track-name { font-size: 14px; }
+  .ts-panel .track-card { padding: 7px 8px 8px; }
+  .ts-panel-head { flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 7px; }
+  .ts-panel .deck-desc { display: block; text-align: left; white-space: normal; font-size: 11.5px; }
+  .ts-actions { align-self: stretch; min-width: 0; gap: 6px; }
+  .ts-actions .btn.cta-lg { min-height: 54px; font-size: 20px; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #menu > .lobby-view, #menu > .track-select-view { gap: 6px; }
+  .player-card { flex-direction: column; align-items: flex-end; padding: 5px 10px; gap: 2px; }
+  .player-id { font-size: 13.5px; }
+  .lobby-util-btn { min-width: 56px; min-height: 46px; padding: 4px 8px; font-size: 11px; }
+  .lobby-util-btn svg { width: 19px; height: 19px; }
+  .lobby-bottom .menu-cta { min-width: 190px; gap: 6px; }
+  .lobby-bottom .menu-cta .btn { min-height: 42px; }
+  .lobby-bottom .btn.cta-lg { min-height: 46px; font-size: 17px; }
+
+  .ts-heading h2 { font-size: 20px; }
+  .ts-back { min-height: 40px; }
+  .ts-panel { padding: 8px 10px; max-width: 520px; }
+  .ts-panel-head { margin-bottom: 5px; }
+  .ts-panel .deck-desc { display: none; }
+  .ts-panel .track-grid { gap: 6px; }
+  .ts-panel .track-svg { height: 36px; }
+  .ts-panel .track-card { padding: 5px 7px 6px; gap: 2px; }
+  .ts-actions { min-width: 200px; gap: 6px; }
+  .ts-actions .btn.cta-lg { min-height: 48px; font-size: 18px; }
+  .ts-selected { padding: 5px 10px; }
+  .settings-version { padding-bottom: 6px; }
+}
+
+@media (max-width: 360px) and (orientation: portrait) {
+  .lobby-util-btn { min-width: 48px; padding: 5px 5px; }
+  .lobby-util-btn span { font-size: 10.5px; }
+  .player-id { max-width: 96px; }
+}

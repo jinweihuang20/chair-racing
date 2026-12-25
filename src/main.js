@@ -96,50 +96,67 @@ app.innerHTML = `
   </div>
 
   <div id="menu" class="screen hidden">
-    <div class="menu-top">
-      <div class="brand-lockup">
-        <div class="brand-mark">${ICONS.emblem}</div>
-        <div class="brand-text">
-          <h1>椅上<span>拉力賽</span></h1>
-          <p class="brand-sub">椅背朝前，雙腳踩地往前衝・左腳左轉、右腳右轉</p>
-          <div class="app-version menu-version">${APP_VERSION}</div>
+    <div class="lobby-view" id="lobbyView">
+      <div class="menu-top">
+        <div class="brand-lockup">
+          <div class="brand-mark">${ICONS.emblem}</div>
+          <div class="brand-text">
+            <h1>椅上<span>拉力賽</span></h1>
+          </div>
+        </div>
+        <div class="menu-top-right lobby-cluster">
+          <button class="driver-card player-card unset" id="menuDriverCard" type="button" title="設定或變更遊戲 ID">
+            <span class="player-id-row">
+              <span class="player-id-label">ID</span>
+              <span class="player-id" id="menuIdLabel">未設定</span>
+              <span class="player-id-edit">${ICONS.edit}</span>
+            </span>
+            <span class="driver-top">
+              <span class="title-tag" id="menuTitle"></span>
+              <span class="driver-name" id="menuRider"></span>
+            </span>
+            <span class="driver-meta">
+              <span class="driver-chair" id="menuChair"></span>
+              <span class="parts-chip">${ICONS.parts}<span id="menuParts">0</span></span>
+            </span>
+          </button>
+          <div class="lobby-utils">
+            <button class="lobby-util-btn" id="btnRecords" type="button" aria-label="最佳紀錄" title="最佳紀錄">${ICONS.trophy}<span>最佳紀錄</span></button>
+            <button class="lobby-util-btn" id="btnSettings" type="button" aria-label="設定" title="設定">${ICONS.settings}<span>設定</span></button>
+          </div>
         </div>
       </div>
-      <div class="menu-top-right">
-        <button class="id-pill-btn unset" id="btnMenuEditId" type="button" title="設定或變更遊戲 ID">
-          ${ICONS.edit}<span>ID</span><span class="id-val" id="menuIdLabel">未設定</span>
-        </button>
-        <button class="driver-card" id="menuDriverCard" type="button" title="前往椅子與改裝">
-          <div class="driver-top">
-            <span class="title-tag" id="menuTitle"></span>
-            <span class="driver-name" id="menuRider"></span>
-          </div>
-          <div class="driver-meta">
-            <span class="driver-chair" id="menuChair"></span>
-            <span class="parts-chip">${ICONS.parts}<span id="menuParts">0</span></span>
-          </div>
-        </button>
+
+      <div class="orbit-hint">${ICONS.rotate}<span>左右拖曳可旋轉預覽</span></div>
+
+      <div class="menu-bottom lobby-bottom">
+        <div class="menu-cta">
+          <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
+          <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
+          <button class="btn" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
+        </div>
       </div>
     </div>
 
-    <div class="orbit-hint">${ICONS.rotate}<span>左右拖曳可旋轉預覽</span></div>
-
-    <div class="menu-bottom">
-      <div class="track-deck">
-        <div class="deck-head">
-          <div class="deck-head-left">
-            <div class="eyebrow">選擇賽道</div>
-            <button class="records-open-btn" id="btnRecords" type="button">${ICONS.trophy}<span>最佳紀錄</span></button>
-            <button class="records-open-btn settings-open-btn" id="btnSettings" type="button" aria-label="設定">${ICONS.settings}<span>設定</span></button>
-          </div>
-          <div class="deck-desc" id="trackDesc"></div>
+    <div class="track-select-view hidden" id="trackSelectScreen" aria-label="選擇賽道">
+      <div class="ts-top">
+        <button class="btn ghost small ts-back" id="btnTrackBack" type="button">${ICONS.back}<span>返回</span></button>
+        <div class="ts-heading">
+          <div class="eyebrow">本地遊玩</div>
+          <h2>選擇賽道</h2>
+        </div>
+        <button class="lobby-util-btn ts-records" id="btnTrackRecords" type="button" aria-label="最佳紀錄" title="最佳紀錄">${ICONS.trophy}<span>最佳紀錄</span></button>
+      </div>
+      <div class="ts-panel">
+        <div class="ts-panel-head">
+          <span class="ts-panel-hint">點選賽道預覽，再按「開始比賽」</span>
+          <span class="deck-desc" id="trackDesc"></span>
         </div>
         <div class="track-grid" id="trackSelect"></div>
       </div>
-      <div class="menu-cta">
-        <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
-        <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
-        <button class="btn" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
+      <div class="ts-actions">
+        <div class="ts-selected" id="trackSelectedSummary"></div>
+        <button class="btn primary cta-lg" id="btnTrackStart" type="button">${ICONS.play}<span>開始比賽</span></button>
       </div>
     </div>
   </div>
@@ -511,9 +528,12 @@ const mpUI = createMultiplayerUI({
   },
   onUpdateMenuId(id) {
     const el = $('menuIdLabel');
-    const btn = $('btnMenuEditId');
+    const btn = $('menuDriverCard');
     if (el) el.textContent = id || '未設定';
-    if (btn) btn.classList.toggle('unset', !id);
+    if (btn) {
+      btn.classList.toggle('unset', !id);
+      btn.title = id ? '變更遊戲 ID' : '設定你的遊戲 ID';
+    }
   },
   onOpenGarageFromLobby() {
     garageReturnTo = 'lobby';
@@ -1195,6 +1215,14 @@ function renderTrackSelect() {
       <div class="track-rec-m">${cardRecordHtml(t.id)}</div>
     `;
     b.onclick = async () => {
+      // 觸控裝置不一定會送出 dblclick：已選取的卡片在短時間內再點一次也視為開始比賽
+      const now = performance.now();
+      if (save.trackId === t.id && trackSelectOpen && lastTrackTap.id === t.id && now - lastTrackTap.at < 380) {
+        lastTrackTap = { id: null, at: 0 };
+        startRace();
+        return;
+      }
+      lastTrackTap = { id: t.id, at: now };
       const targetDir = normalizeDirection(t.id, save.direction);
       save.trackId = t.id; persist(); renderTrackSelect();
       const targetEid = envIdFor(t.id, targetDir);
@@ -1217,6 +1245,12 @@ function renderTrackSelect() {
     box.appendChild(b);
   }
   $('trackDesc').textContent = TRACKS[save.trackId].desc;
+  const summary = $('trackSelectedSummary');
+  if (summary) {
+    const t = TRACKS[save.trackId];
+    const dirText = t.open ? (localDirection() === 'reverse' ? '・反向' : '・正向') : '';
+    summary.innerHTML = `<span class="ts-selected-label">目前賽道</span><span class="ts-selected-name">${esc(t.name)}${dirText}</span><span class="ts-selected-laps">${t.open ? '單程' : `${t.laps} 圈`}</span>`;
+  }
   renderDirectionChoice();
   updateMenuBadge();
 }
@@ -2253,6 +2287,7 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   garageReturnTo = 'menu';
   preparing = true;
   state = 'menu';
+  setTrackSelectOpen(false); // 回到主選單時一律顯示大廳，不停留在選賽道畫面
   cancelRaceEntry();
   endRace();
   $('hudNetBadge').classList.add('hidden');
@@ -2410,12 +2445,28 @@ function handleResultsGarage() {
   goGarage();
 }
 
-$('btnStart').onclick = startRace;
+// ---------- 大廳 → 選賽道（本地遊玩） ----------
+let trackSelectOpen = false;
+let lastTrackTap = { id: null, at: 0 };
+function setTrackSelectOpen(open) {
+  trackSelectOpen = !!open;
+  $('lobbyView').classList.toggle('hidden', trackSelectOpen);
+  $('trackSelectScreen').classList.toggle('hidden', !trackSelectOpen);
+  $('menu').classList.toggle('tracks-open', trackSelectOpen);
+  if (trackSelectOpen) { renderTrackSelect(); refreshServerRecords(); }
+}
+function openTrackSelect() { if (state === 'menu') setTrackSelectOpen(true); }
+function closeTrackSelect() { if (trackSelectOpen) setTrackSelectOpen(false); }
+
+$('btnStart').onclick = openTrackSelect;
+$('btnTrackBack').onclick = closeTrackSelect;
+$('btnTrackStart').onclick = () => startRace();
+$('btnTrackRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
 $('btnMpOpen').onclick = () => mpUI.requirePlayerId(() => goMpHub());
 $('btnMpHubBack').onclick = goMenu;
-$('btnMenuEditId').onclick = () => mpUI.openIdModal({ title: save.playerName ? '變更遊戲 ID' : '設定你的遊戲 ID' });
 $('btnGarage').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
-$('menuDriverCard').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
+// 合併後的玩家名牌：點擊開啟遊戲 ID 設定（改裝請用「椅子與改裝」）
+$('menuDriverCard').onclick = () => mpUI.openIdModal({ title: save.playerName ? '變更遊戲 ID' : '設定你的遊戲 ID' });
 $('btnGarageBack').onclick = exitGarage;
 $('btnGarageTopBack').onclick = exitGarage;
 $('btnGarageStart').onclick = () => {
@@ -2444,11 +2495,20 @@ const settingsUI = createSettingsUI({
 $('btnSettings').onclick = () => settingsUI.open();
 $('btnPauseSettings').onclick = () => settingsUI.open();
 applySetting(); // 套用存檔中的設定
+if ($('settingsVersion')) $('settingsVersion').textContent = APP_VERSION ? `椅上拉力賽 ${APP_VERSION}` : '椅上拉力賽';
 
 $('btnRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
 $('btnRecordsClose').onclick = closeRecordsModal;
 $('recordsModal').addEventListener('click', (e) => { if (e.target === $('recordsModal')) closeRecordsModal(); });
 window.addEventListener('keydown', (e) => { if (e.code === 'Escape' && !$('recordsModal').classList.contains('hidden')) closeRecordsModal(); });
+// 選賽道畫面按 Escape 返回大廳（設定、最佳紀錄、ID 視窗開著時先交給它們處理）
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || state !== 'menu' || !trackSelectOpen) return;
+  if (!$('recordsModal').classList.contains('hidden') || !$('settingsModal').classList.contains('hidden')) return;
+  const idModal = $('idModal');
+  if (idModal && !idModal.classList.contains('hidden')) return;
+  closeTrackSelect();
+}, true);
 $('btnAgain').onclick = () => {
   // 多人結算畫面的「回到房間」：只讓自己回到房間大廳，等伺服器回覆 returned_to_lobby 後切換畫面
   if (isMultiplayerRace) {

@@ -105,6 +105,7 @@ export function settingsModalHtml(icons) {
         <button class="btn ghost" id="btnSettingsReset" type="button">恢復預設</button>
         <button class="btn primary" id="btnSettingsDone" type="button">完成</button>
       </div>
+      <div class="settings-version app-version" id="settingsVersion"></div>
     </div>
   </div>`;
 }
