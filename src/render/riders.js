@@ -144,10 +144,15 @@ export function createRealisticRider(seatTop, variant, outfit, forward = false) 
   const rider = new THREE.Group();
   const upper = new THREE.Group();
   rider.add(upper);
-  upper.add(model);
+  // 氮氣傾斜支點：放在臀部／椅面高度，繞此點前後傾時屁股留在椅面上，頭盔與護目鏡掛在 model 底下一起跟著傾
+  const nitroPivot = new THREE.Group();
+  nitroPivot.position.y = seatTop;
+  upper.add(nitroPivot);
+  nitroPivot.add(model);
   // 讓臀部坐在椅面上（略微陷入坐墊）
-  model.position.y = seatTop - VARIANTS[vi].seatY - 0.012;
+  model.position.y = seatTop - VARIANTS[vi].seatY - 0.012 - seatTop;
   rider.userData.upper = upper;
+  rider.userData.nitroPivot = nitroPivot;
   rider.userData.realistic = true;
   rider.userData.model = model;
   rider.userData.variant = vi;

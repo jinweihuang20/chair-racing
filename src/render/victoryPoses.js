@@ -11,6 +11,7 @@ export function resetVictoryPose(chairObj) {
   if (ud.rider && ud.rider.userData.upper) {
     ud.rider.userData.upper.rotation.set(0, 0, 0);
   }
+  if (ud.rider && ud.rider.userData.nitroPivot) ud.rider.userData.nitroPivot.rotation.x = 0;
   if (ud.rider && ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(null);
 }
 

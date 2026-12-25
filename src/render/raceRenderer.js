@@ -9,6 +9,7 @@ import { SkidMarks } from './skidMarks.js';
 import { NitroFx } from './nitroFx.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
+const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
 // 等速移動目標的連續時間指數追蹤：在變動幀長 dt 下保持穩態落後距離恆定（避免 33ms/50ms 幀時相機與椅子前後拉扯）
 function smoothFollowVec(cur, prevTarget, target, k, dt) {
   if (dt <= 0) return;
@@ -417,13 +418,25 @@ export class RaceRenderer {
           upper.rotation.z = -(lean + wobble) * 0.8 * swayK;
           upper.rotation.x = -pitch * 1.3 + this.pushLean(v, r, dt);
           if (!backFront) {
-            // 正向乘坐：頭部與上身隨轉向／漂移往彎內看，加速時略前傾
+            // 正向乘坐：頭部與上身隨轉向／漂移往彎內看
             const sv = (interpPrev && v.prev.steerVis !== undefined ? lerp(v.prev.steerVis, r.steerVis || 0, alpha) : (r.steerVis || 0));
             upper.rotation.y = sv * 0.32;
-            const boost = ((r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0.3) ? 0.08 : 0;
+            const boost = ((r.nitroTimer || 0) <= 0 && (r.perfectStartTimer || 0) > 0.3) ? 0.08 : 0;
             upper.rotation.x += boost;
           } else if (upper.rotation.y !== 0) {
             upper.rotation.y = 0;
+          }
+          // 氮氣加速傾斜：以臀部為支點。
+          // 椅背在後（正向乘坐，模型 +Z 朝行進方向）：後仰，頭往 -Z（行進反方向）倒。
+          // 椅背在前（整個椅子轉 180 度，模型 +Z 朝行進反方向）：前傾，頭往 -Z（即行進方向）倒。
+          // 兩種模式在模型座標中都是繞 X 軸負角度，差別在椅子本身的 180 度轉向。
+          {
+            const np = ud.rider.userData.nitroPivot || upper;
+            const want = (r.nitroTimer || 0) > 0 ? 1 : 0;
+            if (v.nitroLean === undefined) v.nitroLean = 0;
+            v.nitroLean += (want - v.nitroLean) * (1 - Math.exp(-Math.max(dt, 0) * (want ? 11 : 5)));
+            if (want === 0 && v.nitroLean < 0.002) v.nitroLean = 0;
+            np.rotation.x = -NITRO_LEAN_ANGLE * v.nitroLean;
           }
           if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
           if (ud.rider.userData.keepFeetAboveFloor) {
