@@ -255,7 +255,7 @@ export class RaceWorld {
 
     this.resolveChairCollisions();
     for (const r of this.racers) {
-      this.resolveTrackBounds(r);
+      this.resolveTrackBounds(r, dt);
       this.updateProgress(r, dt);
       this.updateVisualDynamics(r, dt);
     }
@@ -778,7 +778,7 @@ export class RaceWorld {
     }
   }
 
-  resolveTrackBounds(r) {
+  resolveTrackBounds(r, dt = FIXED_DT) {
     const t = this.track;
     const n = t.nearest(r.x, r.z, r.trackIndex);
     r.trackIndex = n.index;
