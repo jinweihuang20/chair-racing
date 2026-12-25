@@ -5,11 +5,12 @@
 //   不因騎士面向後方而左右相反）。左右交替、節奏平均就大致直走。
 // brake: 0..1（雙腳踩住地面煞車；靜止時慢慢倒退）
 // drift: 0 或 1
+// nitro: 0 或 1（氮氣；模擬只在按下的瞬間使用一瓶）
 
 export const INPUT_VERSION = 3;
 
 export function emptyInput() {
-  return { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0 };
+  return { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0 };
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -22,16 +23,17 @@ export function sanitizeInput(inp) {
     rightFoot: inp.rightFoot ? 1 : 0,
     brake: clamp(+inp.brake || 0, 0, 1),
     drift: inp.drift ? 1 : 0,
+    nitro: inp.nitro ? 1 : 0,
   };
 }
 
 // 量化成小整數，便於網路封包：[flags, brake*255]
-// flags bit0 = leftFoot, bit1 = rightFoot, bit2 = drift
+// flags bit0 = leftFoot, bit1 = rightFoot, bit2 = drift, bit3 = nitro
 export function encodeInput(inp) {
   const s = sanitizeInput(inp);
-  return [s.leftFoot | (s.rightFoot << 1) | (s.drift << 2), Math.round(s.brake * 255)];
+  return [s.leftFoot | (s.rightFoot << 1) | (s.drift << 2) | (s.nitro << 3), Math.round(s.brake * 255)];
 }
 export function decodeInput(arr) {
   const f = arr[0] | 0;
-  return sanitizeInput({ leftFoot: f & 1, rightFoot: (f >> 1) & 1, drift: (f >> 2) & 1, brake: arr[1] / 255 });
+  return sanitizeInput({ leftFoot: f & 1, rightFoot: (f >> 1) & 1, drift: (f >> 2) & 1, nitro: (f >> 3) & 1, brake: arr[1] / 255 });
 }

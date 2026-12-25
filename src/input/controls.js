@@ -2,8 +2,8 @@ import { emptyInput } from '../sim/inputs.js';
 
 // 鍵盤：Q / Z = 左腳踩地（往左轉），E / X / C = 右腳踩地（往右轉）
 //       一下踩一次，左右交替踩大致直走並加速；重複同一隻腳就往那邊轉。
-//       ↓ / S 煞車，空白鍵 / Shift 漂移。方向鍵與 A/D 不再轉向。
-// 觸控：左下「左腳」、右下「右腳」，另有「煞車」「漂移」。
+//       ↓ / S 煞車，空白鍵 / Shift 漂移，W / ↑ / F 氮氣加速。方向鍵與 A/D 不再轉向。
+// 觸控：左下「左腳」、右下「右腳」，另有「煞車」「漂移」「氮氣」。
 function isTypingTarget(el) {
   if (!el) return false;
   const tag = el.tagName;
@@ -13,7 +13,7 @@ function isTypingTarget(el) {
 export class Controls {
   constructor(touchRoot) {
     this.keys = new Set();
-    this.touch = { leftFoot: false, rightFoot: false, brake: false, drift: false };
+    this.touch = { leftFoot: false, rightFoot: false, brake: false, drift: false, nitro: false };
     this.touchRoot = touchRoot;
     this.enabled = true;
     this.onAnyKey = null;
@@ -54,6 +54,7 @@ export class Controls {
     inp.rightFoot = (k.has('KeyE') || k.has('KeyX') || k.has('KeyC') || t.rightFoot) ? 1 : 0;
     inp.brake = (k.has('ArrowDown') || k.has('KeyS') || t.brake) ? 1 : 0;
     inp.drift = (k.has('Space') || k.has('ShiftLeft') || k.has('ShiftRight') || t.drift) ? 1 : 0;
+    inp.nitro = (k.has('KeyW') || k.has('ArrowUp') || k.has('KeyF') || t.nitro) ? 1 : 0;
     return inp;
   }
 }

@@ -245,11 +245,20 @@ app.innerHTML = `
 
   <div class="push-hint hidden" id="pushHint"></div>
 
+  <div class="nitro-hud" id="nitroHud" aria-label="氮氣">
+    <div class="nitro-title">氮氣</div>
+    <div class="nitro-gauge"><i id="nitroFill"></i></div>
+    <div class="nitro-bottles" id="nitroBottles"><span></span><span></span></div>
+  </div>
+  <div class="start-hint hidden" id="startHint">起跑時雙腳同按：完美起步</div>
+  <div class="perfect-banner hidden" id="perfectBanner">完美起步！</div>
+
   <div id="touch">
     <div class="tbtn footL" data-touch="leftFoot"><span>左腳</span><small>${ICONS.arrowL}左轉</small></div>
     <div class="tbtn footR" data-touch="rightFoot"><span>右腳</span><small>右轉${ICONS.arrowR}</small></div>
     <div class="tbtn brake" data-touch="brake">${ICONS.brake}<span>煞車</span></div>
     <div class="tbtn drift" data-touch="drift">${ICONS.drift}<span>漂移</span></div>
+    <div class="tbtn nitro" data-touch="nitro"><span>氮氣</span><small id="nitroTouchCount">0</small></div>
   </div>
 
   <div id="pause" class="screen hidden">
@@ -330,12 +339,14 @@ $('pauseControls').innerHTML = isTouch
     <div class="key-item"><span class="key-cap">右腳</span><span>往前踩並往右轉</span></div>
     <div class="key-item"><span class="key-cap">交替</span><span>直線加速衝刺</span></div>
     <div class="key-item"><span class="key-cap">煞車 / 漂移</span><span>減速與甩尾</span></div>
+    <div class="key-item"><span class="key-cap">氮氣</span><span>甩尾集氣，集滿後使用</span></div>
   `
   : `
     <div class="key-item"><span class="key-cap">Q / Z</span><span>左腳（左轉）</span></div>
     <div class="key-item"><span class="key-cap">E / X</span><span>右腳（右轉）</span></div>
     <div class="key-item"><span class="key-cap">↓ / S</span><span>煞車減速</span></div>
     <div class="key-item"><span class="key-cap">空白鍵</span><span>漂移甩尾</span></div>
+    <div class="key-item"><span class="key-cap">W / ↑ / F</span><span>氮氣加速</span></div>
   `;
 
 // ---------- 渲染器 ----------
@@ -2498,6 +2509,40 @@ function trackLapBanner(world) {
 }
 
 // 第一名抵達終點後的結算倒數：所有玩家（包含仍在比賽中的人）都看得到
+
+function updateNitroHud(world, p) {
+  const hud = $('nitroHud');
+  if (!hud) return;
+  const charge = Math.max(0, Math.min(1, p.nitroCharge || 0));
+  const count = p.nitroCount || 0;
+  const boosting = (p.nitroTimer || 0) > 0;
+  const fill = $('nitroFill');
+  const pct = (charge * 100).toFixed(1) + '%';
+  if (fill.style.width !== pct) fill.style.width = pct;
+  hud.classList.toggle('ready', count > 0 && !boosting);
+  hud.classList.toggle('boosting', boosting);
+  const bottles = $('nitroBottles');
+  if (bottles) {
+    const spans = bottles.children;
+    for (let i = 0; i < spans.length; i++) spans[i].classList.toggle('on', i < count);
+  }
+  const touchBtn = document.querySelector('#touch .tbtn.nitro');
+  if (touchBtn) {
+    touchBtn.classList.toggle('ready', count > 0 && !boosting);
+    touchBtn.classList.toggle('boosting', boosting);
+    const n = $('nitroTouchCount');
+    const label = String(count);
+    if (n && n.textContent !== label) n.textContent = label;
+  }
+  const hint = $('startHint');
+  if (hint) hint.classList.toggle('hidden', world.phase !== 'countdown');
+  const banner = $('perfectBanner');
+  if (banner) {
+    const show = (p.perfectStarted && (p.perfectStartTimer || 0) > 0.12) || (world.phase === 'countdown' && p.perfectStarted);
+    banner.classList.toggle('hidden', !show);
+  }
+}
+
 function updateFinishCountdown(world) {
   const el = $('finishCountdown');
   if (!el) return;
@@ -2540,6 +2585,7 @@ function updateHUD(world) {
   }
 
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
+  updateNitroHud(world, p);
   updatePushHint(world, p);
 
   if (raceEntry && raceEntry.phase !== 'done' && (state === 'race' || state === 'pause')) {
@@ -2773,7 +2819,7 @@ function frame(now) {
   if (session && (state === 'race' || state === 'pause' || state === 'results')) {
     const world = session.world;
     if ((!paused || isMultiplayerRace) && state !== 'results') {
-      session.submitLocalInput(paused ? { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0 } : controls.getInput());
+      session.submitLocalInput(paused ? { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0 } : controls.getInput());
       // 單機模式與多人模式相同，在每個固定模擬步前保存 prev，避免一次跑 0 步或多步時內插基準錯位造成整台椅子前後跳動
       if (!isMultiplayerRace) session.update(dt, () => raceRenderer.snapshot());
       else session.update(dt);

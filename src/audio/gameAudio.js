@@ -311,7 +311,47 @@ export function createGameAudio() {
     }
   }
 
+  let prevNitroOn = false;
+  let prevPerfect = false;
+  function whoosh(kind) {
+    if (!ready()) return;
+    const dur = kind === 'start' ? 0.38 : 0.55;
+    const n = Math.ceil(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) {
+      const u = i / n;
+      const env = Math.sin(Math.PI * Math.min(1, u * 1.15)) * (1 - u * 0.35);
+      d[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(kind === 'start' ? 700 : 420, ctx.currentTime);
+    f.frequency.exponentialRampToValueAtTime(kind === 'start' ? 1800 : 2400, ctx.currentTime + dur * 0.7);
+    f.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.value = kind === 'start' ? 0.16 : 0.2;
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start();
+    src.onended = () => { try { src.disconnect(); f.disconnect(); g.disconnect(); } catch (e) {} };
+  }
+
+  const baseUpdate = update;
+  function updateWithBoost(world, localId, opts) {
+    baseUpdate(world, localId, opts);
+    if (!world) { prevNitroOn = false; prevPerfect = false; return; }
+    const me = world.racers.find((r) => r.id === localId);
+    const nitroOn = !!(me && (me.nitroTimer || 0) > 0);
+    const perfect = !!(me && me.perfectStarted && ((me.perfectStartTimer || 0) > 0 || world.phase === 'countdown'));
+    if (nitroOn && !prevNitroOn) whoosh('nitro');
+    if (perfect && !prevPerfect) whoosh('start');
+    prevNitroOn = nitroOn;
+    prevPerfect = perfect;
+  }
+
   prepare();
 
-  return { update, handleEvents, resetRace, unlock, buffers, get context() { return ctx; } };
+  return { update: updateWithBoost, handleEvents, resetRace, unlock, buffers, get context() { return ctx; } };
 }

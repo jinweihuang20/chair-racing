@@ -71,6 +71,36 @@ export const AUTO_STRAIGHT = {
   powerMul: 1.2,
 };
 
+// ---- 甩尾集氣與氮氣加速 ----
+// 玩家（含阿殘）側滑甩尾時集氣，集滿 1 瓶；最多存 2 瓶。已存滿 2 瓶時停止集氣，集氣條歸 0，畫面不會誤以為還能再存。
+// 按下氮氣（只在按下的瞬間）且目前沒有在加速時，消耗 1 瓶並加速 nitroDuration 秒。
+// 加速中再按不會消耗第二瓶，避免一次點擊或連點把兩瓶一起用掉；加速結束後要放開再按才能用下一瓶。
+export const NITRO = {
+  chargeTime: 3.0,     // 穩定甩尾集滿 1 瓶的基準時間（秒）；滑移角與速度越高集越快，實際約 2.6～3.3 秒
+  minSpeed: 4.0,       // 低於此速度（m/s）的側滑不集氣
+  maxBottles: 2,
+  duration: 2.4,       // 一瓶氮氣的加速時間（秒）
+  capMul: 1.32,        // 加速期間速度上限倍率（+32%），以該角色自己的上限為基準，阿殘也按他的 4 成上限等比提高
+  accel: 9.0,          // 加速期間沿椅子前方的額外加速度（m/s²，以一般速度上限 24 m/s 為基準，依角色上限等比縮放）
+  kick: 1.6,           // 啟動瞬間的前衝速度（m/s，同樣依角色上限等比縮放）
+  refSpeed: 24,
+};
+
+// ---- 完美起步 ----
+// 起跑前後的判定時間：GO 前 before 秒內，或 GO 後 after 秒內。
+// 左右腳都要在這段時間附近「按下」（按下的瞬間），而且兩腳按下的時間差不超過 together 秒。
+// 從倒數一開始就一直按住雙腳不算：按住不會產生新的按下瞬間。
+export const START_BOOST = {
+  before: 0.35,
+  after: 0.28,
+  together: 0.12,
+  impulse: 3.4,        // 起步瞬間增加的前進速度（m/s，以一般速度上限 24 m/s 為基準，依角色上限等比縮放）
+  duration: 1.1,       // 起步後的短暫加速時間（秒）
+  accel: 5.0,          // 短暫加速期間的額外加速度（m/s²，同樣等比縮放）
+  capMul: 1.18,        // 短暫加速期間的速度上限倍率
+  refSpeed: 24,
+};
+
 const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
 const AI_PRESETS = [
   { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', backStyle: 'number', seatPad: 'racingTrim', riderColor: '#222226', pantsColor: '#1f2328', shoesColor: '#8a2c2c', helmet: 'fullFace', helmetColor: '#8f2424', victoryPose: 'driftShow' },
@@ -157,6 +187,10 @@ export class RaceWorld {
       // 漂移狀態：driftActive 是否正在側滑、driftSide 側滑方向（1 左、-1 右）、driftTarget 目標滑移角
       driftActive: 0, driftSide: 0, driftTarget: 0, driftRecover: 0, prevDrift: 0,
       kickSide: 0, kickAge: 99, // 最近一次踩地的方向與經過時間（起漂判定用）
+      // 氮氣：nitroCharge 集氣條 0..1、nitroCount 已存瓶數 0..2、nitroTimer 加速剩餘秒數、prevNitro 上一步是否按住氮氣
+      nitroCharge: 0, nitroCount: 0, nitroTimer: 0, prevNitro: 0,
+      // 完美起步：startPrevL/R 起跑判定用的上一步左右腳、startEdgeL/R 距離該腳最近一次按下的秒數
+      perfectStartTimer: 0, perfectStarted: 0, perfectLaunchPending: 0, startPrevL: 0, startPrevR: 0, startEdgeL: 99, startEdgeR: 99,
       footTurn: 0, // 最近一次踩地加的角速度方向：1 左腳（畫面往左）、-1 右腳（畫面往右）、0 無
       aiFoot: 0, aiHold: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.97 + this.rng() * 0.03, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
@@ -211,7 +245,10 @@ export class RaceWorld {
       else if (r.isAI) inp = aiInput(this, r);
       else inp = inputsById[r.id];
       r.input = sanitizeInput(inp);
+      // 倒數期間椅子不會移動，但完美起步要看玩家實際的左右腳（含 GO 前的按下瞬間）
+      if (!r.isAI) this.updatePerfectStart(r, locked ? sanitizeInput(inputsById[r.id]) : r.input, dt);
       this.integrate(r, dt);
+      if (!r.isAI) this.updateNitroCharge(r, dt);
     }
 
     this.resolveChairCollisions();
@@ -341,6 +378,70 @@ export class RaceWorld {
     return { leftFoot, rightFoot, brake: inp.brake, drift: inp.drift, autoStraight };
   }
 
+
+  // 完美起步判定。raw 是玩家實際輸入（倒數期間也一樣）。
+  updatePerfectStart(r, raw, dt) {
+    const L = raw.leftFoot ? 1 : 0;
+    const R = raw.rightFoot ? 1 : 0;
+    r.startEdgeL = (r.startEdgeL ?? 99) + dt;
+    r.startEdgeR = (r.startEdgeR ?? 99) + dt;
+    if (L && !r.startPrevL) r.startEdgeL = 0;
+    if (R && !r.startPrevR) r.startEdgeR = 0;
+    r.startPrevL = L;
+    r.startPrevR = R;
+    if (this.phase !== 'countdown' && (r.perfectStartTimer || 0) > 0) r.perfectStartTimer = Math.max(0, r.perfectStartTimer - dt);
+    if (r.perfectLaunchPending && this.phase === 'racing') this.applyPerfectLaunch(r);
+    if (r.perfectStarted || r.finished) return;
+    let inWindow = false;
+    if (this.phase === 'countdown') {
+      const untilGo = this.countdown - 0.6;
+      inWindow = untilGo > 0 && untilGo <= START_BOOST.before + 1e-9;
+    } else if (this.phase === 'racing') {
+      inWindow = this.time <= START_BOOST.after + 1e-9;
+    }
+    if (!inWindow || !L || !R) return;
+    if (r.startEdgeL > START_BOOST.together + 1e-9 || r.startEdgeR > START_BOOST.together + 1e-9) return;
+    // 兩腳的按下瞬間至少有一個落在判定時間內（較晚按下的那一腳）
+    const latestEdge = Math.min(r.startEdgeL, r.startEdgeR);
+    if (this.phase === 'racing' && this.time - latestEdge > START_BOOST.before + START_BOOST.after) return;
+    r.perfectStarted = 1;
+    r.perfectStartTimer = START_BOOST.duration;
+    if (this.phase === 'countdown') {
+      // GO 前觸發：先記下，等出發那一步才給初速，倒數期間椅子仍停在起跑格
+      r.perfectLaunchPending = 1;
+    } else {
+      this.applyPerfectLaunch(r);
+    }
+    this.events.push({ type: 'perfectStart', id: r.id });
+  }
+
+  applyPerfectLaunch(r) {
+    r.perfectLaunchPending = 0;
+    const scale = r.stats.maxSpeed / START_BOOST.refSpeed;
+    const fx = Math.sin(r.heading), fz = Math.cos(r.heading);
+    r.vx += fx * START_BOOST.impulse * scale;
+    r.vz += fz * START_BOOST.impulse * scale;
+  }
+
+  // 甩尾集氣：側滑中、速度足夠、沒煞車、沒離開賽道時累積。
+  updateNitroCharge(r, dt) {
+    if (this.phase !== 'racing' || r.finished) return;
+    if ((r.nitroCount || 0) >= NITRO.maxBottles) { r.nitroCharge = 0; return; }
+    const sliding = !!r.driftActive && !!r.driftSide;
+    const speed = Math.hypot(r.vx, r.vz);
+    if (!sliding || speed < NITRO.minSpeed || (r.input && r.input.brake > 0) || r.offTrack) return;
+    const velH = Math.atan2(r.vx, r.vz);
+    const slip = Math.abs(angDiff(r.heading, velH));
+    const slipK = 0.92 + 0.08 * clamp(slip / 0.45, 0, 1);
+    const spdK = 0.92 + 0.08 * clamp(speed / 12, 0, 1);
+    r.nitroCharge = (r.nitroCharge || 0) + (slipK * spdK / NITRO.chargeTime) * dt;
+    if (r.nitroCharge >= 1 - 1e-9) {
+      r.nitroCount = (r.nitroCount || 0) + 1;
+      r.nitroCharge = r.nitroCount >= NITRO.maxBottles ? 0 : Math.max(0, r.nitroCharge - 1);
+      this.events.push({ type: 'nitroReady', id: r.id, count: r.nitroCount });
+    }
+  }
+
   integrate(r, dt) {
     const st = r.stats;
     const inp = r.input;
@@ -399,7 +500,32 @@ export class RaceWorld {
     const drag = 0.16 + (r.offTrack ? 1.4 : 0);
     vf -= vf * drag * dt;
     if (coasting || inp.brake > 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), roll * dt);
-    const maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1) * downhillBoost;
+    let maxS = st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1) * downhillBoost;
+    // 氮氣：按下瞬間且目前沒有加速中，消耗 1 瓶
+    const nitroHeld = inp.nitro ? 1 : 0;
+    const nitroPressed = nitroHeld && !r.prevNitro;
+    r.prevNitro = nitroHeld;
+    if (!r.isAI && nitroPressed && this.phase === 'racing' && !r.finished && (r.nitroCount || 0) > 0 && (r.nitroTimer || 0) <= 0) {
+      r.nitroCount -= 1;
+      r.nitroTimer = NITRO.duration;
+      const scale = st.maxSpeed / NITRO.refSpeed;
+      vf += NITRO.kick * scale;
+      this.events.push({ type: 'nitro', id: r.id });
+    }
+    if ((r.nitroTimer || 0) > 0) {
+      r.nitroTimer = Math.max(0, r.nitroTimer - dt);
+      if (inp.brake <= 0 && !r.finished) {
+        const scale = st.maxSpeed / NITRO.refSpeed;
+        vf += NITRO.accel * scale * dt;
+        maxS *= NITRO.capMul;
+      } else {
+        maxS *= 1; // 煞車或完賽時不提高上限，但仍讓計時結束
+      }
+    } else if ((r.perfectStartTimer || 0) > 0 && inp.brake <= 0 && !r.finished && this.phase === 'racing') {
+      const scale = st.maxSpeed / START_BOOST.refSpeed;
+      vf += START_BOOST.accel * scale * dt;
+      maxS *= START_BOOST.capMul;
+    }
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
 
     // 轉向：只由雙腳踩地決定（見 updateFeet 的轉向衝量），沒有另外的方向鍵。
@@ -854,6 +980,13 @@ export class RaceWorld {
         r.kickSide || 0, r3(Math.min(r.kickAge ?? 99, 99)),
         // 漂移車頭控制（向下相容擴充欄位 58..59，客戶端預測重播需要）
         r3(r.driftYaw), r.driftEntry ? 1 : 0,
+        // 氮氣與完美起步（向下相容擴充欄位 60..68，客戶端預測重播與遠端特效需要）
+        r3(r.nitroCharge), r.nitroCount || 0, r3(r.nitroTimer), r.prevNitro ? 1 : 0,
+        r3(r.perfectStartTimer), r.perfectStarted ? 1 : 0,
+        r.startPrevL ? 1 : 0, r.startPrevR ? 1 : 0,
+        r3(Math.min(r.startEdgeL ?? 99, 99)), r3(Math.min(r.startEdgeR ?? 99, 99)),
+        r.input.nitro ? 1 : 0,
+        r.perfectLaunchPending ? 1 : 0,
       ]),
     };
   }
@@ -891,6 +1024,20 @@ export class RaceWorld {
     if (a.length > 58) {
       r.driftYaw = a[58] || 0;
       r.driftEntry = a[59] ? 1 : 0;
+    }
+    if (a.length > 60) {
+      r.nitroCharge = a[60] || 0;
+      r.nitroCount = a[61] || 0;
+      r.nitroTimer = a[62] || 0;
+      r.prevNitro = a[63] ? 1 : 0;
+      r.perfectStartTimer = a[64] || 0;
+      r.perfectStarted = a[65] ? 1 : 0;
+      r.startPrevL = a[66] ? 1 : 0;
+      r.startPrevR = a[67] ? 1 : 0;
+      r.startEdgeL = a[68] ?? 99;
+      r.startEdgeR = a[69] ?? 99;
+      r.input = { ...r.input, nitro: a[70] ? 1 : 0 };
+      r.perfectLaunchPending = a.length > 71 && a[71] ? 1 : 0;
     }
   }
 

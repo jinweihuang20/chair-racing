@@ -44,6 +44,7 @@ function encodeInput(inp) {
     inp.rightFoot ? 1 : 0,
     Math.round((inp.brake || 0) * 100) / 100,
     inp.drift ? 1 : 0,
+    inp.nitro ? 1 : 0,
   ];
 }
 
@@ -80,12 +81,18 @@ function parseSnapshot(s) {
       pushPowL: a[35], pushPowR: a[36],
       prevLeftFoot: a[37], prevRightFoot: a[38], lastFoot: a[39],
       isAI: !!a[40], disconnected: !!a[41],
-      input: { leftFoot: a[42], rightFoot: a[43], brake: a[44], drift: a[45] },
+      input: { leftFoot: a[42], rightFoot: a[43], brake: a[44], drift: a[45], nitro: a.length > 70 ? (a[70] ? 1 : 0) : 0 },
       wobbleV: a.length > 46 ? (a[46] || 0) : 0,
       ax: a.length > 47 ? (a[47] || 0) : 0,
       prevVf: a.length > 48 ? (a[48] || 0) : 0,
       footTurn: a.length > 49 ? (a[49] || 0) : 0,
       pushCount: a.length > 50 ? (a[50] || 0) : 0,
+      driftActive: a.length > 51 ? (a[51] ? 1 : 0) : 0,
+      driftSide: a.length > 52 ? (a[52] || 0) : 0,
+      nitroCharge: a.length > 60 ? (a[60] || 0) : 0,
+      nitroCount: a.length > 61 ? (a[61] || 0) : 0,
+      nitroTimer: a.length > 62 ? (a[62] || 0) : 0,
+      perfectStartTimer: a.length > 64 ? (a[64] || 0) : 0,
     });
   }
   return {
@@ -207,10 +214,12 @@ export class NetworkSession {
     w.events = [];
 
     r.input = sanitizeInput(inp);
+    if (!r.isAI) w.updatePerfectStart(r, r.input, FIXED_DT);
     w.integrate(r, FIXED_DT);
     // 本地預測也計算與其他椅子的碰撞（只移動本地椅子，其他椅子維持伺服器快照內插的位置）
     this.resolveLocalChairCollisions(r);
     w.resolveTrackBounds(r);
+    if (!r.isAI) w.updateNitroCharge(r, FIXED_DT);
 
     // 同步更新進度與逆向提示（不提前觸發跨圈／完賽）
     const t = w.track;
@@ -446,6 +455,12 @@ export class NetworkSession {
       r.pushL = a.pushL; r.pushR = a.pushR;
       r.offTrack = a.offTrack; r.wrongWay = a.wrongWay;
       r.input = { ...a.input };
+      r.driftActive = a.driftActive || 0;
+      r.driftSide = a.driftSide || 0;
+      r.nitroCharge = a.nitroCharge || 0;
+      r.nitroCount = a.nitroCount || 0;
+      r.nitroTimer = a.nitroTimer || 0;
+      r.perfectStartTimer = a.perfectStartTimer || 0;
       return;
     }
 
@@ -478,6 +493,12 @@ export class NetworkSession {
     r.offTrack = src.offTrack;
     r.wrongWay = src.wrongWay;
     r.input = { ...src.input };
+    r.driftActive = src.driftActive || 0;
+    r.driftSide = src.driftSide || 0;
+    r.nitroCharge = src.nitroCharge || 0;
+    r.nitroCount = src.nitroCount || 0;
+    r.nitroTimer = src.nitroTimer || 0;
+    r.perfectStartTimer = src.perfectStartTimer || 0;
   }
 
   updateInterpolatedRacers(frameDt) {
@@ -578,6 +599,10 @@ export class NetworkSession {
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0;
 
     // 每渲染幀批次送出累積的未送出輸入（60Hz 下最多 1 則/幀，低於伺服器速率限制且不遺失任何短按）
+    // 倒數期間也送出目前按鍵（不佔用序號），伺服器只用來判定完美起步，不會讓椅子移動
+    if (w.phase === 'countdown') {
+      this.client.sendInput(0, this.latestInput, null);
+    }
     if (this.unsentInputs.length > 0 && w.phase === 'racing' && this.isPredicting) {
       const batch = this.unsentInputs.length > 16
         ? this.unsentInputs.slice(this.unsentInputs.length - 16)

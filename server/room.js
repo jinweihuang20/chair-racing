@@ -25,7 +25,7 @@ const MAX_INPUT_QUEUE = 16;
 
 function decodeInput(raw) {
   if (Array.isArray(raw)) {
-    return sanitizeInput({ leftFoot: raw[0], rightFoot: raw[1], brake: raw[2], drift: raw[3] });
+    return sanitizeInput({ leftFoot: raw[0], rightFoot: raw[1], brake: raw[2], drift: raw[3], nitro: raw[4] });
   }
   return sanitizeInput(raw);
 }
@@ -458,6 +458,7 @@ export class GameRoom {
     this.lastStandings = null;
     for (const p of this.players) {
       p.lastInput = emptyInput();
+      p.countdownInput = emptyInput();
       p.inputQueue = [];
       p.inputSeq = 0;
       p.ackedSeq = 0;
@@ -513,8 +514,13 @@ export class GameRoom {
     if (this.phase !== 'racing' || !this.world) return;
     const slot = this.players.find((p) => p.id === playerId);
     if (!slot || !slot.connected) return;
+    if (this.world.phase === 'countdown') {
+      // 倒數階段不累積輸入佇列，只記下最新按鍵，供完美起步判定左右腳的按下瞬間
+      const raw = Array.isArray(batch) && batch.length ? batch[batch.length - 1].i : input;
+      slot.countdownInput = decodeInput(raw);
+      return;
+    }
     if (this.world.phase !== 'racing') {
-      // 倒數階段不累積輸入佇列
       return;
     }
 
@@ -635,7 +641,7 @@ export class GameRoom {
       if (!racing) {
         p.inputQueue.length = 0;
         p.lastInput = emptyInput();
-        inputsById[p.id] = p.lastInput;
+        inputsById[p.id] = p.countdownInput || emptyInput();
         continue;
       }
       if (p.inputQueue.length > 0) {

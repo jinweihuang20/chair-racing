@@ -6,6 +6,7 @@ import { newPushVis, updatePushVis, leanAmount } from './pushVisual.js';
 import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
 import { SkidMarks } from './skidMarks.js';
+import { NitroFx } from './nitroFx.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 // 等速移動目標的連續時間指數追蹤：在變動幀長 dt 下保持穩態落後距離恆定（避免 33ms/50ms 幀時相機與椅子前後拉扯）
@@ -104,6 +105,8 @@ export class RaceRenderer {
     this.blurActive = 0;
     this.speedFxEl = null;
     this.skidMarks = new SkidMarks(scene);
+    this.nitroFx = new NitroFx(scene);
+    this.boostFx = 0;
   }
 
   setRenderer(renderer) {
@@ -217,6 +220,7 @@ export class RaceRenderer {
     this.addRacers(world);
     // 新的一場比賽：清掉上一場留下的甩尾胎痕
     this.skidMarks.reset(world.track);
+    this.nitroFx.clear();
     this.camInit = false;
     this.camFollowInit = false;
   }
@@ -299,6 +303,7 @@ export class RaceRenderer {
     }
     this.views = [];
     this.skidMarks.clear();
+    this.nitroFx.clear();
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -459,6 +464,7 @@ export class RaceRenderer {
 
     // 甩尾胎痕：比賽進行中依各椅漂移狀態記錄；結算畫面只保留既有胎痕
     this.skidMarks.update(this.views, states, mode === 'race' && this.world.phase === 'racing');
+    this.nitroFx.update(this.views, this.time);
 
     // 相機
     const pv = this.views[localIdx];
@@ -528,7 +534,9 @@ export class RaceRenderer {
           this.camera.lookAt(this.camLook);
         }
       }
-      const targetFov = this.baseFov + Math.min(12, speed * 0.45);
+      const localBoost = (r.nitroTimer || 0) > 0 ? 7 : 0;
+      const localStart = (r.perfectStartTimer || 0) > 0.55 ? 3.5 : 0;
+      const targetFov = this.baseFov + Math.min(12, speed * 0.45) + localBoost + localStart;
       this.camera.fov = lerp(this.camera.fov, targetFov, 1 - Math.exp(-dt * 3));
       this.camera.updateProjectionMatrix();
     }
@@ -542,10 +550,12 @@ export class RaceRenderer {
     }
 
     // 速度感邊緣線條／動態暈影：由 GPU 合成層繪製，完全不切換 3D 繪製管線，避免亮度跳動與掉幀
-    if (mode === 'race' && speed > 9) {
-      const norm = Math.min(1, (speed - 9) / 24);
+    const boostWant = mode === 'race' && ((r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0.55) ? 1 : 0;
+    this.boostFx += (boostWant - this.boostFx) * (1 - Math.exp(-dt * (boostWant ? 8 : 4)));
+    if (mode === 'race' && (speed > 9 || this.boostFx > 0.02)) {
+      const norm = Math.min(1, Math.max(0, speed - 9) / 24);
       const driftBoost = (r.driftAmount || 0) * 0.16;
-      const targetBlur = Math.min(1, norm * norm * 0.85 + driftBoost);
+      const targetBlur = Math.min(1, norm * norm * 0.85 + driftBoost + this.boostFx * 0.55);
       this.blurActive = lerp(this.blurActive, targetBlur, 1 - Math.exp(-dt * 8));
     } else {
       this.blurActive = lerp(this.blurActive, 0, 1 - Math.exp(-dt * 12));
