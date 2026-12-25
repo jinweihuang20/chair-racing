@@ -784,7 +784,7 @@ export class RaceWorld {
     r.s = n.s;
     r.trackLateral = n.lateral;
     const limit = t.halfWidth + 0.9 - r.stats.radius * 0.3; // 護欄內側（含路肩）
-    r.offTrack = Math.abs(n.lateral) > t.halfWidth + 0.2;
+    r.offTrack = false; // 路肩不減速，也不扣抓地力與氮氣集氣
     if (Math.abs(n.lateral) > limit) {
       const p = t.pointAtS(n.s);
       const sign = Math.sign(n.lateral);
