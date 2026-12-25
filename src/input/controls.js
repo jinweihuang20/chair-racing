@@ -66,6 +66,9 @@ export class Controls {
       el.addEventListener('pointercancel', off);
       el.addEventListener('lostpointercapture', off);
       el.addEventListener('pointerleave', off);
+      // 遊戲觸控鍵改由 Pointer Events 處理，攔截 touchend/touchmove 避免 Safari 與 Chrome 連點雙擊縮放或捏合放大
+      el.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+      el.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
       el.addEventListener('contextmenu', (e) => e.preventDefault());
     };
     root.querySelectorAll('[data-touch]').forEach((el) => bind(el, el.dataset.touch));

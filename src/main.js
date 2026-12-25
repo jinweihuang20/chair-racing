@@ -351,15 +351,57 @@ app.innerHTML = `
 
 const $ = (id) => document.getElementById(id);
 
-// ---------- 手機遊玩時關閉瀏覽器觸控手勢 ----------
+// ---------- 全瀏覽器（Safari / Chrome / Edge）防縮放與觸控手勢封鎖 ----------
 (() => {
   const playing = () => document.body.classList.contains('playing');
-  const stop = (e) => { if (playing() && e.cancelable) e.preventDefault(); };
-  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, stop, { passive: false });
-  document.addEventListener('touchmove', (e) => { if (playing() && e.touches && e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
-  document.addEventListener('dblclick', stop, { passive: false });
-  document.addEventListener('contextmenu', stop);
-  document.addEventListener('selectstart', stop);
+  const isFormField = (el) => !!(el && el.closest && el.closest('input, textarea, select'));
+  const isClickUiInRace = (el) => !!(el && el.closest && el.closest('input, textarea, select, .race-chat, #pauseBtn, .hud-btn, .modal, .overlay-card'));
+  const stopAll = (e) => { if (e.cancelable) e.preventDefault(); };
+  const stopPlaying = (e) => { if (playing() && !isFormField(e.target) && e.cancelable) e.preventDefault(); };
+
+  // 1. Safari / iOS WebKit 兩指捏合與旋轉手勢：全畫面禁止
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(ev, stopAll, { passive: false, capture: true });
+  }
+  // 2. Chrome / Safari 多指觸控起手與拖曳捏合縮放：全畫面禁止（不影響 Pointer Events 多指同時按左右腳）
+  const stopMultiTouch = (e) => {
+    if (e.touches && e.touches.length > 1 && e.cancelable) e.preventDefault();
+  };
+  document.addEventListener('touchstart', stopMultiTouch, { passive: false, capture: true });
+  document.addEventListener('touchmove', stopMultiTouch, { passive: false, capture: true });
+  // 3. 連點雙擊縮放（iOS Safari / Chrome 在快速連按左右腳或按鈕邊緣時會觸發）
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = performance.now();
+    const rapid = now - lastTouchEnd <= 350;
+    lastTouchEnd = now;
+    if (!e.cancelable) return;
+    if (playing() && !isClickUiInRace(e.target)) {
+      e.preventDefault();
+      return;
+    }
+    // 非遊玩畫面只在非按鈕／非輸入框的空白或畫布連點時擋掉雙擊縮放，保留按鈕 click 正常運作
+    if (rapid && !e.target?.closest?.('button, a, input, textarea, select, label, .track-card, .item-card, .room-card')) {
+      e.preventDefault();
+    }
+  }, { passive: false, capture: true });
+  // 4. 雙擊事件：全畫面禁止（除輸入框外）
+  document.addEventListener('dblclick', (e) => {
+    if (!isFormField(e.target) && e.cancelable) e.preventDefault();
+  }, { passive: false, capture: true });
+  // 5. Chrome / Edge / Safari 桌機與觸控板捏合縮放（Ctrl/Meta + Wheel）與鍵盤縮放快捷鍵
+  window.addEventListener('wheel', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.cancelable) e.preventDefault();
+  }, { passive: false, capture: true });
+  window.addEventListener('keydown', (e) => {
+    if (!playing() || isFormField(e.target)) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '-' || e.key === '=' || e.key === '_' || e.key === '0')) {
+      e.preventDefault();
+    }
+  }, { capture: true });
+  // 6. 遊玩中禁止長按右鍵選單與選字
+  document.addEventListener('contextmenu', stopPlaying);
+  document.addEventListener('selectstart', stopPlaying);
 })();
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 

@@ -32,6 +32,10 @@ html, body {
   margin: 0; height: 100%; overflow: hidden;
   background: var(--bg); color: var(--text);
   overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
 }
 #app { position: fixed; inset: 0; }
@@ -1026,15 +1030,20 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .results-actions .btn.primary { flex: 1.4; }
 .results-actions .btn.ghost { flex: 1; }
 
-/* ========== 遊玩時關閉瀏覽器觸控手勢 ========== */
-body.playing, body.playing * {
+/* ========== 遊玩時關閉瀏覽器觸控手勢（涵蓋 Safari / Chrome / Edge） ========== */
+html:has(body.playing), body.playing, body.playing * {
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
-body.playing { overscroll-behavior: none; }
+html:has(body.playing), body.playing { overscroll-behavior: none; }
 body.playing input, body.playing textarea { -webkit-user-select: text; user-select: text; }
+@media (pointer: coarse) {
+  /* 防止 iOS Safari / iOS Chrome 聚焦小於 16px 的輸入框時自動放大整個畫面 */
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  textarea, select { font-size: max(16px, 1em) !important; }
+}
 
 /* ========== 手機直向排版（iPhone Portrait） ========== */
 @media (max-width: 760px) and (orientation: portrait) {
