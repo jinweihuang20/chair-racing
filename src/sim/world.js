@@ -45,15 +45,17 @@ export const DRIFT = {
   kickWindow: 0.22,    // 先踩腳、隨後在這段時間內按下漂移，也算入彎起漂（秒）
   yawGain: 14.0,       // 椅子朝向追向「行進方向＋目標滑移角」的速度（提高後實際滑移角更貼近目標，車頭更貼向彎內側）
   maxYaw: 4.2,
-  grip: 3.6,           // 漂移中的側向抓地（玩家漂移直接使用此值；越大行進方向越跟著朝向彎內側的車頭轉，路徑半徑越小、越不往彎外拋）
+  grip: 3.6,           // 漂移中未壓腳時的側向抓地
+  gripTight: 5.4,      // 漂移中長按內側腳時的側向抓地（髮夾彎可大幅收緊轉彎半徑、拉回內線）
+  gripWide: 2.3,       // 漂移中按住外側（反打）腳時的側向抓地（適度放寬弧線，方便調整車線與銜接反彎）
   drag: 0.0,           // 漂移中額外的速度損耗
   slideKeep: 1.0,      // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
   exitGrip: 4.5,
   releaseRate: 1.2,    // 漂移中兩腳都沒按（或兩腳同時按住）時，目標滑移角每秒收回的弧度（0.56 → 0.10 約 0.38 秒）
   counterHoldRate: 0.8, // 漂移中只持續按住反打腳時，目標滑移角每秒收回的弧度
-  noseMax: 0.56,     // 漂移中左右腳能把車頭轉離行進方向的最大滑移角（rad，約 32°）
-  noseRate: 2.4,       // 漂移中按住單腳時，車頭往該腳方向轉動的角速度（rad/s）
+  noseMax: 0.74,       // 漂移中左右腳能把車頭轉離行進方向的最大滑移角（rad，約 42.4°，接近最大轉向力峰值）
+  noseRate: 2.7,       // 漂移中按住單腳時，車頭往該腳方向轉動的角速度（rad/s）
   noseReturn: 1.6,     // 漂移中兩腳都沒按或同時按住時，車頭朝行進方向收回的角速度（rad/s）
   noseAccel: 14,       // 車頭轉動角速度跟上目標的速度（1/s），避免突然跳動
 };
@@ -613,6 +615,7 @@ export class RaceWorld {
       r.driftRecover = hadSlide ? DRIFT.exitTime : 0;
     }
     const drifting = !!r.driftActive && !!r.driftSide;
+    const heldSteer = heldL === heldR ? 0 : heldL ? 1 : -1;
 
     if (drifting) {
       // 側滑中：左右腳直接控制車頭朝向。
@@ -623,10 +626,11 @@ export class RaceWorld {
       const slip = angDiff(r.heading, velH); // 正值 = 朝向偏在行進方向的左側
       const scale = clamp(speedNow / DRIFT.fullSpeed, 0, 1) * (movingForward ? 1 : 0);
       const lim = DRIFT.noseMax * scale;
-      let steer = heldL === heldR ? 0 : heldL ? 1 : -1;
+      const entryLim = DRIFT.initAngle * scale;
+      let steer = heldSteer;
       if (r.driftEntry) {
-        // 反打、雙腳同按，或滑移角已到起漂角（上限）時結束起漂輔助
-        if ((heldL && heldR) || (steer !== 0 && steer !== r.driftSide) || Math.abs(slip) >= lim - 0.05) r.driftEntry = 0;
+        // 反打、雙腳同按，或滑移角已到起漂角時結束起漂輔助
+        if ((heldL && heldR) || (steer !== 0 && steer !== r.driftSide) || Math.abs(slip) >= entryLim - 0.05) r.driftEntry = 0;
         else steer = r.driftSide; // 起漂後腳已放開：先讓車頭轉到起漂滑移角
       }
       let want;
@@ -672,7 +676,9 @@ export class RaceWorld {
     // 側向抓地（漂移時降低；放開漂移後逐漸恢復）
     let grip;
     if (drifting) {
-      grip = DRIFT.grip;
+      if (heldSteer !== 0 && heldSteer === r.driftSide) grip = DRIFT.gripTight;
+      else if (heldSteer !== 0 && heldSteer === -r.driftSide) grip = DRIFT.gripWide;
+      else grip = DRIFT.grip;
     } else if ((r.driftRecover || 0) > 0) {
       r.driftRecover = Math.max(0, r.driftRecover - dt);
       const u = r.driftRecover / DRIFT.exitTime; // 1 → 0
