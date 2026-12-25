@@ -355,7 +355,7 @@ const $ = (id) => document.getElementById(id);
 (() => {
   const playing = () => document.body.classList.contains('playing');
   const isFormField = (el) => !!(el && el.closest && el.closest('input, textarea, select'));
-  const isClickUiInRace = (el) => !!(el && el.closest && el.closest('input, textarea, select, .race-chat, #pauseBtn, .hud-btn, .modal, .overlay-card'));
+  const isClickUiInRace = (el) => !!(el && el.closest && el.closest('button:not(.tbtn), a, input, textarea, select, label, .race-chat'));
   const stopAll = (e) => { if (e.cancelable) e.preventDefault(); };
   const stopPlaying = (e) => { if (playing() && !isFormField(e.target) && e.cancelable) e.preventDefault(); };
 
