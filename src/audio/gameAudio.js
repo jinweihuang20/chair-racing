@@ -96,48 +96,115 @@ export function createGameAudio() {
     driftLoop.end = best ? best.b / sr : Math.max(0.35, dur - 0.25);
   }
 
-  // ---------- iOS：第一次使用者操作後啟動 ----------
-  function unlock() {
-    if (!AC) return;
-    if (!ctx) {
-      try { ctx = new AC(); } catch (e) { return; }
-      master = ctx.createGain();
-      master.gain.value = volume;
-      // 多個聲音疊在一起時避免爆音
-      let tail = master;
-      if (ctx.createDynamicsCompressor) {
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -6; comp.knee.value = 6; comp.ratio.value = 8;
-        comp.attack.value = 0.003; comp.release.value = 0.15;
-        master.connect(comp); tail = comp;
+  // ---------- iOS：第一次使用者操作後啟動，並在背景切回時自動恢復 ----------
+  let needsRecovery = false;
+  let resumeFailedAt = 0;
+
+  function createContext() {
+    if (!AC) return false;
+    try { ctx = new AC(); } catch (e) { ctx = null; return false; }
+    master = ctx.createGain();
+    master.gain.value = volume;
+    // 多個聲音疊在一起時避免爆音
+    let tail = master;
+    if (ctx.createDynamicsCompressor) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -6; comp.knee.value = 6; comp.ratio.value = 8;
+      comp.attack.value = 0.003; comp.release.value = 0.15;
+      master.connect(comp); tail = comp;
+    }
+    tail.connect(ctx.destination);
+    ctx.onstatechange = () => {
+      if (!ctx) return;
+      if (ctx.state === 'running') {
+        needsRecovery = false;
+        resumeFailedAt = 0;
+      } else if (ctx.state === 'interrupted' || ctx.state === 'suspended') {
+        needsRecovery = true;
       }
-      tail.connect(ctx.destination);
-    }
-    if (ctx.state !== 'running') {
-      const p = ctx.resume();
-      if (p && p.catch) p.catch(() => {});
-    }
-    // iOS 需要在手勢中實際播放一次才會真正解鎖
+    };
+    return true;
+  }
+
+  function playSilentKick() {
+    if (!ctx) return;
     try {
       const b = ctx.createBuffer(1, 1, ctx.sampleRate);
       const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0);
     } catch (e) { /* 忽略 */ }
+  }
+
+  function tryResume() {
+    if (!ctx || hidden) return;
+    if (ctx.state === 'running') { needsRecovery = false; return; }
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (ctx && ctx.state === 'running') { needsRecovery = false; resumeFailedAt = 0; }
+        }).catch(() => {
+          resumeFailedAt = performance.now();
+        });
+      }
+    } catch (e) {
+      resumeFailedAt = performance.now();
+    }
+  }
+
+  function unlock() {
+    if (!AC) return;
+    hidden = document.hidden;
+    if (!ctx || ctx.state === 'closed') {
+      if (!createContext()) return;
+    } else if (ctx.state !== 'running') {
+      // iOS Safari 從背景切回後，舊 AudioContext 有時會卡在 interrupted/suspended 且 resume() 無效；
+      // 若前一次嘗試已超過 350ms 仍未恢復，在使用者手勢中重建一個新的 AudioContext
+      const stuck = needsRecovery && resumeFailedAt > 0 && (performance.now() - resumeFailedAt > 350);
+      if (stuck) {
+        stopLoops(0);
+        try { ctx.close(); } catch (e) { /* 忽略 */ }
+        ctx = null; master = null;
+        if (!createContext()) return;
+      } else {
+        if (!resumeFailedAt) resumeFailedAt = performance.now();
+        tryResume();
+      }
+    }
+    // iOS 需要在手勢中實際播放一次才會真正解鎖
+    playSilentKick();
     unlocked = true;
   }
 
   const gestureOpts = { capture: true, passive: true };
-  const onGesture = () => { unlock(); };
-  window.addEventListener('pointerdown', onGesture, gestureOpts);
+  const onGesture = () => {
+    if (!unlocked || !ctx || ctx.state !== 'running' || needsRecovery) unlock();
+  };
+  window.addEventListener('touchstart', onGesture, gestureOpts);
   window.addEventListener('touchend', onGesture, gestureOpts);
+  window.addEventListener('pointerdown', onGesture, gestureOpts);
   window.addEventListener('mousedown', onGesture, gestureOpts);
+  window.addEventListener('click', onGesture, gestureOpts);
   window.addEventListener('keydown', onGesture, gestureOpts);
 
-  document.addEventListener('visibilitychange', () => {
+  const onForeground = () => {
     hidden = document.hidden;
-    if (!ctx) return;
-    if (hidden) { stopLoops(0.05); try { ctx.suspend(); } catch (e) {} }
-    else if (unlocked) { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
-  });
+    if (hidden) {
+      stopLoops(0.02);
+      needsRecovery = true;
+      // 注意：iOS Safari 切背景會自動把 AudioContext 轉成 interrupted，
+      // 在 visibilitychange 裡主動呼叫 ctx.suspend() 容易觸發 WebKit 死鎖導致回來永遠沒聲音，
+      // 因此改由停止循環音效＋暫停背景音樂，交給系統處理背景暫停。
+      return;
+    }
+    if (ctx && unlocked) {
+      resumeFailedAt = performance.now();
+      tryResume();
+      playSilentKick();
+    }
+  };
+  document.addEventListener('visibilitychange', onForeground);
+  window.addEventListener('pageshow', onForeground);
+  window.addEventListener('focus', onForeground);
 
   function ready() { return !!(ctx && unlocked && ctx.state === 'running' && !hidden); }
 

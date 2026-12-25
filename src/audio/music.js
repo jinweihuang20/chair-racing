@@ -139,9 +139,24 @@ export function createGameMusic(gameAudio) {
       return;
     }
 
-    // 尚未解鎖（iOS 需第一次點擊）或分頁隱藏、AudioContext 未執行時先不播
+    // 分頁隱藏時暫停音樂並保留播放位置，切回前景時自然接續
     const ctx = gameAudio.context;
-    if (!ctx || ctx.state !== 'running' || document.hidden) return;
+    if (document.hidden || !ctx || ctx.state !== 'running') {
+      if (current) {
+        const offset = stopCurrent(0.08, true);
+        pausedAt = { trackId: current ? current.trackId : trackId, session, offset: offset || 0 };
+      }
+      return;
+    }
+    // 若 gameAudio 因 iOS 背景恢復重建了 AudioContext，丟棄舊 Context 的節點並在新 Context 上接續播放
+    if (busCtx && busCtx !== ctx) {
+      if (current) {
+        const offset = stopCurrent(0, true);
+        pausedAt = { trackId, session, offset: offset || 0 };
+      }
+      bus = null;
+      busCtx = null;
+    }
     if (current) return;
 
     const buffer = buffers.get(trackId);
