@@ -747,7 +747,7 @@ export const ENV = {
   akina: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff7e8, intensity: 3.0, dir: [0.42, 1, 0.36] }, exposure: 1.0, hemi: 0.62, hemiSky: 0xd6e8ff, hemiGround: 0x5a6648, shadowRadius: 1.6, mountain: true },
   akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff6e6, intensity: 2.8, dir: [0.45, 1, 0.3] }, exposure: 0.96, hemi: 0.58, mountain: true },
   // 東京首都高 C1：夜間高架，自訂夜空 PMREM 環境光，冷藍月光＋暖橘路面反彈光
-  shuto: { hdr: null, customEnv: true, background: false, sun: { color: 0xa4c0ff, intensity: 1.25, dir: [0.35, 1, 0.25] }, exposure: 1.22, hemi: 0.92, hemiSky: 0x4e649c, hemiGround: 0x4d3624, shadowRadius: 2.0 },
+  shuto: { hdr: null, customEnv: true, background: false, night: true, sun: { color: 0xb9d0ff, intensity: 2.35, dir: [0.35, 0.95, 0.25] }, exposure: 1.44, hemi: 1.50, hemiSky: 0x7d95c9, hemiGround: 0x826040, shadowRadius: 2.0 },
   // 居家倉儲大賣場：明亮工業日光燈
   warehouse: { hdr: 'empty_warehouse_01', background: false, sun: { color: 0xfffcf5, intensity: 1.8, dir: [0.25, 1, 0.2] }, exposure: 0.96, hemi: 1.12, hemiSky: 0xffffff, hemiGround: 0x7a756e, shadowRadius: 2.4 },
 };

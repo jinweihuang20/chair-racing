@@ -111,6 +111,47 @@ function makeNameplateSprite(name, { color = '#f0b840', isAI = false, isBotFill 
   return sp;
 }
 
+
+let _headlightBeamTex = null;
+function headlightBeamTexture() {
+  if (_headlightBeamTex) return _headlightBeamTex;
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const g = c.getContext('2d');
+  // PlaneGeometry rotateX(-90°) 後：v=1 (y=0) 靠近車頭 (-Z)，v=0 (y=256) 往前展開 (+Z)
+  // 用逐列柔和羽化的雙燈光錐，避免出現生硬白色梯形邊界
+  g.clearRect(0, 0, 128, 256);
+  const img = g.createImageData(128, 256);
+  const d = img.data;
+  for (let y = 0; y < 256; y++) {
+    const t = y / 255; // 0 = near chair, 1 = far ahead
+    // 前緣 0..0.10 柔和淡入，中後段平滑指數衰減
+    const fadeIn = Math.min(1, t / 0.10);
+    const fadeOut = Math.pow(Math.max(0, 1 - t), 1.65);
+    const rowAlpha = fadeIn * fadeIn * fadeOut * 0.36;
+    // 光束半寬隨距離展開（以正規化座標 0..1 表示）
+    const halfW = 0.08 + t * 0.36;
+    const warm = Math.max(0, 1 - t * 1.15);
+    const rCol = Math.round(226 + warm * 29);
+    const gCol = Math.round(234 + warm * 10);
+    const bCol = Math.round(255 - warm * 46);
+    for (let x = 0; x < 128; x++) {
+      const nx = (x - 63.5) / 64;
+      const g2 = Math.exp(-(nx * nx) / (halfW * halfW * 0.42));
+      const a = Math.round(Math.max(0, Math.min(1, rowAlpha * g2)) * 255);
+      const idx = (y * 128 + x) * 4;
+      d[idx] = rCol;
+      d[idx + 1] = gCol;
+      d[idx + 2] = bCol;
+      d[idx + 3] = a;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  _headlightBeamTex = new THREE.CanvasTexture(c);
+  _headlightBeamTex.colorSpace = THREE.SRGBColorSpace;
+  return _headlightBeamTex;
+}
+
 // 追尾鏡頭距離（設定「鏡頭距離」）
 export const CHASE_DIST_DEFAULT = 3.3;
 export const CHASE_DIST_MIN = 2.6;
@@ -333,7 +374,45 @@ export class RaceRenderer {
         nameplate = makeNameplateSprite(r.name, { color: r.custom.color, isAI: r.isAI, isBotFill: r.isBotFill });
         this.scene.add(nameplate);
       }
-      this.views.push({ r, model, blob, nameplate, prev: null, casterAngle: r.heading });
+      let nightFx = null;
+      if (this.cfg && this.cfg.night) {
+        const isLocal = r.id === this.localPlayerId;
+        nightFx = { isLocal };
+        const headDot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.075, 8, 6),
+          new THREE.MeshBasicMaterial({ color: 0xfff4d6 })
+        );
+        this.scene.add(headDot);
+        nightFx.headDot = headDot;
+        const tailGeo = new THREE.BoxGeometry(0.11, 0.042, 0.036);
+        const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+        const tailL = new THREE.Mesh(tailGeo, tailMat);
+        const tailR = new THREE.Mesh(tailGeo, tailMat);
+        this.scene.add(tailL, tailR);
+        nightFx.tailL = tailL; nightFx.tailR = tailR;
+        if (isLocal) {
+          const beam = new THREE.Mesh(
+            new THREE.PlaneGeometry(8.8, 22),
+            new THREE.MeshBasicMaterial({
+              map: headlightBeamTexture(),
+              transparent: true,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+              side: THREE.DoubleSide,
+            })
+          );
+          beam.rotation.order = 'YXZ';
+          this.scene.add(beam);
+          nightFx.beam = beam;
+          // 輕量無陰影 SpotLight（照亮前方 12-45m 彎道與護欄，不耗陰影貼圖效能）
+          const spot = new THREE.SpotLight(0xfff1d6, 30, 54, Math.PI / 4.6, 0.85, 1.3);
+          spot.castShadow = false;
+          this.scene.add(spot);
+          this.scene.add(spot.target);
+          nightFx.spot = spot;
+        }
+      }
+      this.views.push({ r, model, blob, nameplate, nightFx, prev: null, casterAngle: r.heading });
     }
     this.camInit = false;
     this.camFollowInit = false;
@@ -354,6 +433,20 @@ export class RaceRenderer {
         this.scene.remove(v.nameplate);
         if (v.nameplate.userData.tex) v.nameplate.userData.tex.dispose();
         if (v.nameplate.material) v.nameplate.material.dispose();
+      }
+      if (v.nightFx) {
+        const nf = v.nightFx;
+        for (const key of ['headDot', 'tailL', 'tailR', 'beam']) {
+          if (nf[key]) {
+            this.scene.remove(nf[key]);
+            if (nf[key].geometry) nf[key].geometry.dispose();
+            if (nf[key].material) nf[key].material.dispose();
+          }
+        }
+        if (nf.spot) {
+          this.scene.remove(nf.spot);
+          this.scene.remove(nf.spot.target);
+        }
       }
     }
     this.views = [];
@@ -534,6 +627,28 @@ export class RaceRenderer {
         }
       }
       v.blob.position.set(x, 0.016 + gy, z);
+      if (v.nightFx) {
+        const nf = v.nightFx;
+        const fx = Math.sin(h), fz = Math.cos(h);
+        const rx = Math.cos(h), rz = -Math.sin(h);
+        nf.headDot.position.set(x + fx * 0.48, gy + 0.56, z + fz * 0.48);
+        nf.tailL.position.set(x - fx * 0.36 - rx * 0.20, gy + 0.50, z - fz * 0.36 - rz * 0.20);
+        nf.tailR.position.set(x - fx * 0.36 + rx * 0.20, gy + 0.50, z - fz * 0.36 + rz * 0.20);
+        nf.tailL.rotation.y = h;
+        nf.tailR.rotation.y = h;
+        if (nf.beam) {
+          const distAhead = 11.8;
+          const beamRise = Math.sin(slopePitch) * distAhead;
+          nf.beam.position.set(x + fx * distAhead, gy + 0.09 + beamRise, z + fz * distAhead);
+          nf.beam.rotation.set(-Math.PI / 2 - slopePitch, h, 0);
+        }
+        if (nf.spot) {
+          const tgtDist = 20;
+          const tgtRise = Math.sin(slopePitch) * tgtDist;
+          nf.spot.position.set(x + fx * 0.55, gy + 0.85, z + fz * 0.55);
+          nf.spot.target.position.set(x + fx * tgtDist, gy + 0.35 + tgtRise, z + fz * tgtDist);
+        }
+      }
       v.blob.rotation.order = 'YXZ';
       v.blob.rotation.z = -h;
       v.blob.rotation.x = -Math.PI / 2 + slopePitch;

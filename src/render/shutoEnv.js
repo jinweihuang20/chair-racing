@@ -46,21 +46,21 @@ function cachedTex(key, w, h, draw, { srgb = true, repeat = false } = {}) {
 function shutoSkyTex() {
   return cachedTex('shuto_sky_eq', 1024, 512, (g, w, h) => {
     const grd = g.createLinearGradient(0, 0, 0, h);
-    grd.addColorStop(0.0, '#03060f');
-    grd.addColorStop(0.28, '#070f24');
-    grd.addColorStop(0.46, '#141b36');
-    grd.addColorStop(0.51, '#2f2030');
-    grd.addColorStop(0.56, '#191426');
-    grd.addColorStop(0.75, '#090b14');
-    grd.addColorStop(1.0, '#04050a');
+    grd.addColorStop(0.0, '#0a1530');
+    grd.addColorStop(0.28, '#14254f');
+    grd.addColorStop(0.45, '#2b325f');
+    grd.addColorStop(0.51, '#5a3a45');
+    grd.addColorStop(0.56, '#2a2440');
+    grd.addColorStop(0.75, '#12192e');
+    grd.addColorStop(1.0, '#0a0f1f');
     g.fillStyle = grd;
     g.fillRect(0, 0, w, h);
 
     // 暖橘色東京都市光害光暈
     const glows = [
-      [w * 0.22, h * 0.50, w * 0.20, 'rgba(255,145,65,0.24)'],
-      [w * 0.58, h * 0.49, w * 0.24, 'rgba(255,120,78,0.22)'],
-      [w * 0.85, h * 0.51, w * 0.18, 'rgba(90,155,255,0.20)'],
+      [w * 0.22, h * 0.50, w * 0.20, 'rgba(255,162,78,0.34)'],
+      [w * 0.58, h * 0.49, w * 0.24, 'rgba(255,138,92,0.32)'],
+      [w * 0.85, h * 0.51, w * 0.18, 'rgba(105,175,255,0.30)'],
       [w * 0.42, h * 0.48, w * 0.14, 'rgba(255,85,145,0.14)'],
     ];
     for (const [cx, cy, r, col] of glows) {
@@ -79,13 +79,13 @@ function shutoSkyTex() {
 function shutoRoadTex() {
   return cachedTex('shuto_road', 512, 512, (g, w, h) => {
     const rnd = seededRandom(9011);
-    g.fillStyle = '#2d3340';
+    g.fillStyle = '#464a52';
     g.fillRect(0, 0, w, h);
 
     // 細顆粒與縱向微濕光澤帶
     for (let i = 0; i < 4500; i++) {
       const v = 26 + Math.floor(rnd() * 26);
-      g.fillStyle = `rgb(${v + 12},${v + 15},${v + 22})`;
+      g.fillStyle = `rgb(${v + 28},${v + 30},${v + 34})`;
       g.fillRect(rnd() * w, rnd() * h, 2, 2 + rnd() * 4);
     }
     // 胎痕暗帶
@@ -99,23 +99,43 @@ function shutoRoadTex() {
       g.fillRect(w * (cx - 0.12), 0, w * 0.24, h);
     }
     // 外側路肩
-    g.fillStyle = '#2c313d';
+    g.fillStyle = '#3a3e46';
     g.fillRect(0, 0, w * 0.08, h);
     g.fillRect(w * 0.92, 0, w * 0.08, h);
 
     // 白色實線邊線
-    g.fillStyle = '#e6ecf6';
+    g.fillStyle = '#f5f8ff';
     g.fillRect(w * 0.085, 0, w * 0.022, h);
     g.fillRect(w * 0.893, 0, w * 0.022, h);
 
     // 中央白色虛線
-    g.fillStyle = '#f0f4fa';
+    g.fillStyle = '#ffffff';
     g.fillRect(w * 0.491, h * 0.05, w * 0.018, h * 0.34);
     g.fillRect(w * 0.491, h * 0.55, w * 0.018, h * 0.34);
 
     // 路肩警示貓眼反光點
     for (const x of [w * 0.055, w * 0.945]) {
       g.fillStyle = '#ffbe44';
+      g.fillRect(x - 3, h * 0.24, 6, 12);
+      g.fillRect(x - 3, h * 0.74, 6, 12);
+    }
+  }, { repeat: true });
+}
+
+
+// 夜間車道發光標線遮罩（僅讓白虛線、邊線與黃貓眼反光點自發光，瀝青保持濕潤深藍灰）
+function shutoRoadEmissiveTex() {
+  return cachedTex('shuto_road_em', 512, 512, (g, w, h) => {
+    g.fillStyle = '#000000';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#eaf0ff';
+    g.fillRect(w * 0.085, 0, w * 0.022, h);
+    g.fillRect(w * 0.893, 0, w * 0.022, h);
+    g.fillStyle = '#eef4ff';
+    g.fillRect(w * 0.491, h * 0.05, w * 0.018, h * 0.34);
+    g.fillRect(w * 0.491, h * 0.55, w * 0.018, h * 0.34);
+    g.fillStyle = '#ffc94d';
+    for (const x of [w * 0.055, w * 0.945]) {
       g.fillRect(x - 3, h * 0.24, 6, 12);
       g.fillRect(x - 3, h * 0.74, 6, 12);
     }
@@ -213,12 +233,12 @@ function shutoTunnelCeilTex() {
 function shutoCityGroundTex() {
   return cachedTex('shuto_city_ground', 512, 512, (g, w, h) => {
     const rnd = seededRandom(5512);
-    g.fillStyle = '#070a12';
+    g.fillStyle = '#0d1528';
     g.fillRect(0, 0, w, h);
     for (let gx = 0; gx < 8; gx++) {
       for (let gz = 0; gz < 8; gz++) {
         const x = gx * 64 + 6, y = gz * 64 + 6;
-        g.fillStyle = rnd() < 0.5 ? '#0e1322' : '#0a0f1c';
+        g.fillStyle = rnd() < 0.5 ? '#162038' : '#111a30';
         g.fillRect(x, y, 52, 52);
         for (let k = 0; k < 5; k++) {
           const lx = x + 4 + rnd() * 42;
@@ -398,7 +418,7 @@ function shutoChevronTex() {
   return cachedTex('shuto_chevron', 128, 128, (g, w, h) => {
     g.fillStyle = '#181a20';
     g.fillRect(0, 0, w, h);
-    g.fillStyle = '#ffbe26';
+    g.fillStyle = '#ffd83d';
     g.beginPath();
     g.moveTo(26, 14);
     g.lineTo(68, 14);
@@ -517,7 +537,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
   const envRT = pmrem.fromEquirectangular(skyTex);
   pmrem.dispose();
   scene.environment = envRT.texture;
-  scene.background = new THREE.Color(0x060b18);
+  scene.background = new THREE.Color(0x0e1936);
   scene.backgroundBlurriness = 0;
   scene.backgroundIntensity = 1;
 
@@ -546,7 +566,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
   }));
   group.add(starField);
 
-  const fog = new THREE.FogExp2(0x091020, 0.0020);
+  const fog = new THREE.FogExp2(0x13203d, 0.0014);
   scene.fog = fog;
 
   // 2. 下方東京夜間街道地面
@@ -580,19 +600,26 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
 
   const roadMat = new THREE.MeshStandardMaterial({
     map: shutoRoadTex(),
+    emissiveMap: shutoRoadEmissiveTex(),
+    emissive: 0xffffff,
+    emissiveIntensity: 0.92,
     color: 0xffffff,
-    roughness: 0.52,
-    metalness: 0.12,
-    envMapIntensity: 1.25,
+    roughness: 0.42,
+    metalness: 0.10,
+    envMapIntensity: 0.90,
   });
   const roadMesh = new THREE.Mesh(ribbonRange(track, 0, n, -deckHW, deckHW, 0.014, 0.014, { uvW: 1, uvH: 18 }), roadMat);
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
   // 黃白路緣石
+  const curbTex = shutoCurbTex();
   const curbMat = new THREE.MeshStandardMaterial({
-    map: shutoCurbTex(),
-    roughness: 0.62,
+    map: curbTex,
+    emissiveMap: curbTex,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.28,
+    roughness: 0.56,
     metalness: 0.06,
   });
   for (const sgn of [-1, 1]) {
@@ -603,7 +630,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
   }
 
   // 4. 高架橋箱型結構底板與兩側混凝土側樑
-  const concreteMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x6c7587, roughness: 0.9, metalness: 0.06, side: THREE.DoubleSide });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x828ea6, roughness: 0.85, metalness: 0.06, side: THREE.DoubleSide });
   const underMat = new THREE.MeshStandardMaterial({ color: 0x20242e, roughness: 0.92, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(ribbonRange(track, 0, n, -barrierLat - 0.3, barrierLat + 0.3, -DECK_DEPTH, -DECK_DEPTH, { flipWinding: true }), underMat));
   for (const sgn of [-1, 1]) {
@@ -611,10 +638,14 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
   }
 
   // 5. 紅白防撞護欄（隧道外完整護欄）
+  const barrierTex = shutoBarrierTex();
   const barrierMat = new THREE.MeshStandardMaterial({
-    map: shutoBarrierTex(),
-    roughness: 0.52,
-    metalness: 0.22,
+    map: barrierTex,
+    emissiveMap: barrierTex,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.24,
+    roughness: 0.48,
+    metalness: 0.20,
     side: THREE.DoubleSide,
   });
   for (const sgn of [-1, 1]) {
@@ -624,13 +655,50 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     group.add(b1, b2);
   }
 
+
+  // 5b. 全程護欄貓眼反光燈（隧道外雙側每 6m 一顆，夜間過彎路線極清晰）
+  {
+    const eyePtsL = [], eyePtsR = [];
+    const step = 6.0;
+    const total = Math.floor(len / step);
+    for (let i = 0; i < total; i++) {
+      const s = i * (len / total);
+      if (inTunnelS(s)) continue;
+      eyePtsL.push(s);
+      eyePtsR.push(s);
+    }
+    const eyeGeo = new THREE.BoxGeometry(0.14, 0.14, 0.42);
+    const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
+    const eyeAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb830 });
+    const dummy = new THREE.Object3D();
+    if (eyePtsL.length) {
+      const mL = new THREE.InstancedMesh(eyeGeo, eyeWhiteMat, eyePtsL.length);
+      const mR = new THREE.InstancedMesh(eyeGeo, eyeAmberMat, eyePtsR.length);
+      eyePtsL.forEach((s, i) => {
+        const ey = track.heightAtS(s);
+        const pl = track.pointAtS(s, -(barrierLat - 0.14));
+        dummy.position.set(pl.x, ey + 0.96, pl.z);
+        dummy.rotation.set(0, pl.heading, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        mL.setMatrixAt(i, dummy.matrix);
+        const pr = track.pointAtS(s, barrierLat - 0.14);
+        dummy.position.set(pr.x, ey + 0.96, pr.z);
+        dummy.rotation.set(0, pr.heading, 0);
+        dummy.updateMatrix();
+        mR.setMatrixAt(i, dummy.matrix);
+      });
+      group.add(mL, mR);
+    }
+  }
+
   // 6. 高架橋墩（InstancedMesh 向下延伸至地面）
   {
     const pierStep = 30;
     const pierCount = Math.floor(len / pierStep);
     const colGeo = new THREE.BoxGeometry(2.6, 1, 2.2);
     const capGeo = new THREE.BoxGeometry(barrierLat * 2 + 1.0, 1.15, 2.5);
-    const pierMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x656e80, roughness: 0.92, metalness: 0.05 });
+    const pierMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x7a859c, roughness: 0.88, metalness: 0.05 });
     const cols = new THREE.InstancedMesh(colGeo, pierMat, pierCount);
     const caps = new THREE.InstancedMesh(capGeo, pierMat, pierCount);
     const dummy = new THREE.Object3D();
@@ -662,21 +730,21 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
       roughnessMap: concWallArm,
       roughness: 0.72,
       metalness: 0.08,
-      emissive: 0x422d18,
-      emissiveIntensity: 0.68,
+      emissive: 0x45321a,
+      emissiveIntensity: 0.56,
       side: THREE.DoubleSide,
     });
     wallMat.normalScale.set(0.4, 0.4);
     const ceilInnerMat = new THREE.MeshStandardMaterial({
       map: shutoTunnelCeilTex(),
       roughness: 0.82,
-      emissive: 0x2c1e12,
-      emissiveIntensity: 0.48,
+      emissive: 0x332210,
+      emissiveIntensity: 0.42,
       side: THREE.DoubleSide,
     });
     const outerMat = new THREE.MeshStandardMaterial({
-      color: 0x2e3440,
-      roughness: 0.9,
+      color: 0x3f485c,
+      roughness: 0.85,
       side: THREE.DoubleSide,
     });
 
@@ -704,7 +772,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     const floorGlowGeo = new THREE.PlaneGeometry(deckHW * 2.0, 9.5);
     floorGlowGeo.rotateX(-Math.PI / 2);
     const floorGlowMat = new THREE.MeshBasicMaterial({
-      map: softGlowTex('tun_floor', 'rgba(255,176,82,0.18)', 'rgba(255,130,38,0.06)'),
+      map: softGlowTex('tun_floor', 'rgba(255,176,72,0.34)', 'rgba(255,126,28,0.12)'),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -807,13 +875,13 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.8, 6);
     const armGeo = new THREE.BoxGeometry(2.3, 0.1, 0.12);
     const headGeo = new THREE.BoxGeometry(0.9, 0.18, 0.38);
-    const poolGeo = new THREE.PlaneGeometry(7.2, 11.2);
+    const poolGeo = new THREE.PlaneGeometry(9.4, 14.8);
     poolGeo.rotateX(-Math.PI / 2);
 
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x8c96a6, normalMap: metalNor, roughnessMap: metalArm, metalness: 0.62, roughness: 0.5 });
     const headMat = new THREE.MeshBasicMaterial({ color: 0xffd28a });
     const poolMat = new THREE.MeshBasicMaterial({
-      map: softGlowTex('lamp_pool', 'rgba(255,190,104,0.34)', 'rgba(255,145,58,0.10)'),
+      map: softGlowTex('lamp_pool', 'rgba(255,180,68,0.48)', 'rgba(255,126,32,0.18)'),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -907,7 +975,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
       chevrons.push({ i, side });
     }
     if (chevrons.length) {
-      const chGeo = new THREE.PlaneGeometry(1.1, 1.1);
+      const chGeo = new THREE.PlaneGeometry(1.35, 1.35);
       const chMat = new THREE.MeshBasicMaterial({ map: shutoChevronTex(), side: THREE.DoubleSide });
       const chMesh = new THREE.InstancedMesh(chGeo, chMat, chevrons.length);
       const dummy = new THREE.Object3D();
