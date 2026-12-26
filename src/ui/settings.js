@@ -18,16 +18,15 @@ export const SETTINGS_SECTIONS = [
   },
   {
     id: 'ghost',
-    title: '幽靈車',
+    title: '幽靈挑戰',
     items: [
       {
-        key: 'ghostMode', type: 'select', label: '顯示模式',
-        default: 'both',
+        key: 'ghostTarget', type: 'select', label: '預設單挑目標',
+        default: 'wr',
         options: [
-          { value: 'both', label: 'WR+PB' },
-          { value: 'wr', label: '僅 WR' },
-          { value: 'pb', label: '僅 PB' },
-          { value: 'off', label: '關閉' },
+          { value: 'wr', label: '單挑 WR' },
+          { value: 'pb', label: '單挑 PB' },
+          { value: 'both', label: '雙幽靈' },
         ],
       },
     ],

@@ -141,11 +141,11 @@ app.innerHTML = `
       <div class="orbit-hint">${ICONS.rotate}<span>左右拖曳可旋轉預覽</span></div>
 
       <div class="menu-bottom lobby-bottom">
-        <button class="ghost-quick-pill" id="btnLobbyGhost" type="button" title="切換幽靈車顯示模式">${ICONS.ghost}<span id="lobbyGhostLabel">幽靈車：WR+PB</span></button>
         <div class="menu-cta">
           <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
+          <button class="btn ghost-mode-cta" id="btnGhostMode" type="button">${ICONS.ghost}<span>幽靈挑戰</span></button>
           <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
-          <button class="btn" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
+          <button class="btn garage-cta" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
         </div>
       </div>
     </div>
@@ -154,10 +154,9 @@ app.innerHTML = `
       <div class="ts-top">
         <button class="btn ghost small ts-back" id="btnTrackBack" type="button">${ICONS.back}<span>返回</span></button>
         <div class="ts-heading">
-          <div class="eyebrow">本地遊玩</div>
-          <h2>選擇賽道</h2>
+          <div class="eyebrow" id="tsEyebrow">本地遊玩</div>
+          <h2 id="tsHeading">選擇賽道</h2>
         </div>
-        <button class="lobby-util-btn ts-ghost" id="btnTrackGhost" type="button" aria-label="幽靈車顯示" title="切換幽靈車顯示模式">${ICONS.ghost}<span id="trackGhostLabel">WR+PB</span></button>
         <button class="lobby-util-btn ts-records" id="btnTrackRecords" type="button" aria-label="最佳紀錄" title="最佳紀錄">${ICONS.trophy}<span>最佳紀錄</span></button>
       </div>
       <div class="ts-panel">
@@ -168,8 +167,9 @@ app.innerHTML = `
         <div class="track-grid" id="trackSelect"></div>
       </div>
       <div class="ts-actions">
+        <div class="ghost-target-bar hidden" id="ghostTargetBar" role="group" aria-label="選擇單挑目標"></div>
         <div class="ts-selected" id="trackSelectedSummary"></div>
-        <button class="btn primary cta-lg" id="btnTrackStart" type="button">${ICONS.play}<span>開始比賽</span></button>
+        <button class="btn primary cta-lg" id="btnTrackStart" type="button">${ICONS.play}<span id="btnTrackStartLabel">開始比賽</span></button>
       </div>
     </div>
   </div>
@@ -306,15 +306,18 @@ app.innerHTML = `
         </div>
         <div class="reward-badge">${ICONS.parts}<span id="resultsReward">+0</span></div>
       </div>
-      <div class="reward-chips" id="resultsRewardBreakdown"></div>
-      <div class="res-records" id="resultsRecords"></div>
-      <div class="table-wrap">
-        <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
+      <div class="results-scroll" id="resultsScroll">
+        <div class="reward-chips" id="resultsRewardBreakdown"></div>
+        <div class="ghost-duel-card hidden" id="resultsGhostDuel"></div>
+        <div class="res-records" id="resultsRecords"></div>
+        <div class="table-wrap" id="resultsTableWrap">
+          <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
+        </div>
       </div>
-      <div class="results-actions">
-        <button class="btn ghost" id="btnResultsMenu" type="button">主選單</button>
+      <div class="results-actions" id="resultsActions">
+        <button class="btn ghost" id="btnResultsMenu" type="button">回主畫面</button>
         <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
-        <button class="btn primary" id="btnAgain" type="button">${ICONS.restart}<span>再來一場</span></button>
+        <button class="btn primary" id="btnAgain" type="button">${ICONS.restart}<span>再來一局</span></button>
       </div>
     </div>
   </div>
@@ -1053,28 +1056,86 @@ function recordLine(label, value, extra = '') {
 }
 function newBadge(text = '新紀錄') { return `<span class="rr-new">${text}</span>`; }
 
-// ---------- 幽靈車狀態與同步 ----------
+// ---------- 幽靈挑戰（1v1 單挑）與幽靈車狀態 ----------
+let trackSelectMode = 'race'; // 'race' | 'ghost'
+let isGhostChallenge = false;
 let ghostRecorder = null;
 const wrGhostCache = new Map(); // courseKey -> ghost | null
 const activeGhostState = { course: null, laps: 1, pb: null, wr: null, active: [], deltaRef: null, fetchToken: 0, wrPendingApply: false };
 let lastGhostDeltaKey = '';
+let ghostTargetFetchToken = 0;
+
+function normalizeGhostTarget(raw) {
+  return raw === 'pb' || raw === 'both' || raw === 'wr' ? raw : 'wr';
+}
+
+function getEffectiveGhostTarget(pb, wr) {
+  const pref = normalizeGhostTarget(save.settings.ghostTarget);
+  if (pref === 'wr' && !wr && pb) return 'wr'; // 保留使用者選擇「單挑 WR」，若尚無 WR 會在介面顯示立標提示
+  return pref;
+}
 
 function syncGhostToggleButtons() {
-  const mode = normalizeGhostMode(save.settings.ghostMode);
-  const lbl = GHOST_MODE_LABELS[mode] || 'WR+PB';
-  const off = mode === 'off';
-  const lb = $('btnLobbyGhost');
-  if (lb) {
-    lb.classList.toggle('is-off', off);
-    const s = $('lobbyGhostLabel');
-    if (s) s.textContent = `幽靈車：${lbl}`;
+  // 已由獨立「幽靈挑戰」模式取代；若選賽道畫面停在幽靈挑戰則即時刷新目標列
+  if (trackSelectOpen && trackSelectMode === 'ghost') renderGhostTargetBar();
+}
+
+function renderGhostTargetBar() {
+  const bar = $('ghostTargetBar');
+  if (!bar) return;
+  if (trackSelectMode !== 'ghost') {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
   }
-  const tb = $('btnTrackGhost');
-  if (tb) {
-    tb.classList.toggle('is-off', off);
-    const s = $('trackGhostLabel');
-    if (s) s.textContent = lbl;
-  }
+  bar.classList.remove('hidden');
+  const dir = localDirection();
+  const trackId = save.trackId;
+  const def = TRACKS[trackId] || TRACKS.office;
+  const laps = def.open ? 1 : def.laps;
+  const course = ghostCourseKey(trackId, dir);
+  const pbRaw = loadPbGhost(course);
+  const pb = pbRaw && pbRaw.laps === laps ? pbRaw : null;
+  const wrRaw = wrGhostCache.has(course) ? wrGhostCache.get(course) : null;
+  const wr = wrRaw && wrRaw.laps === laps ? wrRaw : null;
+  const curTarget = normalizeGhostTarget(save.settings.ghostTarget);
+
+  const wrSub = wr ? `${formatGhostTimeShort(wr.timeMs)}・${esc(wr.name)}` : '尚無紀錄｜完賽即立標';
+  const pbSub = pb ? formatGhostTimeShort(pb.timeMs) : '尚無紀錄｜完賽即立標';
+  const bothSub = (wr || pb) ? `${wr ? 'WR' : ''}${wr && pb ? '＋' : ''}${pb ? 'PB' : ''}` : '完賽建立首筆紀錄';
+
+  bar.innerHTML = [
+    { val: 'wr', title: '單挑 WR', sub: wrSub, cls: 'is-wr' },
+    { val: 'pb', title: '單挑 PB', sub: pbSub, cls: 'is-pb' },
+    { val: 'both', title: '雙幽靈 WR+PB', sub: bothSub, cls: 'is-both' },
+  ].map((o) => `
+    <button type="button" class="gt-target-btn ${o.cls}${curTarget === o.val ? ' active' : ''}" data-ghost-target="${o.val}" aria-pressed="${curTarget === o.val}">
+      <span class="gt-target-title">${o.title}</span>
+      <span class="gt-target-sub">${o.sub}</span>
+    </button>
+  `).join('');
+
+  bar.querySelectorAll('[data-ghost-target]').forEach((btn) => {
+    btn.onclick = () => {
+      const next = normalizeGhostTarget(btn.dataset.ghostTarget);
+      if (save.settings.ghostTarget === next) return;
+      save.settings.ghostTarget = next;
+      settingsUI.syncInputs();
+      persist();
+      renderGhostTargetBar();
+    };
+  });
+
+  // 背景即時更新該賽道的 WR 幽靈紀錄時間
+  const tok = ++ghostTargetFetchToken;
+  fetchWrGhost(course).then((freshWr) => {
+    if (tok !== ghostTargetFetchToken || !trackSelectOpen || trackSelectMode !== 'ghost') return;
+    if (ghostCourseKey(save.trackId, localDirection()) !== course) return;
+    const prev = wrGhostCache.get(course);
+    wrGhostCache.set(course, freshWr);
+    const changed = (!!freshWr !== !!prev) || (freshWr && prev && (freshWr.timeMs !== prev.timeMs || freshWr.name !== prev.name));
+    if (changed) renderGhostTargetBar();
+  }).catch(() => {});
 }
 
 function hideGhostDeltaHud() {
@@ -1084,7 +1145,8 @@ function hideGhostDeltaHud() {
 }
 
 function applyActiveGhostsToRenderer() {
-  if (isMultiplayerRace || (state !== 'race' && state !== 'pause')) {
+  // 只有在獨立「幽靈挑戰」模式下才於賽道上渲染幽靈車（一般單人比賽與多人連線保持乾淨）
+  if (!isGhostChallenge || isMultiplayerRace || (state !== 'race' && state !== 'pause')) {
     activeGhostState.active = [];
     activeGhostState.deltaRef = null;
     raceRenderer.clearGhosts();
@@ -1094,7 +1156,8 @@ function applyActiveGhostsToRenderer() {
   const wantLaps = activeGhostState.laps;
   const pb = activeGhostState.pb && activeGhostState.pb.laps === wantLaps ? activeGhostState.pb : null;
   const wr = activeGhostState.wr && activeGhostState.wr.laps === wantLaps ? activeGhostState.wr : null;
-  const active = selectActiveGhosts({ pb, wr, mode: save.settings.ghostMode });
+  const targetMode = getEffectiveGhostTarget(pb, wr);
+  const active = selectActiveGhosts({ pb, wr, mode: targetMode });
   activeGhostState.active = active;
   activeGhostState.deltaRef = pickDeltaGhost(active);
   raceRenderer.setGhosts(active);
@@ -1157,14 +1220,17 @@ function ghostRecordHtml(info) {
   return bits.join('');
 }
 
-function cycleGhostMode() {
-  const next = nextGhostMode(save.settings.ghostMode);
-  save.settings.ghostMode = next;
-  settingsUI.syncInputs();
-  persist();
-  syncGhostToggleButtons();
-  applyActiveGhostsToRenderer();
-  showToast(`幽靈車：${GHOST_MODE_LABELS[next]}`);
+function syncTrackSelectModeUI() {
+  const isGhost = trackSelectMode === 'ghost';
+  const ey = $('tsEyebrow');
+  if (ey) ey.textContent = isGhost ? '1v1 單挑' : '本地遊玩';
+  const hd = $('tsHeading');
+  if (hd) hd.textContent = isGhost ? '幽靈挑戰' : '選擇賽道';
+  const cta = $('btnTrackStartLabel');
+  if (cta) cta.textContent = isGhost ? '開始挑戰' : '開始比賽';
+  const hint = document.querySelector('.ts-panel-hint');
+  if (hint) hint.textContent = isGhost ? '無 AI 對手，與幽靈車 1 對 1 單挑競速' : '點選賽道預覽，再按「開始比賽」';
+  renderGhostTargetBar();
 }
 
 function renderResultsRecords(info) {
@@ -1403,7 +1469,7 @@ function renderTrackSelect() {
       const now = performance.now();
       if (save.trackId === t.id && trackSelectOpen && lastTrackTap.id === t.id && now - lastTrackTap.at < 380) {
         lastTrackTap = { id: null, at: 0 };
-        startRace();
+        startRace({ ghostChallenge: trackSelectMode === 'ghost' });
         return;
       }
       lastTrackTap = { id: t.id, at: now };
@@ -1420,6 +1486,7 @@ function renderTrackSelect() {
     summary.innerHTML = `<span class="ts-selected-label">目前賽道</span><span class="ts-selected-name">${esc(t.name)}${dirText}</span><span class="ts-selected-laps">${t.open ? '單程' : `${t.laps} 圈`}</span>`;
   }
   renderDirectionChoice();
+  renderGhostTargetBar();
   renderTrackHero();
   updateMenuBadge();
 }
@@ -2430,6 +2497,7 @@ async function startMultiplayerRace(msg) {
       preparing = true;
       state = 'race';
       isMultiplayerRace = true;
+      isGhostChallenge = false;
       activeLocalPlayerId = yourId;
       lastRaceTrackId = config.trackId;
       resultsShown = false;
@@ -2577,7 +2645,8 @@ function endRace() {
   paused = false;
 }
 
-async function startRace() {
+async function startRace({ ghostChallenge = false } = {}) {
+  isGhostChallenge = !!ghostChallenge;
   previewLock = null;
   manualOrbitActive = false;
   foregroundWaiting++;
@@ -2586,16 +2655,17 @@ async function startRace() {
   const entry = raceEntry;
   const token = loadingToken;
   await paintLoadingScreen();
-  try { await withEnvLock(() => startRaceLocked(token, { entry })); }
+  try { await withEnvLock(() => startRaceLocked(token, { entry, ghostChallenge: isGhostChallenge })); }
   catch (e) { console.warn(e); preparing = false; if (raceEntry === entry) cancelRaceEntry(); }
   finally { foregroundWaiting--; }
 }
-async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
+async function startRaceLocked(token = loadingToken, { entry = null, ghostChallenge = false } = {}) {
   mpClient.abandonReconnect();
   mpUI.clearRoom();
   mpUI.exitHub();
   invalidateLobbyLineup();
   isMultiplayerRace = false;
+  isGhostChallenge = !!ghostChallenge;
   activeLocalPlayerId = 'player';
   lastRaceTrackId = save.trackId;
   preparing = true;
@@ -2610,7 +2680,7 @@ async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
   const reuse = envTrackId === localEnvId() && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   envKey = null;
-  const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: 5, seed: (Math.random() * 1e9) | 0 });
+  const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: isGhostChallenge ? 0 : 5, seed: (Math.random() * 1e9) | 0 });
   config.direction = localDirection();
   session = createSession(config);
   try {
@@ -2666,7 +2736,7 @@ function leaveMultiplayerRoomToHub() {
 function handleResultsAgain() {
   // 多人結算畫面不提供「再來一場」：Enter（含按鈕取得焦點後按 Enter）不會重賽，也不會代替玩家按「回到房間」
   if (isMultiplayerRace) return;
-  startRace();
+  startRace({ ghostChallenge: isGhostChallenge });
 }
 function handleResultsMenu() {
   // 多人結算畫面的「離開」：只讓自己離開房間，回到多人大廳（房間列表）
@@ -2689,22 +2759,26 @@ function handleResultsGarage() {
 // ---------- 大廳 → 選賽道（本地遊玩） ----------
 let trackSelectOpen = false;
 let lastTrackTap = { id: null, at: 0 };
-function setTrackSelectOpen(open) {
+function setTrackSelectOpen(open, mode = trackSelectMode) {
   trackSelectOpen = !!open;
+  if (trackSelectOpen) trackSelectMode = mode === 'ghost' ? 'ghost' : 'race';
   $('lobbyView').classList.toggle('hidden', trackSelectOpen);
   $('trackSelectScreen').classList.toggle('hidden', !trackSelectOpen);
   $('menu').classList.toggle('tracks-open', trackSelectOpen);
-  if (trackSelectOpen) { renderTrackSelect(); refreshServerRecords(); }
+  if (trackSelectOpen) {
+    syncTrackSelectModeUI();
+    renderTrackSelect();
+    refreshServerRecords();
+  }
 }
-function openTrackSelect() { if (state === 'menu') setTrackSelectOpen(true); }
+function openTrackSelect(mode = 'race') { if (state === 'menu') setTrackSelectOpen(true, mode); }
 function closeTrackSelect() { if (trackSelectOpen) setTrackSelectOpen(false); }
 
-$('btnStart').onclick = openTrackSelect;
+$('btnStart').onclick = () => openTrackSelect('race');
+if ($('btnGhostMode')) $('btnGhostMode').onclick = () => openTrackSelect('ghost');
 $('btnTrackBack').onclick = closeTrackSelect;
-$('btnTrackStart').onclick = () => startRace();
+$('btnTrackStart').onclick = () => startRace({ ghostChallenge: trackSelectMode === 'ghost' });
 $('btnTrackRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
-if ($('btnLobbyGhost')) $('btnLobbyGhost').onclick = cycleGhostMode;
-if ($('btnTrackGhost')) $('btnTrackGhost').onclick = cycleGhostMode;
 $('btnMpOpen').onclick = () => mpUI.requirePlayerId(() => goMpHub());
 $('btnMpHubBack').onclick = goMenu;
 $('btnGarage').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
@@ -2722,14 +2796,14 @@ $('btnGarageStart').onclick = () => {
 };
 $('btnPause').onclick = () => togglePause();
 $('btnResume').onclick = () => togglePause(false);
-$('btnRestart').onclick = () => { if (!isMultiplayerRace) startRace(); };
+$('btnRestart').onclick = () => { if (!isMultiplayerRace) startRace({ ghostChallenge: isGhostChallenge }); };
 $('btnQuit').onclick = handleQuitFromRace;
 // ---------- 設定（鏡頭距離、背景音樂與音效音量） ----------
 function applySetting(key, st = save.settings) {
   if (key === undefined || key === 'cameraDist') raceRenderer.setCameraDist(st.cameraDist);
   if (key === undefined || key === 'musicVol') gameMusic.setVolume(st.musicVol / 100);
   if (key === undefined || key === 'sfxVol') gameAudio.setVolume(st.sfxVol / 100);
-  if (key === undefined || key === 'ghostMode') {
+  if (key === undefined || key === 'ghostTarget') {
     syncGhostToggleButtons();
     applyActiveGhostsToRenderer();
   }
@@ -2947,12 +3021,36 @@ function updateFinishCountdown(world) {
 function updateHUD(world) {
   const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
   if (!p) return;
-  $('posNum').textContent = p.position;
-  $('posTotal').textContent = '/' + world.racers.length;
   const pc = $('posCard');
-  pc.classList.toggle('rank-1', p.position === 1);
-  pc.classList.toggle('rank-2', p.position === 2);
-  pc.classList.toggle('rank-3', p.position === 3);
+  if (isGhostChallenge && !isMultiplayerRace) {
+    const ref = activeGhostState.deltaRef;
+    const vsSub = ref ? (ref.merged ? 'WR/PB' : (ref.kind === 'wr' ? 'WR' : 'PB')) : 'TIME';
+    $('posNum').textContent = '1v1';
+    $('posNum').classList.add('is-ghost-1v1');
+    $('posTotal').textContent = '';
+    $('posTotal').classList.add('hidden');
+    const lblB = pc.querySelector('.pos-label b');
+    const lblS = pc.querySelector('.pos-label small');
+    if (lblB) lblB.textContent = ref ? 'VS' : 'SOLO';
+    if (lblS) lblS.textContent = vsSub;
+    pc.classList.add('is-ghost-mode');
+    pc.classList.toggle('rank-1', false);
+    pc.classList.toggle('rank-2', false);
+    pc.classList.toggle('rank-3', false);
+  } else {
+    $('posNum').textContent = p.position;
+    $('posNum').classList.remove('is-ghost-1v1');
+    $('posTotal').textContent = '/' + world.racers.length;
+    $('posTotal').classList.remove('hidden');
+    const lblB = pc.querySelector('.pos-label b');
+    const lblS = pc.querySelector('.pos-label small');
+    if (lblB) lblB.textContent = 'POS';
+    if (lblS) lblS.textContent = '名次';
+    pc.classList.remove('is-ghost-mode');
+    pc.classList.toggle('rank-1', p.position === 1);
+    pc.classList.toggle('rank-2', p.position === 2);
+    pc.classList.toggle('rank-3', p.position === 3);
+  }
 
   const lapShown = Math.max(1, Math.min(world.laps, p.lap + 1));
   if (world.open) {
@@ -3031,7 +3129,9 @@ function updateHUD(world) {
     }
   }
 
-  const stHtml = world.getStandings().map((r) => {
+  const standingsEl = $('standings');
+  if (standingsEl) standingsEl.classList.toggle('hidden', isGhostChallenge && !isMultiplayerRace);
+  const stHtml = isGhostChallenge && !isMultiplayerRace ? '' : world.getStandings().map((r) => {
     const isMe = r.id === activeLocalPlayerId;
     const tag = r.disconnected ? '<span class="st-tag off">離線</span>' : (r.isBotFill ? '<span class="st-tag">AI</span>' : '');
     return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-pos">${r.position}</span><span class="st-bar" style="background:${esc(r.custom.color)}"></span><span class="st-name">${esc(r.name)}${tag}</span></div>`;
@@ -3113,10 +3213,10 @@ function updateResultsButtons() {
     $('btnAgain').classList.remove('hidden');
     $('btnAgain').innerHTML = '<span>回到房間</span>';
   } else {
-    $('btnResultsMenu').textContent = '主選單';
+    $('btnResultsMenu').textContent = '回主畫面';
     $('btnResultsGarage').classList.toggle('hidden', false);
     $('btnAgain').classList.remove('hidden');
-    $('btnAgain').innerHTML = `${ICONS.restart}<span>再來一場</span>`;
+    $('btnAgain').innerHTML = `${ICONS.restart}<span>再來一局</span>`;
   }
 }
 
@@ -3172,8 +3272,62 @@ function showResults(world) {
     .map((l) => `<span class="r-chip">${l.label} +${l.amount}</span>`)
     .join('') + `<span class="r-chip total">累計 ${save.progress.parts} 零件</span>`;
 
+  const duelEl = $('resultsGhostDuel');
+  const tblWrap = $('resultsTableWrap');
+  const isDuelResults = isGhostChallenge && !isMultiplayerRace;
+  panel.classList.toggle('is-ghost-duel', isDuelResults);
+  if (tblWrap) tblWrap.classList.toggle('hidden', isDuelResults);
+  if (duelEl) duelEl.classList.toggle('hidden', !isDuelResults);
+
+  if (isDuelResults && duelEl) {
+    const ref = activeGhostState.deltaRef;
+    const myMs = completed ? Math.round(p.finishTime * 1000) : null;
+    if (!completed) {
+      $('resultsTitle').textContent = '挑戰未完成';
+      duelEl.innerHTML = '<div class="gdc-empty">未完成賽道，請再試一次！</div>';
+    } else if (!ref || !ref.ghost) {
+      $('resultsTitle').textContent = '首筆幽靈紀錄已建立！';
+      duelEl.innerHTML = `
+        <div class="gdc-row">
+          <div class="gdc-side me">
+            <span class="gdc-lbl">你的成績</span>
+            <b class="gdc-time">${formatGhostTimeShort(myMs)}</b>
+          </div>
+          <div class="gdc-mid"><span class="gdc-vs">NEW</span><span class="gdc-delta set">已立標</span></div>
+          <div class="gdc-side ghost">
+            <span class="gdc-lbl">目標幽靈</span>
+            <b class="gdc-time empty">尚無紀錄</b>
+          </div>
+        </div>`;
+    } else {
+      const targetMs = ref.ghost.timeMs;
+      const diffMs = myMs - targetMs;
+      const won = diffMs < 0;
+      const isWr = ref.kind === 'wr';
+      const targetName = isWr ? `WR ${esc(ref.ghost.name || '')}`.trim() : 'PB 個人最佳';
+      $('resultsTitle').textContent = won
+        ? (isWr ? '擊敗 WR 幽靈！' : '打破個人 PB！')
+        : `差距 +${(diffMs / 1000).toFixed(2)}s`;
+      duelEl.innerHTML = `
+        <div class="gdc-row">
+          <div class="gdc-side me">
+            <span class="gdc-lbl">你的成績</span>
+            <b class="gdc-time">${formatGhostTimeShort(myMs)}</b>
+          </div>
+          <div class="gdc-mid">
+            <span class="gdc-vs">VS</span>
+            <span class="gdc-delta ${won ? 'win' : 'lose'}">${formatGhostDelta(diffMs)}</span>
+          </div>
+          <div class="gdc-side ghost ${isWr ? 'is-wr' : 'is-pb'}">
+            <span class="gdc-lbl">${targetName}</span>
+            <b class="gdc-time">${formatGhostTimeShort(targetMs)}</b>
+          </div>
+        </div>`;
+    }
+  }
+
   const myTitle = (TITLES[save.custom.title] || TITLES.rookie).name;
-  $('resultsBody').innerHTML = world.getStandings().map((r) => {
+  $('resultsBody').innerHTML = isDuelResults ? '' : world.getStandings().map((r) => {
     const isMe = r.id === activeLocalPlayerId;
     const ti = (TITLES[r.custom?.title] || TITLES.rookie).name;
     let badge = '';
@@ -3258,6 +3412,8 @@ function showResults(world) {
   }
 
   updateResultsButtons();
+  const rScroll = $('resultsScroll');
+  if (rScroll) rScroll.scrollTop = 0;
   show('results');
   $('hudNetBadge').classList.add('hidden');
   $('pushHint').classList.add('hidden');
@@ -3456,6 +3612,9 @@ function buildPreloadEnvList(initialEid) {
     get preloadDone() { return preloadDone; },
     get ghostState() { return activeGhostState; },
     get ghostRenderer() { return raceRenderer.ghostRenderer; },
+    get isGhostChallenge() { return isGhostChallenge; },
+    showResultsForTest() { if (session && session.world) showResults(session.world); },
+    openTrackSelect,
     startRace, goMenu, goGarage, get raceEntry() { return raceEntry; },
     get renderer() { return renderer; },
     scene,

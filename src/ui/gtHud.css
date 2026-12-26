@@ -447,49 +447,119 @@ body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
   #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 66px); }
 }
 
-/* --- 大廳幽靈車快速切換膠囊 --- */
-.lobby-bottom { flex-direction: column; align-items: flex-end; gap: 10px; }
-.ghost-quick-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
-  background: rgba(10, 14, 22, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  border-left: 2.5px solid #ffd266;
-  clip-path: var(--chamfer-sm);
+/* --- 大廳獨立「幽靈挑戰」模式按鈕（GT7 黑白銀＋冰青/金點綴） --- */
+.btn.ghost-mode-cta {
+  background: linear-gradient(135deg, rgba(16, 26, 36, 0.92), rgba(10, 14, 22, 0.96));
+  border: 1px solid rgba(92, 238, 255, 0.45);
+  border-left: 3px solid #ffd266;
   color: #f3f5f8;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.btn.ghost-mode-cta svg { width: 19px; height: 19px; color: #5ceeff; }
+.btn.ghost-mode-cta:hover {
+  border-color: #ffd266;
+  background: linear-gradient(135deg, rgba(22, 38, 52, 0.96), rgba(14, 20, 30, 0.98));
+  filter: brightness(1.08);
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .menu-cta {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .menu-cta .btn.cta-lg { grid-column: 1 / -1; }
+  .menu-cta .btn.garage-cta { grid-column: 1 / -1; min-height: 44px; }
+  .menu-cta .btn.ghost-mode-cta,
+  .menu-cta .btn.mp-cta { min-height: 48px; font-size: 15px; padding: 8px 10px; }
+}
+
+/* --- 幽靈挑戰：賽前 1v1 目標選擇列 --- */
+.ghost-target-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 4px;
+}
+.ghost-target-bar.hidden { display: none; }
+.gt-target-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 9px;
+  min-height: 44px;
+  background: rgba(10, 14, 22, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+  color: rgba(243, 245, 248, 0.78);
+  text-align: left;
   cursor: pointer;
-  transition: background .15s, border-color .15s, transform .1s, color .15s;
+  transition: background .15s, border-color .15s, color .15s;
 }
-.ghost-quick-pill svg { width: 15px; height: 15px; color: #5ceeff; flex: 0 0 15px; }
-.ghost-quick-pill:hover { background: rgba(255, 255, 255, 0.14); border-color: #ffffff; }
-.ghost-quick-pill:active { transform: scale(0.96); }
-.ghost-quick-pill.is-off { border-left-color: rgba(255, 255, 255, 0.25); color: rgba(243, 245, 248, 0.56); }
-.ghost-quick-pill.is-off svg { color: rgba(243, 245, 248, 0.45); }
+.gt-target-btn:hover { background: rgba(255, 255, 255, 0.10); color: #ffffff; }
+.gt-target-title {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.gt-target-sub {
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(243, 245, 248, 0.56);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.gt-target-btn.is-wr.active {
+  background: rgba(255, 210, 102, 0.16);
+  border-color: rgba(255, 210, 102, 0.88);
+  color: #ffd266;
+}
+.gt-target-btn.is-wr.active .gt-target-sub { color: #ffe7a8; }
+.gt-target-btn.is-pb.active {
+  background: rgba(92, 238, 255, 0.16);
+  border-color: rgba(92, 238, 255, 0.88);
+  color: #5ceeff;
+}
+.gt-target-btn.is-pb.active .gt-target-sub { color: #b8f7ff; }
+.gt-target-btn.is-both.active {
+  background: linear-gradient(135deg, rgba(255, 210, 102, 0.16), rgba(92, 238, 255, 0.16));
+  border-color: #f3f5f8;
+  color: #ffffff;
+}
+.gt-target-btn.is-both.active .gt-target-sub { color: #e2e8f0; }
 
+/* --- 幽靈挑戰 1v1 HUD 標記 --- */
+#hud .gt-strip .pos-card.is-ghost-mode {
+  border-left-color: #5ceeff;
+}
+#hud .gt-strip .pos-main #posNum.is-ghost-1v1 {
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  color: #f3f5f8;
+}
+#hud .gt-strip .pos-card.is-ghost-mode .pos-label b {
+  color: #5ceeff;
+}
+#hud .gt-strip .pos-card.is-ghost-mode .pos-label small {
+  color: #ffd266;
+}
 @media (max-width: 760px) and (orientation: portrait) {
-  .lobby-bottom { align-items: stretch; }
-  .ghost-quick-pill { align-self: flex-end; padding: 5px 11px; font-size: 11.5px; }
+  #hud .gt-strip .pos-main #posNum.is-ghost-1v1 { font-size: 19px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #hud .gt-strip .pos-main #posNum.is-ghost-1v1 { font-size: 19px; }
 }
 
-/* 選賽道頁右上角幽靈車切換鈕 */
-.ts-ghost { flex-direction: row; gap: 6px; min-height: 44px; }
-.ts-ghost svg { width: 18px; height: 18px; color: #5ceeff; }
-.ts-ghost.is-off svg { color: rgba(243, 245, 248, 0.45); }
-@media (max-width: 760px) and (orientation: portrait) {
-  .ts-ghost span { display: none; }
-  .ts-ghost { min-width: 44px; padding: 6px; }
-}
-
-/* --- 設定視窗分段切換鈕 --- */
+/* --- 設定視窗分段切換鈕（3 欄：單挑 WR / 單挑 PB / 雙幽靈） --- */
 .settings-seg {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   margin-top: 4px;
 }
@@ -536,4 +606,233 @@ body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
 .rr-ghost-badge.pb.first {
   background: rgba(92, 238, 255, 0.10);
   border-color: rgba(92, 238, 255, 0.42);
+}
+
+/* --- 1v1 幽靈對決結算卡片 --- */
+.ghost-duel-card {
+  margin: 4px 14px 8px;
+  padding: 12px 12px;
+  background: linear-gradient(135deg, rgba(16, 22, 32, 0.90), rgba(10, 13, 19, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+.ghost-duel-card.hidden { display: none; }
+.gdc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.gdc-side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.gdc-side.me { align-items: flex-start; }
+.gdc-side.ghost { align-items: flex-end; text-align: right; }
+.gdc-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(243, 245, 248, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.gdc-side.ghost.is-wr .gdc-lbl { color: #ffd266; }
+.gdc-side.ghost.is-pb .gdc-lbl { color: #5ceeff; }
+.gdc-time {
+  font-size: 24px;
+  font-weight: 900;
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: #ffffff;
+}
+.gdc-time.empty {
+  font-size: 14px;
+  font-style: normal;
+  color: rgba(243, 245, 248, 0.5);
+}
+.gdc-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+}
+.gdc-vs {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: rgba(243, 245, 248, 0.52);
+}
+.gdc-delta {
+  padding: 2px 9px;
+  border-radius: 2px;
+  font-size: 13px;
+  font-weight: 900;
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.gdc-delta.win {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.72);
+  color: #22c55e;
+}
+.gdc-delta.lose {
+  background: rgba(225, 29, 72, 0.16);
+  border-color: rgba(225, 29, 72, 0.72);
+  color: #e11d48;
+}
+.gdc-delta.set {
+  background: rgba(92, 238, 255, 0.16);
+  border-color: rgba(92, 238, 255, 0.65);
+  color: #5ceeff;
+  font-style: normal;
+  font-size: 11px;
+}
+.gdc-empty {
+  text-align: center;
+  font-size: 13px;
+  color: rgba(243, 245, 248, 0.68);
+  padding: 8px 0;
+}
+
+/* ======================================================================
+   結算畫面手機直式／橫式觸控按鈕修復（徹底防止裁切與點擊遮擋）
+   ====================================================================== */
+#results {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  z-index: 25 !important;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  pointer-events: auto;
+  overflow: hidden;
+}
+#results.hidden { display: none !important; pointer-events: none; }
+
+/* 結算畫面開啟時徹底隱藏並禁用觸控鍵盤與遊戲提示 */
+body:has(#results:not(.hidden)) #touch,
+body:has(#results:not(.hidden)) .push-hint,
+body:has(#results:not(.hidden)) .start-hint,
+body:has(#results:not(.hidden)) .perfect-banner {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.results-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 4px !important;
+  clip-path: none !important;
+  max-height: min(74dvh, calc(100dvh - var(--safe-t) - var(--safe-b) - 16px));
+}
+.results-panel > .results-head {
+  flex: 0 0 auto;
+}
+.results-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.results-panel > .results-actions {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 5;
+  background: rgba(9, 11, 15, 0.96);
+  border-top: 1px solid var(--line);
+  padding: 10px 12px;
+  gap: 8px;
+}
+.results-panel > .results-actions .btn {
+  min-height: 46px;
+  touch-action: manipulation;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+.results-panel .table-wrap {
+  min-height: 0 !important;
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  #results {
+    justify-content: flex-end;
+    align-items: center;
+    padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 2px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + 2px);
+  }
+  .results-panel {
+    width: 100%;
+    max-height: min(78dvh, calc(100dvh - var(--safe-t) - var(--safe-b) - 16px)) !important;
+  }
+  .results-panel > .results-head { padding: 9px 12px 6px; gap: 8px; }
+  .results-head h2 { font-size: 17px; }
+  .results-head .res-medal { width: 34px; height: 34px; }
+  .results-head .res-medal svg { width: 18px; height: 18px; }
+  .results-head .reward-badge { padding: 5px 10px; font-size: 13px; }
+  .results-scroll .reward-chips { padding: 0 12px 6px; gap: 5px; }
+  .results-scroll .res-records { margin: 4px 12px 6px; padding: 6px 9px; font-size: 11.5px; }
+  .ghost-duel-card { margin: 4px 12px 6px; padding: 10px 10px; }
+  .gdc-time { font-size: 20px; }
+  .gdc-delta { font-size: 12px; padding: 2px 7px; }
+  .results-panel > .results-actions { padding: 9px 10px; gap: 6px; }
+  .results-panel > .results-actions .btn { min-height: 46px; font-size: 14px; padding: 8px 6px; }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .results-panel {
+    height: 100%;
+    max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px) !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head  table"
+      "chips table"
+      "recs  table"
+      "recs  actions";
+    align-content: stretch;
+  }
+  .results-scroll {
+    display: contents;
+  }
+  .results-scroll > .reward-chips { grid-area: chips; padding: 0 12px 6px; }
+  .results-scroll > .res-records {
+    grid-area: recs;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    margin: 0 12px 8px;
+    padding: 6px 9px;
+    font-size: 11.5px;
+  }
+  .results-scroll > .table-wrap {
+    grid-area: table;
+    min-height: 0;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .results-scroll > .ghost-duel-card {
+    grid-area: table;
+    margin: 10px;
+    align-self: center;
+  }
+  .results-panel > .results-actions {
+    grid-area: actions;
+    border-left: 1px solid var(--line);
+    padding: 8px 10px;
+  }
+  .results-panel > .results-actions .btn { min-height: 44px; }
 }
