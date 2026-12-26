@@ -1,3 +1,6 @@
+import { PETS } from './pets.js';
+export { PETS };
+
 // 椅子種類、人物與改裝選項（模擬層只關心操控參數；外觀與進度不影響速度或物理公平性）
 
 export const CHAIR_TYPES = {
@@ -165,6 +168,7 @@ export const UNLOCK_GROUPS = {
   seatPads: SEAT_PADS,
   victoryPoses: VICTORY_POSES,
   titles: TITLES,
+  pets: PETS,
 };
 
 // custom 欄位對應的解鎖群組
@@ -175,6 +179,7 @@ export const CUSTOM_TO_GROUP = {
   seatPad: 'seatPads',
   victoryPose: 'victoryPoses',
   title: 'titles',
+  pet: 'pets',
 };
 
 export const DEFAULT_CUSTOM = {
@@ -194,6 +199,7 @@ export const DEFAULT_CUSTOM = {
   helmetColor: '#24272c',
   victoryPose: 'nod',
   title: 'rookie',
+  pet: 'none',
   // 椅背方向：true＝椅背在前（目前模式，預設）；false＝椅背在後（正向乘坐）
   backrestFront: true,
 };
@@ -211,6 +217,7 @@ export function sanitizeCustom(c) {
   if (!SEAT_PADS[out.seatPad]) out.seatPad = DEFAULT_CUSTOM.seatPad;
   if (!VICTORY_POSES[out.victoryPose]) out.victoryPose = DEFAULT_CUSTOM.victoryPose;
   if (!TITLES[out.title]) out.title = DEFAULT_CUSTOM.title;
+  if (!PETS[out.pet]) out.pet = DEFAULT_CUSTOM.pet;
   const ri = Number(out.riderIndex);
   out.riderIndex = Number.isInteger(ri) && RIDERS[ri] ? ri : DEFAULT_CUSTOM.riderIndex;
   if (!HEX_RE.test(out.color)) out.color = DEFAULT_CUSTOM.color;
@@ -237,7 +244,10 @@ export function defaultProgress() {
     parts: 0,
     unlocked: starterUnlocked(),
     racesFinished: 0,
+    podiums: 0,
     wins: 0,
+    nitroUses: 0,
+    timeTrialsFinished: 0,
     clearedTracks: [],
   };
 }
@@ -256,9 +266,12 @@ export function sanitizeProgress(raw) {
     unlocked[gk] = Array.from(set);
   }
   const racesFinished = Math.max(0, Math.floor(Number(src.racesFinished) || 0));
+  const podiums = Math.max(0, Math.floor(Number(src.podiums) || 0));
   const wins = Math.max(0, Math.floor(Number(src.wins) || 0));
+  const nitroUses = Math.max(0, Math.floor(Number(src.nitroUses) || 0));
+  const timeTrialsFinished = Math.max(0, Math.floor(Number(src.timeTrialsFinished) || 0));
   const clearedTracks = Array.isArray(src.clearedTracks) ? [...new Set(src.clearedTracks.filter((x) => typeof x === 'string'))] : [];
-  return { parts, unlocked, racesFinished, wins, clearedTracks };
+  return { parts, unlocked, racesFinished, podiums, wins, nitroUses, timeTrialsFinished, clearedTracks };
 }
 
 export function isUnlocked(progress, group, id) {

@@ -799,10 +799,11 @@ body:has(#results:not(.hidden)) .perfect-banner {
     max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px) !important;
     display: grid !important;
     grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "head  table"
       "chips table"
+      "pet   table"
       "recs  table"
       "recs  actions";
     align-content: stretch;
@@ -811,6 +812,7 @@ body:has(#results:not(.hidden)) .perfect-banner {
     display: contents;
   }
   .results-scroll > .reward-chips { grid-area: chips; padding: 0 12px 6px; }
+  .results-scroll > .pet-unlock-banner { grid-area: pet; margin: 0 12px 6px; padding: 6px 8px; }
   .results-scroll > .res-records {
     grid-area: recs;
     min-height: 0;

@@ -412,7 +412,7 @@ body.playing .vignette { opacity: 0.25; }
 .garage-grab { display: none; }
 
 .garage-tabs {
-  display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px;
   padding: 8px 8px 7px;
   background: rgba(255,255,255,0.025);
   border-bottom: 1px solid var(--line);
@@ -2864,4 +2864,80 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
 }
 @media (max-height: 540px) and (orientation: landscape) {
   .ts-panel .track-shot .track-svg { top: auto; bottom: 3px; transform: none; width: 27%; right: 4px; }
+}
+
+
+/* ========== 飛寵系統（辦公室／科技趣味，純外觀） ========== */
+.pet-grid { display: flex; flex-direction: column; gap: 7px; }
+.pet-card {
+  width: 100%; display: flex; flex-direction: column; gap: 7px;
+  padding: 9px 10px; border-radius: 6px; text-align: left;
+  background: var(--card); border: 1px solid var(--gt-hairline);
+  color: var(--text); cursor: pointer;
+  transition: border-color .18s var(--gt-ease), background .18s var(--gt-ease), transform .1s;
+}
+.pet-card:hover { background: var(--card-hover); border-color: var(--line-bright); }
+.pet-card:active { transform: scale(0.985); }
+.pet-card.selected {
+  background: rgba(255,255,255,0.09);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--race-red);
+}
+.pet-card.previewing {
+  background: rgba(92,238,255,0.07);
+  border-color: var(--cyan);
+  box-shadow: inset 3px 0 0 var(--cyan);
+}
+.pet-card.locked:not(.previewing) { border-style: dashed; background: rgba(255,255,255,0.025); }
+.pet-card.affordable:not(.previewing) { border-color: rgba(255,255,255,0.42); }
+.pet-card-top { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 9px; }
+.pet-card-ico {
+  width: 36px; height: 36px; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.14);
+  flex-shrink: 0;
+}
+.pet-card-ico svg { width: 21px; height: 21px; }
+.pet-card-head { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pet-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pet-name { font-size: 13.5px; font-weight: 800; letter-spacing: 0.02em; }
+.pet-trait-badge {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  padding: 1px 6px; border-radius: 2px;
+  border: 1px solid rgba(255,255,255,0.22);
+  background: rgba(0,0,0,0.28);
+  white-space: nowrap;
+}
+.pet-desc { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.pet-meta-col { display: flex; align-items: center; justify-content: flex-end; flex-shrink: 0; }
+.pet-milestone { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.06); }
+.pet-ms-row { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); }
+.pet-ms-row b { color: var(--text); font-variant-numeric: tabular-nums; }
+.pet-ms-bar { height: 4px; border-radius: 99px; background: rgba(255,255,255,0.10); overflow: hidden; }
+.pet-ms-bar > i { display: block; height: 100%; border-radius: 99px; transition: width .25s var(--gt-ease); }
+
+/* 結算新飛寵解鎖提示條 */
+.pet-unlock-banner {
+  margin: 0 14px 8px; padding: 9px 11px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(225,59,59,0.22), rgba(255,255,255,0.06));
+  border: 1px solid rgba(255,255,255,0.24);
+  border-left: 3px solid var(--race-red);
+}
+.pet-unlock-banner.hidden { display: none; }
+.pub-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.pub-ico {
+  width: 30px; height: 30px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(225,59,59,0.22); color: #ffd766; flex-shrink: 0;
+}
+.pub-ico svg { width: 18px; height: 18px; }
+.pub-title { font-size: 12.5px; font-weight: 900; letter-spacing: 0.06em; color: #fff; }
+.pub-sub { font-size: 11px; color: rgba(255,255,255,0.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pet-unlock-banner .btn { flex-shrink: 0; }
+@media (max-width: 640px) {
+  .pet-unlock-banner { margin: 0 12px 6px; padding: 8px 9px; }
+  .pet-card-top { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 7px; }
+  .pet-card-ico { width: 32px; height: 32px; }
 }

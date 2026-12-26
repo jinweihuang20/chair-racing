@@ -8,6 +8,7 @@ import { applyVictoryPose } from './victoryPoses.js';
 import { SkidMarks } from './skidMarks.js';
 import { NitroFx } from './nitroFx.js';
 import { GhostRenderer } from './ghostRenderer.js';
+import { PetFleet } from './petFollower.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
@@ -205,6 +206,7 @@ export class RaceRenderer {
     this.nitroFx = new NitroFx(scene);
     this.ghostRenderer = new GhostRenderer(scene);
     this.ghostActive = false;
+    this.petFleet = new PetFleet(scene);
     this.boostFx = 0;
   }
 
@@ -320,6 +322,7 @@ export class RaceRenderer {
     // 新的一場比賽：清掉上一場留下的甩尾胎痕
     this.skidMarks.reset(world.track);
     this.nitroFx.clear();
+    this.petFleet.ensure(this.views);
     this.camInit = false;
     this.camFollowInit = false;
   }
@@ -457,6 +460,7 @@ export class RaceRenderer {
     this.nitroFx.clear();
     this.ghostRenderer.clear();
     this.ghostActive = false;
+    this.petFleet.clear();
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -674,6 +678,7 @@ export class RaceRenderer {
     // 甩尾胎痕：比賽進行中依各椅漂移狀態記錄；結算畫面只保留既有胎痕
     this.skidMarks.update(this.views, states, mode === 'race' && this.world.phase === 'racing');
     this.nitroFx.update(this.views, this.time);
+    this.petFleet.update(dt, mode === 'results' ? this.victoryTime : this.time, this.views, states, mode, localIdx);
 
     // 幽靈車（純視覺渲染層，零碰撞；倒數時停在起跑線 t=0，比賽開始後依 world.time 同步）
     const pvGhost = this.views[localIdx];

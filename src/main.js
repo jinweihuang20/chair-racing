@@ -5,7 +5,7 @@ import { TRACKS, Track, isOpenTrack, normalizeDirection } from './sim/track.js';
 import { RaceWorld, NITRO } from './sim/world.js';
 import {
   CHAIR_TYPES, WHEEL_OPTIONS, MATERIALS, RIDERS,
-  ACCESSORIES, HELMETS, BACK_STYLES, SEAT_PADS, VICTORY_POSES, TITLES,
+  ACCESSORIES, HELMETS, BACK_STYLES, SEAT_PADS, VICTORY_POSES, TITLES, PETS,
   COLOR_PRESETS, ACCENT_PRESETS, SHIRT_PRESETS, PANTS_PRESETS, SHOES_PRESETS, HELMET_PRESETS,
   DEFAULT_CUSTOM, CUSTOM_TO_GROUP, UNLOCK_GROUPS,
   sanitizeProgress, sanitizeEquipped, defaultProgress,
@@ -16,12 +16,14 @@ import { Controls } from './input/controls.js';
 import { RaceRenderer } from './render/raceRenderer.js';
 import { StudioShowroom } from './render/studioShowroom.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
+import { ShowroomPet } from './render/petFollower.js';
+import { getPetMilestone, checkPetMilestoneUnlocks, isPetUnlocked, UNLOCKABLE_PETS } from './sim/pets.js';
 import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
 import { preloadAllAssets, ALL_TRACK_IDS } from './render/assets.js';
 import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
 import {
-  ICONS, CHAIR_ICON_MAP, TRACK_ENV_LABEL, LOADING_TIPS, buildTrackSvg,
+  ICONS, CHAIR_ICON_MAP, PET_ICON_MAP, TRACK_ENV_LABEL, LOADING_TIPS, buildTrackSvg,
 } from './ui/icons.js';
 import { validatePlayerId } from './sim/playerId.js';
 import { MultiplayerClient } from './net/MultiplayerClient.js';
@@ -79,6 +81,10 @@ function persist() {
   } catch (e) { /* 無痕模式等 */ }
 }
 const save = loadSave();
+{
+  const preUnlocked = checkPetMilestoneUnlocks(save.progress);
+  if (preUnlocked.length) persist();
+}
 
 // 版本號由 vite.config.js 在建置時注入（v0.1.<提交數>），用來確認線上版本是否已更新。
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
@@ -308,6 +314,7 @@ app.innerHTML = `
       </div>
       <div class="results-scroll" id="resultsScroll">
         <div class="reward-chips" id="resultsRewardBreakdown"></div>
+        <div class="pet-unlock-banner hidden" id="resultsPetUnlock"></div>
         <div class="ghost-duel-card hidden" id="resultsGhostDuel"></div>
         <div class="res-records" id="resultsRecords"></div>
         <div class="table-wrap" id="resultsTableWrap">
@@ -439,6 +446,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
 const raceRenderer = new RaceRenderer(renderer, scene, camera);
 const studio = new StudioShowroom(scene, renderer, camera);
+const showroomPet = new ShowroomPet(scene);
 let studioEnvRT = null;
 raceRenderer.baseFov = 62;
 
@@ -781,6 +789,7 @@ function tabHasAffordable(tabId) {
   if (tabId === 'look') return canAffordInGroup('helmets');
   if (tabId === 'gear') return canAffordInGroup('backStyles') || canAffordInGroup('seatPads') || canAffordInGroup('accessories');
   if (tabId === 'pose') return canAffordInGroup('victoryPoses') || canAffordInGroup('titles');
+  if (tabId === 'pet') return canAffordInGroup('pets');
   return false;
 }
 
@@ -802,6 +811,7 @@ function resolvedCamMode() {
   if (garageTab === 'look') return 'head';
   if (garageTab === 'gear') return 'rear';
   if (garageTab === 'pose') return 'pose';
+  if (garageTab === 'pet') return 'pet';
   return 'full';
 }
 
@@ -814,6 +824,7 @@ function currentOrbitAngle() {
   if (isGarage && camMode === 'head') { angleCenter = Math.PI * 0.86; sweep = 0.52; }
   else if (isGarage && camMode === 'rear') { angleCenter = Math.PI * 0.32; sweep = 0.88; }
   else if (isGarage && camMode === 'pose') { angleCenter = Math.PI * 0.88; sweep = 0.45; }
+  else if (isGarage && camMode === 'pet') { angleCenter = Math.PI * 0.82; sweep = 0.24; }
   return angleCenter + Math.sin(orbit) * sweep;
 }
 
@@ -850,6 +861,10 @@ function poseShowScene() {
     radius = portrait ? 3.25 : 2.48;
     height = portrait ? 1.36 : 1.3;
     targetY = portrait ? -0.14 : 0.78;
+  } else if (camMode === 'pet') {
+    radius = portrait ? 3.45 : 2.85;
+    height = portrait ? 1.48 : 1.36;
+    targetY = portrait ? -0.05 : 0.92;
   } else if (isGarage && portrait) {
     radius = 3.2;
     height = 1.35;
@@ -1497,7 +1512,8 @@ const GARAGE_TABS = [
   { id: 'look', label: '外觀', icon: ICONS.helmet },
   { id: 'chair', label: '椅子', icon: ICONS.chair },
   { id: 'gear', label: '裝備', icon: ICONS.gear },
-  { id: 'pose', label: '姿勢稱號', icon: ICONS.pose },
+  { id: 'pet', label: '飛寵', icon: ICONS.pet },
+  { id: 'pose', label: '姿勢', icon: ICONS.pose },
 ];
 
 const CHAIR_ARCHETYPE = {
@@ -1614,6 +1630,7 @@ function renderUnlockBar() {
   const have = save.progress.parts;
   const canBuy = have >= item.cost;
   const pct = Math.min(100, Math.round((have / Math.max(1, item.cost)) * 100));
+  const petMs = previewLock.group === 'pets' ? getPetMilestone(item, save.progress) : null;
 
   chip.classList.remove('hidden');
   $('previewChipText').textContent = `預覽中：${item.name}`;
@@ -1623,10 +1640,10 @@ function renderUnlockBar() {
     <div class="unlock-top">
       <div class="unlock-info">
         <b>${ICONS.lock}${item.name}</b>
-        <span>${item.desc ? item.desc + '・' : ''}需要 ${item.cost} 零件（目前 ${have}${canBuy ? '' : '，還差 ' + (item.cost - have)}）</span>
+        <span>${petMs ? `達成「${petMs.label}」(${petMs.progressText}) 免費解鎖，或花費 ${item.cost} 零件（目前 ${have}）` : `${item.desc ? item.desc + '・' : ''}需要 ${item.cost} 零件（目前 ${have}${canBuy ? '' : '，還差 ' + (item.cost - have)}）`}</span>
       </div>
     </div>
-    ${canBuy ? '' : `<div class="unlock-meter"><i style="width:${pct}%"></i></div>`}
+    ${canBuy ? '' : `<div class="unlock-meter"><i style="width:${petMs ? Math.max(pct, petMs.pct) : pct}%"></i></div>`}
     <div class="unlock-btns">
       <button class="btn ghost small" id="btnCancelPreview" type="button">取消預覽</button>
       <button class="btn small ${canBuy ? 'primary' : ''}" id="btnUnlockNow" type="button" ${canBuy ? '' : 'disabled'}>
@@ -1914,6 +1931,64 @@ function renderGarage() {
     note.className = 'info-strip muted';
     note.textContent = '椅背、座墊與所有配件皆為純外觀改裝，不會影響極速或踩地推力。';
     body.appendChild(note);
+  } else if (garageTab === 'pet') {
+    const ownedCount = UNLOCKABLE_PETS.filter((p) => isPetUnlocked(save.progress, p.id)).length;
+    const secP = makeSection('辦公室飛寵', `已解鎖 ${ownedCount}/${UNLOCKABLE_PETS.length}・純外觀無加成`);
+    const gridP = document.createElement('div');
+    gridP.className = 'pet-grid';
+    for (const o of Object.values(PETS)) {
+      const unlocked = isPetUnlocked(save.progress, o.id);
+      const isPrev = previewLock && previewLock.customKey === 'pet' && previewLock.id === o.id;
+      const isEq = save.custom.pet === o.id && !isPrev;
+      const canBuy = !unlocked && save.progress.parts >= o.cost;
+      const ms = getPetMilestone(o, save.progress);
+
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pet-card'
+        + (isEq ? ' selected' : '')
+        + (isPrev ? ' previewing' : '')
+        + (unlocked ? '' : ' locked')
+        + (canBuy ? ' affordable' : '');
+
+      let metaHtml = '';
+      if (isPrev) metaHtml = `<span class="item-meta preview">${ICONS.lock}預覽中</span>`;
+      else if (isEq) metaHtml = `<span class="item-meta equipped">${ICONS.check}已裝備</span>`;
+      else if (unlocked) metaHtml = `<span class="item-meta">已擁有</span>`;
+      else if (canBuy) metaHtml = `<span class="item-meta can-buy">${ICONS.parts}${o.cost} 可購買</span>`;
+      else metaHtml = `<span class="item-meta short">${ICONS.lock}${o.cost} 零件</span>`;
+
+      const msHtml = !unlocked && ms
+        ? `<div class="pet-milestone">
+            <div class="pet-ms-row"><span>免費條件：${ms.label}</span><b>${ms.progressText}</b></div>
+            <div class="pet-ms-bar"><i style="width:${ms.pct}%;background:${o.accent}"></i></div>
+          </div>`
+        : '';
+
+      b.innerHTML = `
+        <div class="pet-card-top">
+          <div class="pet-card-ico" style="color:${o.accent};border-color:${o.accent}44">${PET_ICON_MAP[o.id] || ICONS.pet}</div>
+          <div class="pet-card-head">
+            <div class="pet-name-row">
+              <span class="pet-name">${o.name}</span>
+              ${o.id !== 'none' ? `<span class="pet-trait-badge" style="color:${o.accent};border-color:${o.accent}55">${o.trait}</span>` : ''}
+            </div>
+            <div class="pet-desc">${o.desc}</div>
+          </div>
+          <div class="pet-meta-col">${metaHtml}</div>
+        </div>
+        ${msHtml}
+      `;
+      b.onclick = () => pickCosmetic('pet', o, unlocked);
+      gridP.appendChild(b);
+    }
+    secP.appendChild(gridP);
+    body.appendChild(secP);
+
+    const note = document.createElement('div');
+    note.className = 'info-strip muted';
+    note.textContent = '點擊未解鎖飛寵可在左側舞台即時預覽；所有飛寵皆為純外觀與專屬粒子特效，零速度加成，紀錄挑戰完全公平。';
+    body.appendChild(note);
   } else if (garageTab === 'pose') {
     const secV = makeSection('勝利姿勢', '即時預覽');
     const gridV = document.createElement('div');
@@ -1988,9 +2063,11 @@ function onCustomChanged(resetPose = false) {
 
 function rebuildShowChair() {
   if (showChair) { scene.remove(showChair); disposeObject(showChair); }
-  showChair = buildChair(effectiveCustom());
+  const ec = effectiveCustom();
+  showChair = buildChair(ec);
   scene.add(showChair);
   placeShowChair();
+  showroomPet.setPet(ec.pet);
 }
 let showTrack = null;
 // 展示台台面在 y = 0；把椅子抬到滾輪最低點剛好貼齊台面（不懸空、不陷入）
@@ -3254,12 +3331,21 @@ function showResults(world) {
     local.bestFinish = entry.finish[lapsKey] || null;
   }
 
+  const isDuelRace = isGhostChallenge && !isMultiplayerRace;
   const isFirstClear = !save.progress.clearedTracks.includes(trackKey);
-  if (isFirstClear) save.progress.clearedTracks.push(trackKey);
-  save.progress.racesFinished += 1;
-  if (p.position === 1) save.progress.wins += 1;
+  if (isFirstClear && completed) save.progress.clearedTracks.push(trackKey);
+  if (completed) {
+    save.progress.racesFinished += 1;
+    if (isDuelRace) {
+      save.progress.timeTrialsFinished = (save.progress.timeTrialsFinished || 0) + 1;
+    } else {
+      if (p.position <= 3) save.progress.podiums = (save.progress.podiums || 0) + 1;
+      if (p.position === 1) save.progress.wins += 1;
+    }
+  }
+  const newlyUnlockedPets = checkPetMilestoneUnlocks(save.progress);
 
-  const reward = calcRaceReward({ position: p.position, isNewBest, isFirstTrackClear: isFirstClear });
+  const reward = calcRaceReward({ position: p.position, isNewBest, isFirstTrackClear: isFirstClear && completed });
   save.progress.parts += reward.total;
   persist();
   updateMenuBadge();
@@ -3271,6 +3357,26 @@ function showResults(world) {
   $('resultsRewardBreakdown').innerHTML = reward.lines
     .map((l) => `<span class="r-chip">${l.label} +${l.amount}</span>`)
     .join('') + `<span class="r-chip total">累計 ${save.progress.parts} 零件</span>`;
+
+  const petBanner = $('resultsPetUnlock');
+  if (petBanner) {
+    if (newlyUnlockedPets.length) {
+      const names = newlyUnlockedPets.map((pt) => `<b>${esc(pt.name)}</b>`).join('、');
+      petBanner.classList.remove('hidden');
+      petBanner.innerHTML = `
+        <div class="pub-left">
+          <span class="pub-ico">${ICONS.pet}</span>
+          <div><div class="pub-title">解鎖新飛寵！</div><div class="pub-sub">${names}（純外觀特效）</div></div>
+        </div>
+        ${isMultiplayerRace ? '' : '<button type="button" class="btn small primary" id="btnEquipNewPet">前往裝備</button>'}
+      `;
+      const btnEquip = $('btnEquipNewPet');
+      if (btnEquip) btnEquip.onclick = () => { garageTab = 'pet'; goGarage(); };
+    } else {
+      petBanner.classList.add('hidden');
+      petBanner.innerHTML = '';
+    }
+  }
 
   const duelEl = $('resultsGhostDuel');
   const tblWrap = $('resultsTableWrap');
@@ -3447,6 +3553,7 @@ function frame(now) {
   if (preparing) return;
 
   if (state === 'mpLobby' && lobbyGroup) {
+    showroomPet.setVisible(false);
     showAngle += dt * 0.4;
     poseLobbyScene();
     renderer.render(scene, camera);
@@ -3470,9 +3577,15 @@ function frame(now) {
       }
       pos.needsUpdate = true;
     }
+    showroomPet.update(dt, now * 0.001, showChair, {
+      camPos: camera.position,
+      isPetTab: state === 'garage' && garageTab === 'pet',
+      visible: showChair.visible,
+    });
     renderer.render(scene, camera);
     return;
   }
+  showroomPet.setVisible(false);
 
   if (session && (state === 'race' || state === 'pause' || state === 'results')) {
     const world = session.world;
@@ -3492,6 +3605,9 @@ function frame(now) {
       const frameEvents = session.drainEvents();
       gameAudio.handleEvents(frameEvents, world, activeLocalPlayerId);
       for (const e of frameEvents) {
+        if (e.type === 'nitro' && e.id === activeLocalPlayerId) {
+          save.progress.nitroUses = (save.progress.nitroUses || 0) + 1;
+        }
         if ((e.type === 'collision' && (e.a === activeLocalPlayerId || e.b === activeLocalPlayerId)) || (e.type === 'wall' && e.id === activeLocalPlayerId)) {
           if (e.impulse > 2) raceRenderer.addShake(Math.min(0.4, e.impulse * 0.04));
         }

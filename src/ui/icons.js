@@ -48,7 +48,25 @@ export const ICONS = {
   edit: svg('<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l4 4"/>'),
   bot: svg('<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5"/>'),
   logout: svg('<path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10"/><path d="M15 8l4 4-4 4M9 12h10"/>'),
+  pet: svg('<path d="M12 3l1.7 4.5L18 9l-4.3 1.5L12 15l-1.7-4.5L6 9l4.3-1.5L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/><path d="M5.5 16l.6 1.4L7.5 18l-1.4.6L5.5 20l-.6-1.4L3.5 18l1.4-.6L5.5 16z"/>'),
+  petNone: svg('<circle cx="12" cy="12" r="7"/><path d="M7 17L17 7"/>'),
+  petPlane: svg('<path d="M3 11.5L21 4l-7.5 17-3-6.5L3 11.5z"/><path d="M10.5 14.5L21 4"/>'),
+  petCoffee: svg('<path d="M6 9h9v6a4 4 0 0 1-4 4h-1a4 4 0 0 1-4-4V9z"/><path d="M15 10.5h2a2 2 0 0 1 0 4h-2"/><path d="M8.5 5.5c0-1 .8-1.5.8-2.5M12 5.5c0-1 .8-1.5.8-2.5"/>'),
+  petDrone: svg('<circle cx="6.5" cy="6.5" r="2.8"/><circle cx="17.5" cy="6.5" r="2.8"/><circle cx="6.5" cy="17.5" r="2.8"/><circle cx="17.5" cy="17.5" r="2.8"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2"/><path d="M8.5 8.5l1.5 1.5M15.5 8.5L14 10M8.5 15.5L10 14M15.5 15.5L14 14"/>'),
+  petExtinguisher: svg('<rect x="8.5" y="8" width="7" height="12" rx="3"/><path d="M12 8V5.5M9.5 5.5h5M15.5 6.5l3.5 1.8v2.4M10.5 12h3"/>'),
+  petBot: svg('<rect x="4.5" y="7" width="15" height="11" rx="2.5"/><path d="M9 4l2 3M15 4l-2 3"/><circle cx="9.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12" r="1" fill="currentColor" stroke="none"/><path d="M9.5 15c1 .9 4 .9 5 0"/>'),
+  petStapler: svg('<path d="M4 17h16v2H4z"/><path d="M5 17l13-7.5 1.6 2.8L8.2 17"/><path d="M14 12.2l1.2 2"/>'),
   dice: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.2" fill="currentColor" stroke="none"/>'),
+};
+
+export const PET_ICON_MAP = {
+  none: ICONS.petNone,
+  paper_plane: ICONS.petPlane,
+  coffee_cup: ICONS.petCoffee,
+  mini_drone: ICONS.petDrone,
+  mini_extinguisher: ICONS.petExtinguisher,
+  desk_bot: ICONS.petBot,
+  gold_stapler: ICONS.petStapler,
 };
 
 export const CHAIR_ICON_MAP = {
