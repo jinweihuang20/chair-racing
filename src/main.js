@@ -1225,6 +1225,46 @@ async function renderRecordsModal() {
   });
 }
 
+// 賽道實景縮圖：與音效相同使用 BASE_URL 相對路徑，GitHub Pages 子路徑 /chair-racing/ 也能正確載入
+const TRACK_IMG_BASE = import.meta.env.BASE_URL || './';
+function trackPreviewSrc(trackId) {
+  const file = isOpenTrack(trackId)
+    ? `${trackId}-${localDirection() === 'reverse' ? 'reverse' : 'forward'}.webp`
+    : `${trackId}.webp`;
+  return `${TRACK_IMG_BASE}img/tracks/${file}`;
+}
+
+// 桌機／高螢幕：右側「目前賽道」上方的 GT Circuit Experience 風格大預覽
+function renderTrackHero() {
+  const actions = document.querySelector('#trackSelectScreen .ts-actions');
+  if (!actions) return;
+  let hero = $('trackHero');
+  if (!hero) {
+    hero = document.createElement('div');
+    hero.id = 'trackHero';
+    hero.className = 'ts-hero';
+    hero.setAttribute('aria-hidden', 'true');
+    actions.insertBefore(hero, actions.firstChild);
+  }
+  const t = TRACKS[save.trackId];
+  const reverse = !!t.open && localDirection() === 'reverse';
+  const cleared = save.progress.clearedTracks.includes(t.id);
+  hero.innerHTML = `
+    <img class="track-photo" src="${trackPreviewSrc(t.id)}" alt="" draggable="false" decoding="async">
+    <span class="track-shot-scrim" aria-hidden="true"></span>
+    <div class="ts-hero-top">
+      <span class="ts-hero-kicker">CIRCUIT</span>
+      <span class="track-laps">${t.open ? (reverse ? '單程・反向' : '單程・正向') : `${t.laps} 圈`}</span>
+    </div>
+    ${buildTrackSvg(t.points, { active: true, open: !!t.open, reverse })}
+    <div class="ts-hero-caption">
+      <span class="ts-hero-env">${esc(TRACK_ENV_LABEL[t.id] || '')}${cleared ? '・已通關' : '・首通 +30'}</span>
+      <span class="ts-hero-name">${esc(t.name)}</span>
+      <span class="ts-hero-rec">${cardRecordHtml(t.id)}</span>
+    </div>
+  `;
+}
+
 function renderTrackSelect() {
   const box = $('trackSelect');
   box.innerHTML = '';
@@ -1234,17 +1274,22 @@ function renderTrackSelect() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'track-card' + (selected ? ' selected' : '');
+    const reverseCard = !!t.open && localDirection() === 'reverse';
     b.innerHTML = `
-      <div class="track-card-top">
-        <span class="${cleared ? 'track-cleared' : 'track-bonus'}">${cleared ? '已通' : '首通 +30'}</span>
-        <span class="track-laps">${t.open ? '單程' : `${t.laps} 圈`}</span>
-      </div>
-      ${buildTrackSvg(t.points, { active: selected, open: !!t.open, reverse: !!t.open && save.direction === 'reverse' })}
-      <div class="track-row">
-        <span class="track-name">${t.name}</span>
+      <div class="track-shot">
+        <img class="track-photo" src="${trackPreviewSrc(t.id)}" alt="" draggable="false" decoding="async">
+        <span class="track-shot-scrim" aria-hidden="true"></span>
+        <div class="track-card-top">
+          <span class="${cleared ? 'track-cleared' : 'track-bonus'}">${cleared ? '已通' : '首通 +30'}</span>
+          <span class="track-laps">${t.open ? (reverseCard ? '單程・反向' : '單程・正向') : `${t.laps} 圈`}</span>
+        </div>
+        ${buildTrackSvg(t.points, { active: selected, open: !!t.open, reverse: reverseCard })}
+        <div class="track-shot-caption">
+          <span class="track-name">${t.name}</span>
+          <span class="track-env">${TRACK_ENV_LABEL[t.id] || ''}</span>
+        </div>
       </div>
       <div class="track-sub">
-        <span class="track-env">${TRACK_ENV_LABEL[t.id] || ''}</span>
         <span class="track-best">${cardRecordHtml(t.id)}</span>
       </div>
       <div class="track-rec-m">${cardRecordHtml(t.id)}</div>
@@ -1271,6 +1316,7 @@ function renderTrackSelect() {
     summary.innerHTML = `<span class="ts-selected-label">目前賽道</span><span class="ts-selected-name">${esc(t.name)}${dirText}</span><span class="ts-selected-laps">${t.open ? '單程' : `${t.laps} 圈`}</span>`;
   }
   renderDirectionChoice();
+  renderTrackHero();
   updateMenuBadge();
 }
 

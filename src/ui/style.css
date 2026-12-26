@@ -2502,3 +2502,366 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
   .lobby-bottom .menu-cta .btn { min-height: 40px; }
   .lobby-bottom .btn.cta-lg { min-height: 44px; font-size: 16px; }
 }
+
+/* ========== 賽道實景縮圖＋路線 SVG 疊加（GT Circuit Experience 風格） ========== */
+.ts-panel .track-card {
+  padding: 0; gap: 0;
+  background: #0d1016;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 4px;
+  transition: border-color .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s cubic-bezier(.2,.8,.2,1), transform .1s;
+}
+.ts-panel .track-card:hover { border-color: rgba(255,255,255,0.34); background: #0d1016; }
+.track-shot {
+  position: relative; display: block; width: 100%; aspect-ratio: 16 / 9;
+  overflow: hidden; background: #0b0e13;
+}
+.track-photo {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center;
+  transition: transform .45s cubic-bezier(.2,.8,.2,1), filter .3s ease;
+  filter: saturate(0.92) brightness(0.92);
+}
+.track-card:hover .track-photo { transform: scale(1.035); }
+.track-card.selected .track-photo { filter: saturate(1) brightness(1); }
+.track-shot-scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(5,7,11,0.55) 0%, rgba(5,7,11,0.08) 34%, rgba(5,7,11,0.12) 52%, rgba(5,7,11,0.86) 100%),
+    linear-gradient(90deg, rgba(5,7,11,0.35) 0%, rgba(5,7,11,0) 45%);
+}
+.track-shot .track-card-top {
+  position: absolute; left: 7px; right: 7px; top: 6px; z-index: 2; min-height: 0;
+}
+.track-shot .track-laps {
+  padding: 1px 6px; border-radius: 2px;
+  background: rgba(6,8,12,0.62); border: 1px solid rgba(255,255,255,0.18);
+  color: #f3f5f8; font-size: 10px; font-weight: 800; letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.track-shot .track-bonus {
+  background: rgba(6,8,12,0.62); border-color: rgba(255,255,255,0.28); color: #f3f5f8;
+  border-left: 2px solid var(--race-red); border-radius: 2px;
+}
+.track-shot .track-cleared {
+  padding: 1px 6px; border-radius: 2px;
+  background: rgba(6,8,12,0.62); border: 1px solid rgba(255,255,255,0.18);
+  color: #d7f5e3;
+}
+.ts-panel .track-shot .track-svg {
+  position: absolute; right: 5px; top: 24px; z-index: 2;
+  width: 40%; height: auto; aspect-ratio: 120 / 64;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.9)) drop-shadow(0 0 6px rgba(0,0,0,0.55));
+  pointer-events: none;
+}
+.track-shot-caption {
+  position: absolute; left: 8px; right: 8px; bottom: 6px; z-index: 2;
+  display: flex; flex-direction: column; gap: 0; min-width: 0;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+}
+.track-shot .track-name {
+  font-size: 15px; font-weight: 900; letter-spacing: 0.04em; color: #ffffff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15;
+}
+.track-shot .track-env {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: rgba(243,245,248,0.78);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0;
+}
+.ts-panel .track-card .track-sub,
+.ts-panel .track-card .track-rec-m {
+  padding: 4px 8px 5px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+  background: rgba(9,11,15,0.92);
+}
+.ts-panel .track-card .track-sub .track-best,
+.ts-panel .track-card .track-rec-m {
+  flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: baseline;
+  gap: 1px 8px; font-size: 10.5px; line-height: 1.3;
+}
+.ts-panel .track-card.selected {
+  border-color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.55), 0 8px 22px rgba(0,0,0,0.45);
+}
+.ts-panel .track-card.selected::before { width: 3px; z-index: 3; }
+
+/* 右側大預覽（桌機與較高的橫向螢幕才顯示） */
+.ts-hero { display: none; }
+@media (min-width: 900px) and (min-height: 541px) {
+  .ts-hero {
+    position: relative; display: block; width: 100%; aspect-ratio: 16 / 9;
+    overflow: hidden; border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.16);
+    background: #0b0e13;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.5);
+  }
+  .ts-hero::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--race-red); z-index: 3; }
+  .ts-hero .track-photo { filter: saturate(1) brightness(1); }
+  .ts-hero-top {
+    position: absolute; left: 12px; right: 10px; top: 9px; z-index: 2;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .ts-hero-kicker {
+    font-size: 10px; font-weight: 900; letter-spacing: 0.26em; color: #ffffff;
+    padding-left: 8px; border-left: 2px solid var(--race-red);
+    text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  }
+  .ts-hero .track-laps {
+    padding: 1px 6px; border-radius: 2px;
+    background: rgba(6,8,12,0.62); border: 1px solid rgba(255,255,255,0.18);
+    color: #f3f5f8; font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em;
+  }
+  .ts-hero .track-svg {
+    position: absolute; right: 8px; top: 30px; z-index: 2;
+    width: 38%; height: auto;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,0.9)) drop-shadow(0 0 6px rgba(0,0,0,0.55));
+  }
+  .ts-hero-caption {
+    position: absolute; left: 12px; right: 10px; bottom: 9px; z-index: 2;
+    display: flex; flex-direction: column; gap: 1px;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  }
+  .ts-hero-env { font-size: 10px; font-weight: 800; letter-spacing: 0.18em; color: rgba(243,245,248,0.8); }
+  .ts-hero-name { font-size: 22px; font-weight: 900; letter-spacing: 0.06em; color: #fff; line-height: 1.1; }
+  .ts-hero-rec {
+    display: flex; gap: 10px; font-size: 11.5px; font-weight: 800; color: #e3e8f0;
+    font-variant-numeric: tabular-nums;
+  }
+  .ts-actions { width: clamp(260px, 24vw, 340px); }
+}
+
+/* 手機橫向矮螢幕：縮圖壓成固定高度，兩排賽道＋方向＋「開始比賽」維持完整可見 */
+@media (max-height: 540px) and (orientation: landscape) {
+  .ts-hero { display: none !important; }
+  .ts-panel .track-shot { aspect-ratio: auto; height: 62px; }
+  .ts-panel .track-card { padding: 0; gap: 0; }
+  .ts-panel .track-shot .track-svg { top: 19px; width: 34%; }
+  .track-shot .track-card-top { left: 6px; right: 5px; top: 4px; }
+  .track-shot .track-laps, .track-shot .track-cleared { font-size: 9px; padding: 0 4px; }
+  .track-shot .track-bonus { font-size: 8.5px; padding: 0 4px; }
+  .track-shot-caption { left: 7px; right: 6px; bottom: 3px; }
+  .track-shot .track-name { font-size: 12.5px; }
+  .track-shot .track-env { display: none; }
+  .ts-panel .track-card .track-rec-m { padding: 2px 7px 3px; font-size: 9.5px; }
+}
+@media (max-height: 380px) and (orientation: landscape) {
+  .ts-panel .track-shot { height: 54px; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .ts-panel .track-card { padding: 0; }
+  .ts-panel .track-shot .track-svg { top: 21px; width: 38%; }
+  .track-shot .track-name { font-size: 13.5px; }
+  .ts-panel .track-card .track-rec-m { padding: 3px 7px 4px; }
+}
+
+/* ========== Gran Turismo 風格整體強化（僅視覺與字體；不改觸控操作鍵位置、尺寸與判定） ========== */
+:root {
+  --gt-hairline: rgba(255, 255, 255, 0.12);
+  --gt-glass: rgba(9, 11, 15, 0.62);
+  --gt-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* --- 大廳展示間：低矮浮動資訊列 --- */
+#menu .lobby-view .menu-top {
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.10);
+}
+.brand-lockup { gap: 14px; }
+.brand-mark {
+  background: transparent; border: 0; box-shadow: none; clip-path: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  border-right: 1px solid rgba(255,255,255,0.18); border-radius: 0;
+  padding-right: 12px; width: auto; height: 44px;
+}
+.brand-mark svg { width: 30px; height: 30px; }
+.brand-text h1 { letter-spacing: 0.12em; font-weight: 900; }
+.lobby-cluster { align-items: stretch; gap: 0; }
+.player-card {
+  background: var(--gt-glass);
+  border: 1px solid var(--gt-hairline);
+  border-top: 1px solid var(--gt-hairline);
+  border-right: 0;
+  clip-path: none; border-radius: 3px 0 0 3px;
+  backdrop-filter: blur(16px) saturate(1.1); -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  transition: border-color .22s var(--gt-ease), background .22s var(--gt-ease), transform .1s;
+}
+.player-card:hover { background: rgba(16,19,25,0.78); border-color: rgba(255,255,255,0.26); border-right: 0; }
+.player-id-label {
+  background: transparent; color: rgba(243,245,248,0.7); border-radius: 0; padding: 0;
+  font-size: 9.5px; letter-spacing: 0.24em; border-bottom: 1px solid var(--race-red);
+}
+.player-id { letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+.player-id-edit { background: transparent; border-color: rgba(255,255,255,0.22); border-radius: 2px; }
+.player-card .parts-chip, .parts-chip {
+  background: transparent; border: 0; border-left: 1px solid rgba(255,255,255,0.18);
+  border-radius: 0; padding: 0 0 0 8px;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
+}
+.lobby-utils {
+  gap: 0;
+  background: var(--gt-glass);
+  border: 1px solid var(--gt-hairline);
+  border-left: 1px solid rgba(255,255,255,0.10);
+  border-radius: 0 3px 3px 0;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  overflow: hidden;
+}
+.lobby-util-btn {
+  border: 0; border-top: 0; border-left: 1px solid rgba(255,255,255,0.10);
+  background: transparent; clip-path: none;
+  font-size: 10.5px; letter-spacing: 0.14em;
+  transition: background .22s var(--gt-ease), color .22s var(--gt-ease), transform .1s;
+}
+.lobby-util-btn:first-child { border-left: 0; }
+.lobby-util-btn svg { width: 19px; height: 19px; color: #e6eaf0; }
+.lobby-util-btn:hover, .lobby-util-btn:focus-visible { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.10); }
+.ts-records { border: 1px solid var(--gt-hairline); border-radius: 3px; background: var(--gt-glass); clip-path: none; }
+
+/* 主要 CTA：俐落純白塊＋賽事紅前緣 */
+.btn { transition: transform .1s ease, filter .2s var(--gt-ease), border-color .2s var(--gt-ease), background .2s var(--gt-ease), box-shadow .2s var(--gt-ease); }
+.btn.primary {
+  background: #f6f7f9;
+  border-color: #f6f7f9;
+  color: #0a0c10;
+  letter-spacing: 0.14em;
+  box-shadow: inset 4px 0 0 var(--race-red), 0 10px 26px rgba(0,0,0,0.42);
+}
+.btn.primary:hover { background: #ffffff; border-color: #ffffff; box-shadow: inset 6px 0 0 var(--race-red), 0 12px 28px rgba(0,0,0,0.46); }
+.btn.mp-cta { letter-spacing: 0.1em; border-color: rgba(255,255,255,0.22); }
+#menu .lobby-view .orbit-hint {
+  background: transparent; border: 0; backdrop-filter: none;
+  letter-spacing: 0.16em; font-size: 10.5px; color: rgba(243,245,248,0.62);
+}
+
+/* --- 選賽道標題 --- */
+.ts-heading .eyebrow { letter-spacing: 0.26em; }
+.ts-heading h2 { letter-spacing: 0.12em; }
+.ts-panel { border-color: var(--gt-hairline); }
+.ts-panel-hint { letter-spacing: 0.08em; font-size: 11px; color: rgba(243,245,248,0.7); }
+.ts-selected { border-color: var(--gt-hairline); border-left-color: var(--race-red); border-radius: 3px; }
+.ts-selected-label { letter-spacing: 0.18em; font-size: 10px; text-transform: uppercase; }
+.ts-selected-laps { font-variant-numeric: tabular-nums; letter-spacing: 0.06em; }
+.direction-label { font-size: 10.5px; font-weight: 800; letter-spacing: 0.22em; }
+.direction-btn { border-radius: 3px; border-color: var(--gt-hairline); transition: border-color .2s var(--gt-ease), background .2s var(--gt-ease); }
+.direction-btn.active { background: #f3f5f8; color: #0a0c10; border-color: #f3f5f8; box-shadow: inset 3px 0 0 var(--race-red); }
+.direction-btn.active small { opacity: 0.7; }
+
+/* --- 比賽 HUD：GT 轉播資訊條 --- */
+.pos-card {
+  gap: 10px; padding: 6px 14px 6px 12px;
+  background: linear-gradient(90deg, rgba(7,9,13,0.78), rgba(7,9,13,0.42));
+  border: 1px solid var(--gt-hairline);
+  border-left: 3px solid var(--race-red);
+  clip-path: none; border-radius: 2px;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.pos-card.rank-1 { border-left-color: var(--race-red); box-shadow: none; }
+.pos-card.rank-2 { border-left-color: var(--race-red); }
+.pos-card.rank-3 { border-left-color: var(--race-red); }
+.pos-main #posNum { font-size: 40px; font-weight: 900; font-style: italic; letter-spacing: -0.02em; }
+.pos-main #posTotal { font-size: 14px; font-weight: 800; letter-spacing: 0.02em; }
+.pos-label { font-size: 9px; letter-spacing: 0.26em; color: rgba(243,245,248,0.66); }
+.pos-lap { font-size: 13px; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.timing-card {
+  padding: 6px 13px 6px 14px;
+  background: linear-gradient(270deg, rgba(7,9,13,0.78), rgba(7,9,13,0.42));
+  border: 1px solid var(--gt-hairline);
+  border-right: 3px solid rgba(255,255,255,0.85);
+  clip-path: none; border-radius: 2px;
+}
+.timing-lbl { font-size: 9.5px; letter-spacing: 0.22em; color: rgba(243,245,248,0.66); }
+.timing-main b { font-size: 21px; font-weight: 900; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
+.timing-splits { font-size: 11px; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.timing-splits b { font-variant-numeric: tabular-nums; }
+.pause-btn { border-radius: 2px; clip-path: none; background: rgba(7,9,13,0.6); border-color: var(--gt-hairline); }
+.st-row { border-color: rgba(255,255,255,0.08); border-radius: 2px; letter-spacing: 0.02em; }
+.st-row.me { box-shadow: inset 2px 0 0 var(--race-red); }
+.minimap-wrap {
+  background: rgba(7,9,13,0.46); border-color: var(--gt-hairline);
+  clip-path: none; border-radius: 2px;
+}
+.speedo-bezel { fill: rgba(255,255,255,0.22); }
+.speedo-face { fill: rgba(8,10,14,0.62); stroke: rgba(255,255,255,0.10); stroke-width: 1; }
+.speedo-track { stroke: rgba(255,255,255,0.14); stroke-width: 3.5; }
+.speedo-redzone { stroke: rgba(229,57,53,0.7); stroke-width: 3.5; }
+.speedo-fill { stroke: #ffffff; stroke-width: 3.5; }
+.speedo-ticks line { stroke-width: 1.2; }
+.speedo-ticks line.maj { stroke-width: 2.2; }
+.speedo-labels text { font-style: normal; font-weight: 800; }
+.speedo-cap { letter-spacing: 0.22em; font-size: 10px; }
+.speedo .kmh { font-style: italic; letter-spacing: -0.01em; }
+.speedo-read-bg { fill: rgba(5,7,10,0.5); stroke: rgba(255,255,255,0.14); }
+.speedo { filter: drop-shadow(0 3px 10px rgba(0,0,0,0.5)); }
+.nitro-hud {
+  border-radius: 2px; border-color: rgba(255,255,255,0.16);
+  background: rgba(7,9,13,0.6);
+  box-shadow: none;
+  border-left: 2px solid rgba(155,231,255,0.8);
+}
+.nitro-title { font-size: 10px; letter-spacing: 0.22em; }
+.nitro-hud.ready { border-color: rgba(155,231,255,0.7); box-shadow: none; }
+.nitro-hud.boosting { box-shadow: 0 0 14px rgba(80,210,255,0.45); }
+
+/* --- 結算：GT Race Result 轉播卡 --- */
+.results-panel {
+  border-color: var(--gt-hairline);
+  border-top: 1px solid var(--gt-hairline);
+  background: rgba(9,11,15,0.9);
+}
+.results-panel::before { content: none; }
+.results-head { position: relative; }
+.results-head::before {
+  content: ''; position: absolute; left: 0; top: 12px; bottom: 8px; width: 3px; background: var(--race-red);
+}
+.results-panel.rank-1 .results-head::before,
+.results-panel.rank-2 .results-head::before,
+.results-panel.rank-3 .results-head::before { background: var(--race-red); }
+.res-medal { border-radius: 2px; background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.22); }
+.results-head h2 { letter-spacing: 0.12em; }
+.results-sub { letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.reward-badge { letter-spacing: 0.04em; }
+.r-chip { border-radius: 2px; letter-spacing: 0.04em; }
+.table-wrap th { font-size: 10px; letter-spacing: 0.18em; background: rgba(9,11,15,0.96); }
+.table-wrap td { border-bottom-color: rgba(255,255,255,0.07); font-variant-numeric: tabular-nums; }
+.table-wrap tbody tr:nth-child(even) td { background: rgba(255,255,255,0.025); }
+.table-wrap tbody tr.me td { background: rgba(255,255,255,0.10); }
+tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
+.rank-num { border-radius: 2px; font-variant-numeric: tabular-nums; }
+.res-records { border-radius: 2px; border-color: var(--gt-hairline); border-left: 2px solid rgba(255,255,255,0.28); }
+.rr-head { letter-spacing: 0.06em; }
+
+/* --- 暫停、紀錄、設定、車庫、多人：統一髮絲線與微標籤 --- */
+.pause-card { border-color: var(--gt-hairline); border-top: 1px solid var(--gt-hairline); box-shadow: inset 0 3px 0 var(--race-red), 0 24px 60px rgba(0,0,0,0.65); }
+.pause-card h2 { letter-spacing: 0.14em; }
+.key-item { border-radius: 2px; border-color: var(--gt-hairline); }
+.key-cap { border-radius: 2px; font-variant-numeric: tabular-nums; }
+.records-card, .settings-card { border-color: var(--gt-hairline); border-radius: 3px; }
+.records-title { letter-spacing: 0.1em; }
+.records-tab, .records-sw { border-radius: 2px; letter-spacing: 0.04em; transition: background .2s var(--gt-ease), border-color .2s var(--gt-ease), color .2s var(--gt-ease); }
+.records-tab.active, .records-sw.active { box-shadow: inset 0 -2px 0 var(--race-red); }
+.records-table th { font-size: 10.5px; letter-spacing: 0.16em; color: var(--muted); }
+.records-table td { border-bottom: 1px solid rgba(255,255,255,0.06); font-variant-numeric: tabular-nums; }
+.records-table tbody tr:nth-child(even) td { background: rgba(255,255,255,0.025); }
+.records-table tr.me td { background: rgba(255,255,255,0.10); box-shadow: inset 2px 0 0 var(--race-red); }
+.garage-panel, .garage-title-block { border-color: var(--gt-hairline); }
+.garage-title-block { border-left-color: var(--race-red); }
+.garage-title-block h2 { letter-spacing: 0.12em; }
+.tab { letter-spacing: 0.08em; transition: background .2s var(--gt-ease), color .2s var(--gt-ease); }
+.item-card, .chair-card { border-color: var(--gt-hairline); transition: border-color .2s var(--gt-ease), background .2s var(--gt-ease), transform .1s; }
+.mp-hub-shell, .mp-room-list-panel, .room-card { border-color: var(--gt-hairline); }
+.room-card { transition: border-color .2s var(--gt-ease), background .2s var(--gt-ease), transform .1s; }
+.room-num { letter-spacing: 0.18em; }
+/* 路線圖改放縮圖右側垂直置中，避開右上角圈數／方向標籤與左下角賽道名稱 */
+.ts-panel .track-shot .track-svg { top: 50%; bottom: auto; transform: translateY(-42%); right: 5px; width: 34%; }
+.track-shot-caption { right: 38%; }
+@media (max-height: 540px) and (orientation: landscape) {
+  .ts-panel .track-shot .track-svg { top: 54%; width: 30%; right: 4px; }
+  .track-shot-caption { right: 34%; }
+}
+@media (min-width: 900px) and (min-height: 541px) {
+  .ts-hero .track-svg { top: 52%; transform: translateY(-50%); right: 10px; width: 30%; }
+  .ts-hero-caption { right: 36%; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .ts-panel .track-shot .track-svg { top: auto; bottom: 3px; transform: none; width: 27%; right: 4px; }
+}
