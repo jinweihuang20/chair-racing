@@ -208,7 +208,7 @@ app.innerHTML = `
       <div class="gt-div" aria-hidden="true"></div>
       <div class="gt-lap">
         <span class="gt-k">LAP</span>
-        <span class="pos-lap" id="lapNum">1/3 圈</span>
+        <span class="pos-lap" id="lapNum">1/3</span>
       </div>
       <div class="gt-div" aria-hidden="true"></div>
       <div class="timing-card gt-time">
@@ -2814,7 +2814,7 @@ function updateHUD(world) {
   if (world.open) {
     const pct = Math.max(0, Math.min(100, Math.floor((p.progress / world.track.length) * 100)));
     $('lapNum').textContent = p.finished ? '單程・完賽' : `單程・${pct}%`;
-  } else $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps} 圈`;
+  } else $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps}`;
   $('timeNum').textContent = fmtTime(p.finished ? p.finishTime : world.time);
   $('curLap').textContent = fmtTime(world.phase === 'countdown' ? 0 : (p.finished ? p.lastLap : world.time - p.lapStartTime));
   $('bestLap').textContent = p.bestLap ? fmtTime(p.bestLap) : '--';

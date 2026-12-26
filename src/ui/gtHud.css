@@ -1,7 +1,7 @@
 
 /* ======================================================================
-   比賽中 HUD：Gran Turismo 7 轉播遙測風格（v0.1.107）
-   頂部轉播橫條＋底部居中數位儀表＋無框小地圖＋極簡名次塔。
+   比賽中 HUD：Gran Turismo 7 轉播遙測風格
+   頂部轉播橫條＋右上角數位儀表（暫停鈕下方）＋無框小地圖＋極簡名次塔。
    觸控鍵 (#touch / .tbtn) 完全不動。
    ====================================================================== */
 
@@ -26,6 +26,7 @@
   overflow: hidden;
 }
 #hud .gt-strip .pos-card {
+  flex: 0 0 auto;
   display: flex; align-items: center; gap: 8px;
   padding: 4px 14px 4px 11px;
   background: none; border: 0; border-left: 3px solid #e53935;
@@ -47,8 +48,9 @@
 #hud .gt-strip .pos-label small { font-size: 8.5px; font-weight: 800; letter-spacing: 0.2em; color: rgba(243,245,248,0.6); }
 #hud .gt-div { width: 1px; align-self: stretch; margin: 6px 0; background: rgba(255,255,255,0.14); flex: 0 0 1px; }
 #hud .gt-lap {
+  flex: 0 0 auto;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  padding: 4px 14px; min-width: 64px;
+  padding: 4px 14px; min-width: 56px;
 }
 #hud .gt-k, #hud .gt-strip .timing-lbl {
   font-size: 8.5px; font-weight: 900; letter-spacing: 0.26em; color: rgba(243,245,248,0.6); line-height: 1;
@@ -58,8 +60,9 @@
   font-variant-numeric: tabular-nums; letter-spacing: 0.02em; line-height: 1;
 }
 #hud .gt-strip .timing-card {
+  flex: 0 0 auto;
   display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 2px;
-  padding: 4px 14px 4px 14px; text-align: right;
+  padding: 4px 14px; text-align: right;
   background: none; border: 0; border-radius: 0; clip-path: none;
   backdrop-filter: none; -webkit-backdrop-filter: none;
   font-variant-numeric: tabular-nums;
@@ -86,24 +89,23 @@
 }
 #hud .pause-btn:active { transform: scale(0.92); }
 
-/* 多人連線狀態：右上角暫停鈕左側 */
+/* 多人連線狀態：右上角暫停鈕下方 */
 #hud .hud-net-badge {
-  top: var(--safe-t); right: calc(var(--safe-r) + 46px);
-  height: 38px; padding: 0 9px;
+  top: calc(var(--safe-t) + 44px);
+  right: var(--safe-r);
+  height: 26px; padding: 0 8px; font-size: 10.5px;
   background: rgba(7,9,13,0.66); border: 1px solid rgba(255,255,255,0.14); border-radius: 2px;
 }
 
-/* 多人聊天鈕：右上角（暫停鈕／連線狀態左側），聊天紀錄與面板仍留在左上 */
-.race-chat[data-mode="race"] .race-chat-toggle {
+/* 多人聊天鈕：右上角暫停鈕左側，聊天紀錄與面板仍留在左上 */
+.race-chat[data-mode="race"] .race-chat-toggle,
+body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
   position: fixed;
   top: var(--safe-t);
   right: calc(var(--safe-r) + 46px);
   height: 38px; min-height: 38px;
   border-radius: 2px;
   background: rgba(7,9,13,0.66); border-color: rgba(255,255,255,0.18);
-}
-body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
-  right: calc(var(--safe-r) + 46px + 92px);
 }
 
 /* --- 即時名次塔：GT 轉播細條 --- */
@@ -140,45 +142,50 @@ body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-togg
   filter: drop-shadow(0 2px 6px rgba(0,0,0,0.85));
 }
 
-/* --- 底部居中 GT 數位儀表 --- */
+/* --- 右上角 GT 數位儀表（暫停鈕下方，完全不遮擋角色與觸控區） --- */
 #hud .speedo.gt-pod {
   position: absolute;
-  left: 50%; right: auto; top: auto;
-  bottom: calc(var(--safe-b) + 6px);
-  transform: translateX(-50%);
-  width: 236px; height: auto;
-  display: flex; flex-direction: column; align-items: stretch; gap: 5px;
-  padding: 6px 12px 7px;
-  background: linear-gradient(180deg, rgba(7,9,13,0.34), rgba(7,9,13,0.74));
+  top: calc(var(--safe-t) + 46px);
+  right: var(--safe-r);
+  left: auto;
+  bottom: auto;
+  transform: none;
+  width: 176px; height: auto;
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+  padding: 5px 10px 6px;
+  background: linear-gradient(180deg, rgba(7,9,13,0.38), rgba(7,9,13,0.74));
   border: 1px solid rgba(255,255,255,0.14);
   border-bottom: 2px solid rgba(255,255,255,0.55);
   border-radius: 2px;
-  box-shadow: 0 8px 22px rgba(0,0,0,0.4);
+  box-shadow: 0 8px 20px rgba(0,0,0,0.38);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   filter: none;
   pointer-events: none !important;
 }
+body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
+  top: calc(var(--safe-t) + 76px);
+}
 #hud .gt-pod * { pointer-events: none !important; }
 #hud .gt-speed {
-  display: flex; align-items: flex-end; justify-content: center; gap: 6px;
+  display: flex; align-items: flex-end; justify-content: flex-end; gap: 6px;
   line-height: 0.86;
 }
 #hud .gt-speed-num {
-  font-size: 50px; font-weight: 900; font-style: italic; letter-spacing: -0.03em;
+  font-size: 40px; font-weight: 900; font-style: italic; letter-spacing: -0.03em;
   color: #ffffff; font-variant-numeric: tabular-nums;
   min-width: 3ch; text-align: right;
-  padding-right: 3px;
+  padding-right: 2px;
   text-shadow: 0 2px 10px rgba(0,0,0,0.7);
 }
 #hud .gt-speed-unit {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
-  padding-bottom: 3px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding-bottom: 2px;
 }
 #hud .gt-speed-unit b {
-  font-size: 10px; font-weight: 900; font-style: italic; letter-spacing: 0.2em; color: rgba(243,245,248,0.78);
+  font-size: 9.5px; font-weight: 900; font-style: italic; letter-spacing: 0.18em; color: rgba(243,245,248,0.78);
 }
 #hud .gt-redline-tag {
-  font-size: 7.5px; font-weight: 900; letter-spacing: 0.2em; color: rgba(229,57,53,0.55);
+  font-size: 7px; font-weight: 900; letter-spacing: 0.18em; color: rgba(229,57,53,0.55);
   transition: color .12s;
 }
 #hud .gt-pod.redzone .gt-redline-tag { color: #ff5a55; }
@@ -186,7 +193,7 @@ body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-togg
 
 /* 水平速度條：分段刻度＋右側紅區 */
 #hud .gt-speed-bar {
-  position: relative; height: 9px; width: 100%;
+  position: relative; height: 7px; width: 100%;
   background: rgba(255,255,255,0.10);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
   overflow: hidden;
@@ -204,7 +211,7 @@ body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-togg
 }
 #hud .gt-speed-bar::after {
   content: ""; position: absolute; inset: 0;
-  background: repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / 26 - 1.5px), rgba(7,9,13,0.92) calc(100% / 26 - 1.5px), rgba(7,9,13,0.92) calc(100% / 26));
+  background: repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / 22 - 1.5px), rgba(7,9,13,0.92) calc(100% / 22 - 1.5px), rgba(7,9,13,0.92) calc(100% / 22));
   pointer-events: none;
 }
 
@@ -220,9 +227,9 @@ body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-togg
   color: #e8fbff;
 }
 #hud .gt-pod .nitro-hud.hidden { display: none; }
-#hud .gt-pod .nitro-row { display: flex; align-items: center; gap: 7px; }
+#hud .gt-pod .nitro-row { display: flex; align-items: center; gap: 6px; }
 #hud .gt-pod .nitro-title {
-  font-size: 8.5px; font-weight: 900; font-style: italic; letter-spacing: 0.22em; color: rgba(155,231,255,0.85);
+  font-size: 8px; font-weight: 900; font-style: italic; letter-spacing: 0.18em; color: rgba(155,231,255,0.85);
   flex: 0 0 auto;
 }
 #hud .gt-pod .nitro-gauge {
@@ -235,12 +242,12 @@ body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-togg
   background: linear-gradient(90deg, #3ec6ff, #9be7ff);
 }
 #hud .gt-pod .nitro-bottles { gap: 3px; flex: 0 0 auto; }
-#hud .gt-pod .nitro-bottles span { width: 6px; height: 10px; border-radius: 1px 1px 2px 2px; border-width: 1px; }
+#hud .gt-pod .nitro-bottles span { width: 5px; height: 9px; border-radius: 1px 1px 2px 2px; border-width: 1px; }
 #hud .gt-pod .nitro-hud.ready .nitro-title { color: #d8f8ff; text-shadow: 0 0 8px rgba(122,240,255,0.9); }
 #hud .gt-pod .nitro-hud.ready .nitro-gauge { box-shadow: inset 0 0 0 1px rgba(155,231,255,0.7), 0 0 8px rgba(122,240,255,0.45); }
 #hud .gt-pod .nitro-hud.boosting .nitro-title { color: #ffffff; }
 #hud .gt-pod .nitro-hud.boosting .nitro-gauge i { background: linear-gradient(90deg, #7af0ff, #ffffff); box-shadow: 0 0 8px rgba(140,235,255,0.9); }
-#hud .gt-pod .nitro-time { gap: 6px; font-size: 8.5px; letter-spacing: 0.14em; }
+#hud .gt-pod .nitro-time { gap: 6px; font-size: 8px; letter-spacing: 0.14em; }
 #hud .gt-pod .nitro-time-bar { height: 3px; border-radius: 0; }
 #hud .gt-pod .nitro-time-bar i { border-radius: 0; }
 
@@ -251,128 +258,97 @@ body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-togg
 @media (min-width: 761px) and (min-height: 541px) {
   #hud .minimap-wrap { left: var(--safe-l); bottom: var(--safe-b); }
 }
+@media (min-width: 761px) {
+  body:has(#touch.show) #hud .minimap-wrap { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 106px + 12px); }
+}
 
-/* ===== 手機直向：儀表抬到底部煞車／漂移鍵上方 ===== */
+/* ===== 手機直向 ===== */
 @media (max-width: 760px) and (orientation: portrait) {
-  #hud .hud-top.gt-strip { max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 96px); }
-  #hud .gt-strip .pos-card { gap: 6px; padding: 3px 9px 3px 8px; }
-  #hud .gt-strip .pos-main #posNum { font-size: 28px; }
-  #hud .gt-strip .pos-main #posTotal { font-size: 12px; }
+  /* 頂部轉播條靠左對齊至暫停鈕左側，保留足夠寬度避免各欄擠壓重疊 */
+  #hud .hud-top.gt-strip {
+    left: var(--safe-l);
+    right: auto;
+    transform: none;
+    max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 44px);
+  }
+  #hud .gt-strip .pos-card { gap: 5px; padding: 3px 8px 3px 7px; }
+  #hud .gt-strip .pos-main #posNum { font-size: 26px; }
+  #hud .gt-strip .pos-main #posTotal { font-size: 11px; }
+  #hud .gt-strip .pos-label { font-size: 8px; letter-spacing: 0.18em; }
   #hud .gt-strip .pos-label small { display: none; }
-  #hud .gt-lap { padding: 3px 8px; min-width: 0; }
+  #hud .gt-lap { padding: 3px 8px; min-width: 44px; }
   #hud .gt-strip .pos-lap { font-size: 13px; }
-  #hud .gt-strip .timing-card { padding: 3px 9px; }
-  #hud .gt-strip .timing-main b { font-size: 16px; }
+  #hud .gt-strip .timing-card { padding: 3px 8px; }
+  #hud .gt-strip .timing-main b { font-size: 15px; }
   #hud .gt-strip .timing-lbl { display: none; }
-  #hud .gt-strip .timing-splits { font-size: 9.5px; gap: 6px; }
+  #hud .gt-strip .timing-splits { font-size: 9px; gap: 6px; letter-spacing: 0.04em; }
+
   #hud .pause-btn { width: 36px; height: 34px; }
-  #hud .hud-net-badge { right: calc(var(--safe-r) + 42px); height: 34px; }
-  .race-chat[data-mode="race"] .race-chat-toggle { right: calc(var(--safe-r) + 42px); height: 34px; min-height: 34px; }
-  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle { right: calc(var(--safe-r) + 42px); top: calc(var(--safe-t) + 40px); }
+  .race-chat[data-mode="race"] .race-chat-toggle,
+  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
+    right: var(--safe-r); top: calc(var(--safe-t) + 40px);
+    height: 30px; min-height: 30px;
+  }
+  #hud .hud-net-badge { top: calc(var(--safe-t) + 76px); height: 24px; }
 
   #hud .minimap-wrap { left: var(--safe-l); top: calc(var(--safe-t) + 50px); bottom: auto; width: 84px; height: 84px; }
 
   #hud .speedo.gt-pod {
-    width: 176px;
-    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 74px);
-    padding: 5px 10px 6px; gap: 4px;
+    top: calc(var(--safe-t) + 42px);
+    right: var(--safe-r);
+    left: auto; bottom: auto; transform: none;
+    width: 136px;
+    padding: 4px 8px 5px; gap: 3px;
   }
-  #hud .gt-speed-num { font-size: 40px; }
+  body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
+    top: calc(var(--safe-t) + 106px);
+  }
+  #hud .gt-speed-num { font-size: 30px; }
+  #hud .gt-speed-bar { height: 6px; }
   #hud .warn-msg { top: calc(var(--safe-t) + 52px); }
+  .push-hint { bottom: auto; top: calc(var(--safe-t) + 150px); }
 }
 
-/* ===== 手機橫向：底部中央在左右觸控群之間 ===== */
+/* ===== 手機橫向 ===== */
 @media (max-height: 520px) and (orientation: landscape) {
-  #hud .hud-top.gt-strip { max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 200px); }
+  #hud .hud-top.gt-strip { max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 180px); }
   #hud .gt-strip .pos-card { gap: 6px; padding: 2px 10px 2px 8px; }
   #hud .gt-strip .pos-main #posNum { font-size: 26px; }
   #hud .gt-strip .pos-main #posTotal { font-size: 11px; }
-  #hud .gt-lap { padding: 2px 10px; }
+  #hud .gt-lap { padding: 2px 10px; min-width: 48px; }
   #hud .gt-strip .pos-lap { font-size: 13px; }
   #hud .gt-strip .timing-card { padding: 2px 10px; }
   #hud .gt-strip .timing-main b { font-size: 16px; }
   #hud .gt-strip .timing-splits { font-size: 9.5px; }
-  #hud .pause-btn { width: 36px; height: 32px; }
-  #hud .hud-net-badge { height: 32px; right: calc(var(--safe-r) + 42px); }
-  .race-chat[data-mode="race"] .race-chat-toggle { height: 32px; min-height: 32px; right: calc(var(--safe-r) + 42px); }
-  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle { right: calc(var(--safe-r) + 42px + 86px); }
 
-  #hud .minimap-wrap { left: var(--safe-l); bottom: 104px; width: 78px; height: 78px; }
+  #hud .pause-btn { width: 36px; height: 32px; }
+  #hud .hud-net-badge { top: calc(var(--safe-t) + 38px); height: 24px; }
+  .race-chat[data-mode="race"] .race-chat-toggle,
+  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
+    height: 32px; min-height: 32px;
+    right: calc(var(--safe-r) + 42px); top: var(--safe-t);
+  }
+
+  #hud .minimap-wrap,
+  body:has(#touch.show) #hud .minimap-wrap { left: var(--safe-l); bottom: 104px; width: 78px; height: 78px; }
 
   #hud .speedo.gt-pod {
-    width: 196px;
-    bottom: calc(var(--safe-b) + 2px);
-    padding: 3px 10px 5px; gap: 3px;
+    top: calc(var(--safe-t) + 38px);
+    right: var(--safe-r);
+    left: auto; bottom: auto; transform: none;
+    width: 144px;
+    padding: 4px 8px 5px; gap: 3px;
   }
-  #hud .gt-speed-num { font-size: 36px; }
-  #hud .gt-speed-bar { height: 7px; }
+  body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
+    top: calc(var(--safe-t) + 66px);
+  }
+  #hud .gt-speed-num { font-size: 30px; }
+  #hud .gt-speed-bar { height: 6px; }
   #hud .warn-msg { top: calc(var(--safe-t) + 46px); }
   .push-hint { top: calc(var(--safe-t) + 44px); }
 }
 
 @media (max-width: 360px) and (orientation: portrait) {
   #hud .gt-strip .timing-splits span:not(.best) { display: none; }
-  #hud .speedo.gt-pod { width: 164px; }
-}
-
-/* ===== 修正：多人右上角按鈕排列、觸控顯示時的儀表／小地圖位置 ===== */
-/* 連線狀態改放在右上角按鈕下方，避免擠壓頂部轉播橫條 */
-#hud .hud-net-badge {
-  top: calc(var(--safe-t) + 44px);
-  right: var(--safe-r);
-  height: 26px; padding: 0 8px; font-size: 10.5px;
-}
-body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
-  right: calc(var(--safe-r) + 46px);
-  top: var(--safe-t);
-}
-
-/* 觸控鍵顯示時（含桌機觸控）：底部中央有煞車／漂移，儀表抬到其上方；小地圖抬到左腳上方 */
-@media (min-width: 761px), (orientation: portrait) {
-  body:has(#touch.show) #hud .speedo.gt-pod {
-    bottom: calc(max(24px, env(safe-area-inset-bottom)) + 66px + 12px);
-  }
-}
-@media (min-width: 761px) {
-  body:has(#touch.show) #hud .minimap-wrap { bottom: calc(max(22px, env(safe-area-inset-bottom)) + 106px + 12px); }
-}
-
-@media (max-width: 760px) and (orientation: portrait) {
-  #hud .hud-net-badge { top: calc(var(--safe-t) + 40px); height: 24px; }
-  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
-    right: calc(var(--safe-r) + 42px); top: var(--safe-t);
-  }
-  /* 直向：儀表需高於左右腳踏板頂端 */
-  #hud .speedo.gt-pod,
-  body:has(#touch.show) #hud .speedo.gt-pod {
-    width: 168px;
-    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 98px + 10px);
-  }
-  .push-hint { bottom: auto; top: calc(var(--safe-t) + 150px); }
-}
-
-@media (max-height: 520px) and (orientation: landscape) {
-  #hud .hud-net-badge { top: calc(var(--safe-t) + 38px); height: 24px; }
-  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
-    right: calc(var(--safe-r) + 42px); top: var(--safe-t);
-  }
-  /* 左右觸控群之間的空隙：667 寬約 257px */
-  #hud .speedo.gt-pod { width: 168px; padding: 3px 8px 5px; }
-  #hud .gt-speed-num { font-size: 34px; }
-}
-
-/* 上面的觸控抬升規則只適用於「底部中央有煞車／漂移」的桌機與直向，排除手機橫向 */
-@media (max-height: 520px) and (orientation: landscape) {
-  body:has(#touch.show) #hud .speedo.gt-pod { bottom: calc(var(--safe-b) + 2px); }
-  body:has(#touch.show) #hud .minimap-wrap { bottom: 104px; }
-}
-
-/* 直向 393 寬：聊天鈕改放暫停鈕下方，讓頂部橫條維持置中且不被遮 */
-@media (max-width: 760px) and (orientation: portrait) {
-  .race-chat[data-mode="race"] .race-chat-toggle,
-  body:has(#hudNetBadge:not(.hidden)) .race-chat[data-mode="race"] .race-chat-toggle {
-    right: var(--safe-r); top: calc(var(--safe-t) + 40px);
-    height: 30px; min-height: 30px;
-  }
-  #hud .hud-net-badge { top: calc(var(--safe-t) + 76px); }
+  #hud .speedo.gt-pod { width: 128px; }
 }
