@@ -20,6 +20,7 @@ import {
 } from './config.js';
 import { GameRoom, generateRoomCode } from './room.js';
 import { loadRecords, submitRecord, recordsSummary, courseLeaderboard } from './records.js';
+import { getWrGhost, submitWrGhost } from './ghosts.js';
 
 const rooms = new Map(); // code -> GameRoom
 const clients = new Set(); // active ws connections
@@ -158,19 +159,34 @@ function recordRateLimited(ip) {
   if (recordPostTimes.size > 5000) recordPostTimes.clear();
   return false;
 }
+const ghostPostTimes = new Map(); // ip -> timestamps
+const GHOST_POST_LIMIT = 20;        // 每個 IP 每分鐘最多上傳幽靈次數
+function ghostRateLimited(ip) {
+  const now = Date.now();
+  const arr = (ghostPostTimes.get(ip) || []).filter((t) => now - t < 60000);
+  if (arr.length >= GHOST_POST_LIMIT) { ghostPostTimes.set(ip, arr); return true; }
+  arr.push(now);
+  ghostPostTimes.set(ip, arr);
+  if (ghostPostTimes.size > 5000) ghostPostTimes.clear();
+  return false;
+}
 function readJsonBody(req, maxBytes = 4096) {
   return new Promise((resolve) => {
     let size = 0;
+    let done = false;
     const chunks = [];
+    const finish = (val) => { if (!done) { done = true; resolve(val); } };
     req.on('data', (c) => {
+      if (done) return;
       size += c.length;
-      if (size > maxBytes) { resolve(null); req.destroy(); return; }
+      if (size > maxBytes) { finish(null); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve(null); }
+      if (done) return;
+      try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { finish(null); }
     });
-    req.on('error', () => resolve(null));
+    req.on('error', () => finish(null));
   });
 }
 
@@ -254,6 +270,37 @@ const server = http.createServer(async (req, res) => {
     let out;
     try { out = submitRecord(body); } catch (e) {
       console.error('[紀錄] 處理上傳失敗：', e);
+      out = { ok: false, status: 500, error: '伺服器錯誤' };
+    }
+    res.writeHead(out.status || 200, headers);
+    res.end(JSON.stringify(out));
+    return;
+  }
+
+  if (url.pathname === '/ghost' && req.method === 'GET') {
+    const courseParam = url.searchParams.get('course') || '';
+    const out = getWrGhost(courseParam);
+    res.writeHead(out.status || 200, headers);
+    res.end(JSON.stringify(out));
+    return;
+  }
+
+  if (url.pathname === '/ghost' && req.method === 'POST') {
+    const ip = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (ghostRateLimited(ip)) {
+      res.writeHead(429, headers);
+      res.end(JSON.stringify({ ok: false, error: '上傳太頻繁，請稍後再試' }));
+      return;
+    }
+    const body = await readJsonBody(req, 260 * 1024);
+    if (!body) {
+      res.writeHead(400, headers);
+      res.end(JSON.stringify({ ok: false, error: '格式錯誤或檔案過大' }));
+      return;
+    }
+    let out;
+    try { out = submitWrGhost(body); } catch (e) {
+      console.error('[幽靈] 處理上傳失敗：', e);
       out = { ok: false, status: 500, error: '伺服器錯誤' };
     }
     res.writeHead(out.status || 200, headers);

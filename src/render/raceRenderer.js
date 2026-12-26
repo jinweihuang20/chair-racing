@@ -7,6 +7,7 @@ import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
 import { SkidMarks } from './skidMarks.js';
 import { NitroFx } from './nitroFx.js';
+import { GhostRenderer } from './ghostRenderer.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
@@ -202,6 +203,8 @@ export class RaceRenderer {
     this.speedFxEl = null;
     this.skidMarks = new SkidMarks(scene);
     this.nitroFx = new NitroFx(scene);
+    this.ghostRenderer = new GhostRenderer(scene);
+    this.ghostActive = false;
     this.boostFx = 0;
   }
 
@@ -452,6 +455,8 @@ export class RaceRenderer {
     this.views = [];
     this.skidMarks.clear();
     this.nitroFx.clear();
+    this.ghostRenderer.clear();
+    this.ghostActive = false;
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -463,6 +468,17 @@ export class RaceRenderer {
     if (this.hemi) { this.scene.remove(this.hemi); this.hemi = null; }
   }
 
+  setGhosts(entries = []) {
+    this.ghostRenderer.setGhosts(entries);
+    this.ghostActive = !!(entries && entries.length);
+  }
+  clearGhosts() {
+    this.ghostRenderer.clear();
+    this.ghostActive = false;
+  }
+  getGhostPositions() {
+    return this.ghostRenderer.lastPositions;
+  }
   addShake(v) { this.shake = Math.min(0.5, this.shake + v); }
 
   snapshot() {
@@ -658,6 +674,19 @@ export class RaceRenderer {
     // 甩尾胎痕：比賽進行中依各椅漂移狀態記錄；結算畫面只保留既有胎痕
     this.skidMarks.update(this.views, states, mode === 'race' && this.world.phase === 'racing');
     this.nitroFx.update(this.views, this.time);
+
+    // 幽靈車（純視覺渲染層，零碰撞；倒數時停在起跑線 t=0，比賽開始後依 world.time 同步）
+    const pvGhost = this.views[localIdx];
+    const psGhost = states[localIdx];
+    const showGhost = this.ghostActive && mode === 'race' && this.world && !this.world.multiplayer && (this.world.phase === 'countdown' || this.world.phase === 'racing');
+    this.ghostRenderer.update({
+      tMs: this.world && this.world.phase === 'racing' ? this.world.time * 1000 : 0,
+      dt,
+      time: this.time,
+      track: this.world ? this.world.track : null,
+      playerPos: pvGhost && psGhost ? { x: psGhost.x, z: psGhost.z } : null,
+      show: showGhost,
+    });
 
     // 相機
     const pv = this.views[localIdx];

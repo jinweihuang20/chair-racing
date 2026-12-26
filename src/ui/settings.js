@@ -17,6 +17,22 @@ export const SETTINGS_SECTIONS = [
     ],
   },
   {
+    id: 'ghost',
+    title: '幽靈車',
+    items: [
+      {
+        key: 'ghostMode', type: 'select', label: '顯示模式',
+        default: 'both',
+        options: [
+          { value: 'both', label: 'WR+PB' },
+          { value: 'wr', label: '僅 WR' },
+          { value: 'pb', label: '僅 PB' },
+          { value: 'off', label: '關閉' },
+        ],
+      },
+    ],
+  },
+  {
     id: 'sound',
     title: '聲音',
     items: [
@@ -47,6 +63,10 @@ function decimalsOf(step) {
 }
 
 function normalizeItem(it, raw) {
+  if (it.type === 'select') {
+    const valid = it.options.some((o) => o.value === raw);
+    return valid ? raw : it.default;
+  }
   if (it.type === 'range') {
     const n = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
     if (typeof n !== 'number' || !Number.isFinite(n)) return it.default;
@@ -70,6 +90,18 @@ export function normalizeSettings(raw) {
 const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 function itemHtml(it) {
+  if (it.type === 'select') {
+    const btns = it.options.map((o) =>
+      `<button type="button" class="settings-seg-btn" data-setting-seg="${it.key}" data-seg-val="${escAttr(o.value)}" aria-pressed="false">${escAttr(o.label)}</button>`
+    ).join('');
+    return `
+    <div class="settings-row" data-setting="${it.key}">
+      <div class="settings-row-head">
+        <span class="settings-label">${escAttr(it.label)}</span>
+      </div>
+      <div class="settings-seg" role="group" aria-label="${escAttr(it.label)}">${btns}</div>
+    </div>`;
+  }
   if (it.type !== 'range') return '';
   const ends = it.ends
     ? `<div class="settings-ends"><span>${escAttr(it.ends[0])}</span><span>${escAttr(it.ends[1])}</span></div>`
@@ -132,6 +164,13 @@ export function createSettingsUI({ settings, onChange, onReset }) {
         input.setAttribute('aria-valuetext', it.format ? it.format(v) : String(v));
       }
       if (out) out.textContent = it.format ? it.format(v) : String(v);
+      if (it.type === 'select') {
+        modal.querySelectorAll(`[data-setting-seg="${it.key}"]`).forEach((btn) => {
+          const on = btn.dataset.segVal === String(v);
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      }
     }
   }
 
@@ -148,6 +187,10 @@ export function createSettingsUI({ settings, onChange, onReset }) {
   modal.addEventListener('input', (e) => {
     const key = e.target && e.target.dataset ? e.target.dataset.settingInput : null;
     if (key) setValue(key, e.target.value);
+  });
+  modal.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-setting-seg]') : null;
+    if (btn) setValue(btn.dataset.settingSeg, btn.dataset.segVal);
   });
 
   function open() {

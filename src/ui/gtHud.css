@@ -352,3 +352,188 @@ body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
   #hud .gt-strip .timing-splits span:not(.best) { display: none; }
   #hud .speedo.gt-pod { width: 128px; }
 }
+
+
+/* ======================================================================
+   幽靈車系統 UI（GT7 極簡黑白銀＋賽事紅風格；PB 冰青 / WR 尊榮金）
+   ====================================================================== */
+
+/* --- 比賽中即時秒差 Pill（緊貼頂部轉播條下方，完全零遮擋） --- */
+#hud .ghost-delta {
+  position: absolute;
+  top: calc(var(--safe-t) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 11px;
+  background: rgba(7, 9, 13, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
+}
+#hud .ghost-delta.hidden { display: none; }
+#hud .ghost-delta .gd-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #ffd266; flex: 0 0 6px;
+}
+#hud .ghost-delta.kind-pb .gd-dot { background: #5ceeff; }
+#hud .ghost-delta .gd-tag {
+  font-size: 9.5px; font-weight: 900; letter-spacing: 0.16em;
+  color: rgba(243, 245, 248, 0.78);
+}
+#hud .ghost-delta.kind-wr .gd-tag { color: #ffd266; }
+#hud .ghost-delta.kind-pb .gd-tag { color: #5ceeff; }
+#hud .ghost-delta .gd-val {
+  font-size: 13px; font-weight: 900; font-style: italic;
+  letter-spacing: 0.02em; color: #f3f5f8;
+}
+#hud .ghost-delta.ahead {
+  border-color: rgba(34, 197, 94, 0.55);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.22);
+}
+#hud .ghost-delta.ahead .gd-val { color: #22c55e; }
+#hud .ghost-delta.behind {
+  border-color: rgba(225, 29, 72, 0.55);
+  box-shadow: 0 0 10px rgba(225, 29, 72, 0.20);
+}
+#hud .ghost-delta.behind .gd-val { color: #e11d48; }
+
+
+/* 有幽靈秒差時，操作提示同步下移避免與秒差 Pill 重疊 */
+@media (min-width: 761px) and (min-height: 521px) {
+  body:has(#ghostDelta:not(.hidden)) .push-hint { top: calc(var(--safe-t) + 84px); }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  body:has(#ghostDelta:not(.hidden)) .push-hint { top: calc(var(--safe-t) + 68px); }
+}
+
+/* 逆向警告有幽靈秒差時略微下移，避免重疊 */
+#hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 82px); }
+
+@media (max-width: 760px) and (orientation: portrait) {
+  #hud .ghost-delta {
+    top: calc(var(--safe-t) + 46px);
+    height: 22px;
+    padding: 0 8px;
+    gap: 5px;
+  }
+  #hud .ghost-delta .gd-val { font-size: 11.5px; }
+  #hud .ghost-delta .gd-tag { font-size: 8.5px; }
+  #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 74px); }
+}
+
+@media (max-width: 360px) and (orientation: portrait) {
+  #hud .ghost-delta {
+    left: var(--safe-l);
+    transform: none;
+    top: calc(var(--safe-t) + 140px);
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  #hud .ghost-delta {
+    top: calc(var(--safe-t) + 40px);
+    height: 21px;
+    padding: 0 9px;
+  }
+  #hud .ghost-delta .gd-val { font-size: 11.5px; }
+  #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 66px); }
+}
+
+/* --- 大廳幽靈車快速切換膠囊 --- */
+.lobby-bottom { flex-direction: column; align-items: flex-end; gap: 10px; }
+.ghost-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  background: rgba(10, 14, 22, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-left: 2.5px solid #ffd266;
+  clip-path: var(--chamfer-sm);
+  color: #f3f5f8;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  cursor: pointer;
+  transition: background .15s, border-color .15s, transform .1s, color .15s;
+}
+.ghost-quick-pill svg { width: 15px; height: 15px; color: #5ceeff; flex: 0 0 15px; }
+.ghost-quick-pill:hover { background: rgba(255, 255, 255, 0.14); border-color: #ffffff; }
+.ghost-quick-pill:active { transform: scale(0.96); }
+.ghost-quick-pill.is-off { border-left-color: rgba(255, 255, 255, 0.25); color: rgba(243, 245, 248, 0.56); }
+.ghost-quick-pill.is-off svg { color: rgba(243, 245, 248, 0.45); }
+
+@media (max-width: 760px) and (orientation: portrait) {
+  .lobby-bottom { align-items: stretch; }
+  .ghost-quick-pill { align-self: flex-end; padding: 5px 11px; font-size: 11.5px; }
+}
+
+/* 選賽道頁右上角幽靈車切換鈕 */
+.ts-ghost { flex-direction: row; gap: 6px; min-height: 44px; }
+.ts-ghost svg { width: 18px; height: 18px; color: #5ceeff; }
+.ts-ghost.is-off svg { color: rgba(243, 245, 248, 0.45); }
+@media (max-width: 760px) and (orientation: portrait) {
+  .ts-ghost span { display: none; }
+  .ts-ghost { min-width: 44px; padding: 6px; }
+}
+
+/* --- 設定視窗分段切換鈕 --- */
+.settings-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+.settings-seg-btn {
+  min-height: 36px;
+  padding: 6px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(243, 245, 248, 0.72);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.settings-seg-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+.settings-seg-btn.active {
+  background: #f3f5f8;
+  border-color: #ffffff;
+  color: #0b0d10;
+}
+
+/* --- 結算畫面幽靈車徽章 --- */
+.rr-ghost-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 2px;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+.rr-ghost-badge.wr {
+  background: rgba(255, 210, 102, 0.18);
+  border: 1px solid rgba(255, 210, 102, 0.7);
+  color: #ffd266;
+}
+.rr-ghost-badge.pb {
+  background: rgba(92, 238, 255, 0.16);
+  border: 1px solid rgba(92, 238, 255, 0.65);
+  color: #5ceeff;
+}
+.rr-ghost-badge.pb.first {
+  background: rgba(92, 238, 255, 0.10);
+  border-color: rgba(92, 238, 255, 0.42);
+}

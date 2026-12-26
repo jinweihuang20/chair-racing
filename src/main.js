@@ -34,6 +34,14 @@ import {
 import { createGameAudio } from './audio/gameAudio.js';
 import { createGameMusic } from './audio/music.js';
 import { normalizeSettings, settingsModalHtml, createSettingsUI } from './ui/settings.js';
+import {
+  GhostRecorder, ghostCourseKey, computeGhostDelta, formatGhostDelta, formatGhostTimeShort,
+} from './sim/ghost.js';
+import {
+  GHOST_MODE_LABELS, normalizeGhostMode, nextGhostMode,
+  loadPbGhost, savePbGhost, selectActiveGhosts, pickDeltaGhost,
+  fetchWrGhost, submitWrGhost,
+} from './ghost/ghostStorage.js';
 
 const gameAudio = createGameAudio();
 const gameMusic = createGameMusic(gameAudio); // 背景音樂與音效共用同一個 AudioContext
@@ -133,6 +141,7 @@ app.innerHTML = `
       <div class="orbit-hint">${ICONS.rotate}<span>左右拖曳可旋轉預覽</span></div>
 
       <div class="menu-bottom lobby-bottom">
+        <button class="ghost-quick-pill" id="btnLobbyGhost" type="button" title="切換幽靈車顯示模式">${ICONS.ghost}<span id="lobbyGhostLabel">幽靈車：WR+PB</span></button>
         <div class="menu-cta">
           <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
           <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
@@ -148,6 +157,7 @@ app.innerHTML = `
           <div class="eyebrow">本地遊玩</div>
           <h2>選擇賽道</h2>
         </div>
+        <button class="lobby-util-btn ts-ghost" id="btnTrackGhost" type="button" aria-label="幽靈車顯示" title="切換幽靈車顯示模式">${ICONS.ghost}<span id="trackGhostLabel">WR+PB</span></button>
         <button class="lobby-util-btn ts-records" id="btnTrackRecords" type="button" aria-label="最佳紀錄" title="最佳紀錄">${ICONS.trophy}<span>最佳紀錄</span></button>
       </div>
       <div class="ts-panel">
@@ -219,6 +229,7 @@ app.innerHTML = `
         </div>
       </div>
     </div>
+    <div class="ghost-delta hidden" id="ghostDelta" aria-live="off"><i class="gd-dot"></i><span class="gd-tag" id="ghostDeltaTag">WR</span><b class="gd-val" id="ghostDeltaVal">-0.00s</b></div>
     <div class="hud-net-badge hidden" id="hudNetBadge"></div>
     <button class="pause-btn" id="btnPause" type="button" aria-label="暫停">${ICONS.pause}</button>
     <div class="standings" id="standings"></div>
@@ -1042,6 +1053,120 @@ function recordLine(label, value, extra = '') {
 }
 function newBadge(text = '新紀錄') { return `<span class="rr-new">${text}</span>`; }
 
+// ---------- 幽靈車狀態與同步 ----------
+let ghostRecorder = null;
+const wrGhostCache = new Map(); // courseKey -> ghost | null
+const activeGhostState = { course: null, laps: 1, pb: null, wr: null, active: [], deltaRef: null, fetchToken: 0, wrPendingApply: false };
+let lastGhostDeltaKey = '';
+
+function syncGhostToggleButtons() {
+  const mode = normalizeGhostMode(save.settings.ghostMode);
+  const lbl = GHOST_MODE_LABELS[mode] || 'WR+PB';
+  const off = mode === 'off';
+  const lb = $('btnLobbyGhost');
+  if (lb) {
+    lb.classList.toggle('is-off', off);
+    const s = $('lobbyGhostLabel');
+    if (s) s.textContent = `幽靈車：${lbl}`;
+  }
+  const tb = $('btnTrackGhost');
+  if (tb) {
+    tb.classList.toggle('is-off', off);
+    const s = $('trackGhostLabel');
+    if (s) s.textContent = lbl;
+  }
+}
+
+function hideGhostDeltaHud() {
+  const el = $('ghostDelta');
+  if (el && !el.classList.contains('hidden')) el.classList.add('hidden');
+  lastGhostDeltaKey = '';
+}
+
+function applyActiveGhostsToRenderer() {
+  if (isMultiplayerRace || (state !== 'race' && state !== 'pause')) {
+    activeGhostState.active = [];
+    activeGhostState.deltaRef = null;
+    raceRenderer.clearGhosts();
+    hideGhostDeltaHud();
+    return;
+  }
+  const wantLaps = activeGhostState.laps;
+  const pb = activeGhostState.pb && activeGhostState.pb.laps === wantLaps ? activeGhostState.pb : null;
+  const wr = activeGhostState.wr && activeGhostState.wr.laps === wantLaps ? activeGhostState.wr : null;
+  const active = selectActiveGhosts({ pb, wr, mode: save.settings.ghostMode });
+  activeGhostState.active = active;
+  activeGhostState.deltaRef = pickDeltaGhost(active);
+  raceRenderer.setGhosts(active);
+  if (!activeGhostState.deltaRef) hideGhostDeltaHud();
+}
+
+function prepareGhostsForCourse(trackId, direction, laps) {
+  const course = ghostCourseKey(trackId, direction);
+  const token = ++activeGhostState.fetchToken;
+  activeGhostState.course = course;
+  activeGhostState.laps = laps;
+  activeGhostState.wrPendingApply = false;
+  activeGhostState.pb = loadPbGhost(course);
+  activeGhostState.wr = wrGhostCache.has(course) ? wrGhostCache.get(course) : null;
+
+  ghostRecorder = new GhostRecorder({
+    course,
+    laps,
+    name: save.playerName || '玩家',
+    riderIndex: save.custom?.riderIndex ?? 0,
+    chairType: save.custom?.chairType || 'office',
+    backrestFront: save.custom?.backrestFront !== false,
+  });
+
+  applyActiveGhostsToRenderer();
+
+  // 非同步向伺服器抓取最新 WR 幽靈（離線靜默降級）
+  fetchWrGhost(course).then((wr) => {
+    if (token !== activeGhostState.fetchToken) return;
+    if (isMultiplayerRace || (state !== 'race' && state !== 'pause')) return;
+    wrGhostCache.set(course, wr);
+    const prevWr = activeGhostState.wr;
+    const changed = (!!wr !== !!prevWr) || (wr && prevWr && (wr.timeMs !== prevWr.timeMs || wr.name !== prevWr.name));
+    if (changed) {
+      activeGhostState.wr = wr;
+      // 絕不在 compileAsync (preparing === true) 進行中銷毀／重建材質，避免 Three.js currentProgram.isReady() 當掉
+      if (preparing) activeGhostState.wrPendingApply = true;
+      else applyActiveGhostsToRenderer();
+    }
+  }).catch(() => {});
+}
+
+function ghostRecordHtml(info) {
+  const g = info && info.ghost;
+  if (!g) return '';
+  const bits = [];
+  if (g.isNewWr) {
+    const deltaText = g.wrDiffMs > 0 ? `（快 ${(g.wrDiffMs / 1000).toFixed(2)} 秒）` : '';
+    bits.push(`<div class="rr-line rr-ghost-line wr"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-ghost-badge wr">刷新全站幽靈紀錄！${deltaText}</span></div></div>`);
+  } else if (g.kind === 'beatPb') {
+    bits.push(`<div class="rr-line rr-ghost-line pb"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-ghost-badge pb">刷新個人幽靈紀錄（快 ${(g.diffMs / 1000).toFixed(2)} 秒）</span></div></div>`);
+  } else if (g.kind === 'firstPb') {
+    bits.push(`<div class="rr-line rr-ghost-line pb"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-ghost-badge pb first">已儲存本賽道個人幽靈車（${formatGhostTimeShort(g.timeMs)}）</span></div></div>`);
+  } else if (g.kind === 'slowerPb') {
+    bits.push(`<div class="rr-line rr-ghost-line"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-muted">距個人幽靈差 +${(g.diffMs / 1000).toFixed(2)} 秒</span></div></div>`);
+  }
+  if (g.wrNeedId) {
+    bits.push(`<div class="rr-note">設定遊戲 ID 後，突破紀錄可上傳全站 WR 幽靈車</div>`);
+  }
+  return bits.join('');
+}
+
+function cycleGhostMode() {
+  const next = nextGhostMode(save.settings.ghostMode);
+  save.settings.ghostMode = next;
+  settingsUI.syncInputs();
+  persist();
+  syncGhostToggleButtons();
+  applyActiveGhostsToRenderer();
+  showToast(`幽靈車：${GHOST_MODE_LABELS[next]}`);
+}
+
 function renderResultsRecords(info) {
   const box = $('resultsRecords');
   if (!box) return;
@@ -1061,6 +1186,7 @@ function renderResultsRecords(info) {
       html += recordLine('個人最佳', `單圈 ${local.bestLap ? fmtTime(local.bestLap) : '--'}・完賽 ${local.bestFinish ? fmtTime(local.bestFinish) : '--'}`);
     }
     if (legacy) html += `<div class="rr-note">舊紀錄（未分方向）${fmtTime(legacy)}</div>`;
+    html += ghostRecordHtml(info);
     html += `<div class="rr-server" id="resultsServerRecord">${serverRecordHtml(info)}</div>`;
   }
   box.innerHTML = html;
@@ -2437,6 +2563,13 @@ async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) 
 
 function endRace() {
   gameAudio.resetRace();
+  ghostRecorder = null;
+  activeGhostState.fetchToken++;
+  activeGhostState.active = [];
+  activeGhostState.deltaRef = null;
+  activeGhostState.wrPendingApply = false;
+  raceRenderer.clearGhosts();
+  hideGhostDeltaHud();
   if (session) {
     session.dispose();
     session = null;
@@ -2483,6 +2616,7 @@ async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
   try {
     await raceRenderer.load(session.world, { reuseEnv: reuse, localPlayerId: 'player' });
     envTrackId = localEnvId();
+    prepareGhostsForCourse(config.trackId, config.direction, session.world.laps);
     raceRenderer.update(0, 1, 'race');
     raceRenderer.hideNearCamera('race');
     await prepareSceneForRender(renderer, scene, camera);
@@ -2491,6 +2625,10 @@ async function startRaceLocked(token = loadingToken, { entry = null } = {}) {
   }
   // 載入完成後先播放 5 秒開場鏡頭，結束才開始倒數（session 延後啟動）
   preparing = false;
+  if (activeGhostState.wrPendingApply) {
+    activeGhostState.wrPendingApply = false;
+    applyActiveGhostsToRenderer();
+  }
   if (entry && raceEntry === entry) startIntro(entry, 0);
   else session.start();
   $('touch').classList.toggle('show', isTouch);
@@ -2565,6 +2703,8 @@ $('btnStart').onclick = openTrackSelect;
 $('btnTrackBack').onclick = closeTrackSelect;
 $('btnTrackStart').onclick = () => startRace();
 $('btnTrackRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
+if ($('btnLobbyGhost')) $('btnLobbyGhost').onclick = cycleGhostMode;
+if ($('btnTrackGhost')) $('btnTrackGhost').onclick = cycleGhostMode;
 $('btnMpOpen').onclick = () => mpUI.requirePlayerId(() => goMpHub());
 $('btnMpHubBack').onclick = goMenu;
 $('btnGarage').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
@@ -2589,6 +2729,10 @@ function applySetting(key, st = save.settings) {
   if (key === undefined || key === 'cameraDist') raceRenderer.setCameraDist(st.cameraDist);
   if (key === undefined || key === 'musicVol') gameMusic.setVolume(st.musicVol / 100);
   if (key === undefined || key === 'sfxVol') gameAudio.setVolume(st.sfxVol / 100);
+  if (key === undefined || key === 'ghostMode') {
+    syncGhostToggleButtons();
+    applyActiveGhostsToRenderer();
+  }
 }
 const settingsUI = createSettingsUI({
   settings: save.settings,
@@ -2838,6 +2982,29 @@ function updateHUD(world) {
   }
 
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
+  // 即時幽靈車秒差 Pill（僅單機 racing 期間顯示）
+  const dEl = $('ghostDelta');
+  if (dEl) {
+    const ref = !isMultiplayerRace && world.phase === 'racing' && !p.finished ? activeGhostState.deltaRef : null;
+    const dMs = ref ? computeGhostDelta(ref.ghost, world.time * 1000, p.progress) : null;
+    if (ref && dMs !== null) {
+      const ahead = dMs <= 0;
+      const tag = ref.merged ? 'WR/PB' : (ref.kind === 'wr' ? 'WR' : 'PB');
+      const val = formatGhostDelta(dMs);
+      const key = `${ref.kind}|${tag}|${ahead ? 1 : 0}|${val}`;
+      if (key !== lastGhostDeltaKey) {
+        lastGhostDeltaKey = key;
+        dEl.classList.remove('hidden', 'ahead', 'behind', 'kind-wr', 'kind-pb');
+        dEl.classList.add(ahead ? 'ahead' : 'behind', ref.kind === 'wr' ? 'kind-wr' : 'kind-pb');
+        const tEl = $('ghostDeltaTag');
+        const vEl = $('ghostDeltaVal');
+        if (tEl) tEl.textContent = tag;
+        if (vEl) vEl.textContent = val;
+      }
+    } else {
+      hideGhostDeltaHud();
+    }
+  }
   updateNitroHud(world, p);
   updatePushHint(world, p);
 
@@ -2911,6 +3078,22 @@ function drawMinimap(world) {
     const pe = t.pointAtS(t.length);
     g.strokeStyle = '#ffffff'; g.lineWidth = 5;
     g.beginPath(); g.moveTo(X(pe.x + pe.nx * t.halfWidth * 1.4), Z(pe.z + pe.nz * t.halfWidth * 1.4)); g.lineTo(X(pe.x - pe.nx * t.halfWidth * 1.4), Z(pe.z - pe.nz * t.halfWidth * 1.4)); g.stroke();
+  }
+
+  // 幽靈車標記（畫在玩家標記下方，避免遮擋玩家）
+  if (!isMultiplayerRace && activeGhostState.active.length) {
+    const gPositions = raceRenderer.getGhostPositions();
+    for (const gp of gPositions) {
+      if (gp.done) continue;
+      const isWr = gp.kind === 'wr';
+      g.fillStyle = isWr ? '#ffd266' : '#5ceeff';
+      g.beginPath();
+      g.arc(X(gp.x), Z(gp.z), isWr ? 7.5 : 6.5, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#0b0d10';
+      g.lineWidth = 2;
+      g.stroke();
+    }
   }
 
   // 車手標記
@@ -3008,6 +3191,57 @@ function showResults(world) {
     finishTime: p.finishTime, bestLap: p.bestLap, local,
     legacy: legacyMountainRecord(save.best, trackKey), server: null,
   };
+  // 單機完賽：結算與儲存 PB 幽靈車，若突破 WR 且有設定遊戲 ID 則非同步上傳
+  if (!isMultiplayerRace && completed && ghostRecorder) {
+    const prevPb = activeGhostState.pb && activeGhostState.pb.laps === laps ? activeGhostState.pb : null;
+    const prevWr = activeGhostState.wr && activeGhostState.wr.laps === laps ? activeGhostState.wr : null;
+    const finishedGhost = ghostRecorder.finish(p.finishTime, p, world.track);
+    ghostRecorder = null;
+    if (finishedGhost) {
+      if (!prevPb || finishedGhost.timeMs < prevPb.timeMs) {
+        const saved = savePbGhost(finishedGhost);
+        if (saved.ok) {
+          activeGhostState.pb = saved.ghost;
+          recInfo.ghost = {
+            kind: prevPb ? 'beatPb' : 'firstPb',
+            diffMs: prevPb ? (prevPb.timeMs - finishedGhost.timeMs) : 0,
+            timeMs: finishedGhost.timeMs,
+            isNewWr: false,
+            wrDiffMs: 0,
+            wrNeedId: false,
+          };
+        }
+      } else {
+        recInfo.ghost = {
+          kind: 'slowerPb',
+          diffMs: finishedGhost.timeMs - prevPb.timeMs,
+          timeMs: finishedGhost.timeMs,
+          isNewWr: false,
+          wrDiffMs: 0,
+          wrNeedId: false,
+        };
+      }
+      const mayBeatWr = !prevWr || finishedGhost.timeMs < prevWr.timeMs;
+      if (mayBeatWr) {
+        if (save.playerName) {
+          submitWrGhost(finishedGhost).then((res) => {
+            if (res && res.ok && res.isNewWr) {
+              wrGhostCache.set(finishedGhost.course, finishedGhost);
+              activeGhostState.wr = finishedGhost;
+              if (recInfo.ghost) {
+                recInfo.ghost.isNewWr = true;
+                recInfo.ghost.wrDiffMs = prevWr ? (prevWr.timeMs - finishedGhost.timeMs) : 0;
+              }
+              if (lastResultsRecord === recInfo && state === 'results') renderResultsRecords(recInfo);
+            }
+          }).catch(() => {});
+        } else if (recInfo.ghost) {
+          recInfo.ghost.wrNeedId = true;
+        }
+      }
+    }
+  }
+
   lastResultsRecord = recInfo;
   renderResultsRecords(recInfo);
   if (completed) {
@@ -3089,7 +3323,15 @@ function frame(now) {
     if ((!paused || isMultiplayerRace) && state !== 'results') {
       session.submitLocalInput(paused ? { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0 } : controls.getInput());
       // 單機模式與多人模式相同，在每個固定模擬步前保存 prev，避免一次跑 0 步或多步時內插基準錯位造成整台椅子前後跳動
-      if (!isMultiplayerRace) session.update(dt, () => raceRenderer.snapshot());
+      if (!isMultiplayerRace) {
+        session.update(dt, () => {
+          raceRenderer.snapshot();
+          if (ghostRecorder && world.phase === 'racing') {
+            const pRec = world.racers.find((r) => r.id === activeLocalPlayerId);
+            if (pRec && !pRec.finished) ghostRecorder.record(world.time, pRec, world.track);
+          }
+        });
+      }
       else session.update(dt);
       const frameEvents = session.drainEvents();
       gameAudio.handleEvents(frameEvents, world, activeLocalPlayerId);
@@ -3202,6 +3444,7 @@ function buildPreloadEnvList(initialEid) {
   if (!mpUI.tryResumeSavedSession() && mpUI.hasPendingUrlRoom) {
     mpUI.requirePlayerId(() => goMpHub());
   }
+  syncGhostToggleButtons();
   window.__chairRacing = {
     get state() { return state; },
     get world() { return session ? session.world : null; },
@@ -3211,6 +3454,8 @@ function buildPreloadEnvList(initialEid) {
     get blurActive() { return raceRenderer.blurActive; },
     get cachedEnvs() { return raceRenderer.cachedEnvIds(); },
     get preloadDone() { return preloadDone; },
+    get ghostState() { return activeGhostState; },
+    get ghostRenderer() { return raceRenderer.ghostRenderer; },
     startRace, goMenu, goGarage, get raceEntry() { return raceEntry; },
     get renderer() { return renderer; },
     scene,
