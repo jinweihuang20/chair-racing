@@ -10,6 +10,9 @@ import { NitroFx } from './nitroFx.js';
 import { GhostRenderer } from './ghostRenderer.js';
 import { PetFleet } from './petFollower.js';
 import { FootPushFx } from './footPushFx.js';
+import { DriftFx } from './driftFx.js';
+import { WallHitFx } from './wallHitFx.js';
+import { SlipstreamFx } from './slipstreamFx.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
@@ -210,6 +213,9 @@ export class RaceRenderer {
     this.petFleet = new PetFleet(scene);
     this.footPushFx = new FootPushFx(scene);
     this.footContactOut = {};
+    this.driftFx = new DriftFx(scene);
+    this.wallHitFx = new WallHitFx(scene);
+    this.slipstreamFx = new SlipstreamFx(scene);
     this.boostFx = 0;
   }
 
@@ -328,6 +334,9 @@ export class RaceRenderer {
     this.petFleet.ensure(this.views);
     this.footPushFx.setTrack(world.track.def.id);
     this.footPushFx.clear();
+    this.driftFx.clear();
+    this.wallHitFx.clear();
+    this.slipstreamFx.clear();
     this.camInit = false;
     this.camFollowInit = false;
   }
@@ -467,6 +476,9 @@ export class RaceRenderer {
     this.ghostActive = false;
     this.petFleet.clear();
     this.footPushFx.clear();
+    this.driftFx.clear();
+    this.wallHitFx.clear();
+    this.slipstreamFx.clear();
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -686,6 +698,7 @@ export class RaceRenderer {
     this.nitroFx.update(this.views, this.time);
     this.petFleet.update(dt, mode === 'results' ? this.victoryTime : this.time, this.views, states, mode, localIdx);
     this.updateFootPushFx(dt, mode, localIdx);
+    this.updateActionFx(dt, mode, localIdx, states);
 
     // 幽靈車（純視覺渲染層，零碰撞；倒數時停在起跑線 t=0，比賽開始後依 world.time 同步）
     const pvGhost = this.views[localIdx];
@@ -878,6 +891,26 @@ export class RaceRenderer {
       }
     }
     fx.update(dt, this.camera);
+  }
+
+  // 甩尾煙霧／蓄力火星、擦牆火星／撞牆影印紙、尾流氣流線（純視覺，只讀選手狀態）。
+  updateActionFx(dt, mode, localIdx, states) {
+    const world = this.world;
+    const racing = mode === 'race' && !!world && world.phase === 'racing';
+    const track = world ? world.track : null;
+    for (let i = 0; i < this.views.length; i++) {
+      const v = this.views[i];
+      const st = states[i];
+      if (!st) continue;
+      const isLocal = i === localIdx;
+      // 被鏡頭附近隱藏的對手：暫停發射但保留追蹤狀態，重新出現時不會誤判成出彎釋放
+      if (!isLocal && v.hiddenNear && racing) continue;
+      this.driftFx.track(v, v.r, st, dt, track, isLocal, racing);
+      this.wallHitFx.track(v, v.r, st, dt, track, isLocal, racing);
+    }
+    this.driftFx.update(dt, this.camera);
+    this.wallHitFx.update(dt, this.camera);
+    this.slipstreamFx.update(dt, this.views, states, localIdx, track, this.camera, racing);
   }
 
   // 開場鏡頭：倒數前 5 秒沿起跑格中線由前往後平滑掃視所有選手（不逐一特寫），最後接到本地選手後方追尾鏡頭。
