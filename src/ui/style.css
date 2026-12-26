@@ -2400,3 +2400,105 @@ body.playing .race-chat button, body.playing .race-chat input { touch-action: ma
   .lobby-util-btn span { font-size: 10.5px; }
   .player-id { max-width: 96px; }
 }
+
+
+/* ========== 手機橫向全面優化（含結算雙欄）：矮螢幕 Landscape ≤ 540px ========== */
+@media (max-height: 540px) and (orientation: landscape) {
+  /* --- 結算：左欄（名次／獎勵／紀錄）＋右欄（排名表＋固定底部按鈕列） --- */
+  #results {
+    justify-content: center; align-items: center;
+    padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 4px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + 4px);
+    background: linear-gradient(180deg, rgba(5,7,12,0.35) 0%, rgba(5,7,12,0.62) 100%);
+  }
+  .results-panel {
+    width: min(980px, 100%);
+    height: 100%;
+    max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px);
+    display: grid;
+    grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head  table"
+      "chips table"
+      "recs  table"
+      "recs  actions";
+    align-content: stretch;
+  }
+  .results-panel > .results-head { grid-area: head; padding: 10px 12px 6px; gap: 8px; }
+  .results-panel > .reward-chips { grid-area: chips; padding: 0 12px 8px; gap: 5px; }
+  .results-panel > .res-records {
+    grid-area: recs; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    margin: 0 12px 10px; padding: 7px 9px; font-size: 11.5px;
+  }
+  .results-panel > .table-wrap {
+    grid-area: table; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
+    border-top: 0; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  }
+  .results-panel > .results-actions {
+    grid-area: actions; padding: 8px 10px; gap: 6px;
+    border-left: 1px solid var(--line);
+    background: rgba(255,255,255,0.025);
+  }
+  .results-head .res-medal { width: 34px; height: 34px; }
+  .results-head .res-medal svg { width: 19px; height: 19px; }
+  .results-head h2 { font-size: 19px; white-space: nowrap; }
+  .results-head .reward-badge { padding: 5px 10px; font-size: 13px; }
+  .reward-chips .r-chip { font-size: 10.5px; padding: 2px 7px; }
+  .res-records .rr-head { flex-wrap: wrap; gap: 4px 8px; }
+  .res-records .rr-line { grid-template-columns: 6.2em minmax(0, 1fr); column-gap: 6px; padding: 1px 0; }
+  .results-panel .table-wrap th { padding: 5px 7px; font-size: 10.5px; }
+  .results-panel .table-wrap td { padding: 5px 7px; font-size: 12.5px; }
+  .results-panel .table-wrap .rank-num { width: 20px; height: 20px; font-size: 11px; }
+  .results-actions .btn { min-height: 40px; padding: 7px 8px; font-size: 13.5px; white-space: nowrap; }
+  /* 多人結算聊天鈕：改放左下，避開左欄標題 */
+  .race-chat[data-mode="results"] { top: auto; bottom: calc(var(--safe-b) + 10px); left: calc(var(--safe-l) + 6px); }
+
+  /* --- 暫停：左欄操作說明、右欄按鈕，375px 高不需捲動 --- */
+  #pause { padding: calc(var(--safe-t) + 6px) var(--safe-r) calc(var(--safe-b) + 6px) var(--safe-l); }
+  .pause-card {
+    width: min(600px, 100%);
+    max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 12px);
+    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "title actions" "keys actions";
+    gap: 8px 16px; padding: 12px 16px;
+    overflow: hidden;
+  }
+  .pause-card > div:first-child { grid-area: title; }
+  .pause-card > .key-grid { grid-area: keys; align-content: start; overflow-y: auto; min-height: 0; grid-template-columns: 1fr; gap: 5px; }
+  .pause-card > .pause-actions { grid-area: actions; justify-content: center; gap: 7px; }
+  .pause-card h2 { font-size: 20px; }
+  .pause-card .key-item { padding: 4px 8px; font-size: 11px; }
+  .pause-actions .btn { min-height: 40px; padding: 7px 12px; font-size: 14px; }
+
+  /* --- 彈窗：高度上限，標頭固定、內容捲動、底部按鈕固定 --- */
+  .records-modal { padding: calc(var(--safe-t) + 8px) calc(var(--safe-r) + 4px) calc(var(--safe-b) + 8px) calc(var(--safe-l) + 4px); }
+  .records-card, .settings-card {
+    max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px);
+    display: flex; flex-direction: column;
+  }
+  .records-head, .records-tabs, .records-mine, .settings-head, .settings-foot, .settings-version { flex: 0 0 auto; }
+  .records-body, .settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .records-tabs { padding-bottom: 6px; }
+  .records-tab { padding: 4px 10px; font-size: 12px; }
+  .records-mine { padding: 4px 14px; font-size: 12px; }
+  .records-body { padding: 6px 14px 10px; }
+  .records-switch { margin-bottom: 6px; }
+  .records-sw { padding: 5px 8px; }
+  .settings-foot { padding: 7px 12px 8px; }
+  .settings-version { padding-bottom: 5px; }
+
+  /* --- 選賽道：壓縮卡片與方向選擇，讓兩排賽道與「開始比賽」都完整可見 --- */
+  .ts-panel { max-height: 100%; }
+  .ts-panel-head { margin-bottom: 4px; }
+  .ts-panel .direction-choice { margin: 0 0 6px; gap: 6px; }
+  .ts-panel .direction-btn { padding: 3px 10px; font-size: 13px; border-radius: 8px; }
+  .ts-panel .track-svg { height: 28px; }
+  .ts-panel .track-card { padding: 4px 7px 5px; }
+  .ts-heading h2 { font-size: 19px; }
+
+  /* --- 大廳：右側入口按鈕略縮，減少與展示台重疊 --- */
+  .lobby-bottom .menu-cta { min-width: 176px; }
+  .lobby-bottom .menu-cta .btn { min-height: 40px; }
+  .lobby-bottom .btn.cta-lg { min-height: 44px; font-size: 16px; }
+}
