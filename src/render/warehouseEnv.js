@@ -260,11 +260,11 @@ function flatRibbon(track, l0, l1, y, { uvW = 1, uvH = 1, flipWinding = false } 
 // ---------- 建立環境 ----------
 
 export function buildWarehouseEnvironment(scene, group, track) {
-  const hw = track.halfWidth; // 3.4
+  const hw = track.halfWidth; // 4.8
   const shoulder = 0.9;
-  const laneHW = hw + shoulder; // 4.3
+  const laneHW = hw + shoulder; // 5.7
   const stripeW = 0.36;
-  const bollardLat = laneHW + stripeW + 0.24; // 4.9
+  const bollardLat = laneHW + stripeW + 0.24; // 6.3
   const len = track.length;
 
   // 1. 拋光水泥大廳地板
@@ -291,7 +291,7 @@ export function buildWarehouseEnvironment(scene, group, track) {
     metalness: 0.08,
     envMapIntensity: 1.1,
   });
-  const trackMesh = new THREE.Mesh(flatRibbon(track, -laneHW, laneHW, 0.012, { uvW: 1, uvH: 14 }), trackMat);
+  const trackMesh = new THREE.Mesh(flatRibbon(track, -laneHW, laneHW, 0.012, { uvW: 1, uvH: 18.5 }), trackMat);
   trackMesh.receiveShadow = true;
   group.add(trackMesh);
 
@@ -503,8 +503,8 @@ export function buildWarehouseEnvironment(scene, group, track) {
     // 在起跑直線北側排列 6 座結帳櫃台（避開賽道）
     for (let i = 0; i < 6; i++) {
       const cx = -30 + i * 13;
-      const cz = -64.5;
-      if (track.nearest(cx, cz).dist < hw + 3.2) continue;
+      const cz = -66.0;
+      if (track.nearest(cx, cz).dist < hw + 3.8) continue;
       const g = new THREE.Group();
       g.position.set(cx, 0, cz);
       const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.0, 1.6), counterBaseMat);
@@ -530,12 +530,12 @@ export function buildWarehouseEnvironment(scene, group, track) {
     for (let i = 0; i < 3; i++) {
       const bx = -22 + i * 14;
       const banner = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 1.4, 11.8),
+        new THREE.BoxGeometry(0.18, 1.45, 13.6),
         new THREE.MeshBasicMaterial({ color: zoneColors[i] })
       );
       banner.position.set(bx, 9.1, -56);
       group.add(banner);
-      for (const sz of [-4.5, 4.5]) {
+      for (const sz of [-5.2, 5.2]) {
         const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, CEIL_H - 9.1, 5), counterBaseMat);
         rod.position.set(bx, 9.1 + (CEIL_H - 9.1) / 2, -56 + sz);
         group.add(rod);
@@ -547,7 +547,7 @@ export function buildWarehouseEnvironment(scene, group, track) {
   {
     const rugDefs = [
       { x: -10, z: 38, w: 12, d: 8, col: 0x2c5b8c },
-      { x: 18, z: 34, w: 11, d: 7, col: 0xc95238 },
+      { x: 32, z: 14, w: 11, d: 7, col: 0xc95238 },
       { x: -20, z: 10, w: 10, d: 7, col: 0x4d7354 },
       { x: 10, z: 10, w: 11, d: 6.5, col: 0xd9b144 },
     ];
@@ -557,7 +557,11 @@ export function buildWarehouseEnvironment(scene, group, track) {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x2c2e32, roughness: 0.5 });
 
     for (const r of rugDefs) {
-      if (track.nearest(r.x, r.z).dist < hw + 2.5) continue;
+      let rugSafe = true;
+      for (const sx of [-r.w / 2, 0, r.w / 2]) for (const sz of [-r.d / 2, 0, r.d / 2]) {
+        if (track.nearest(r.x + sx, r.z + sz).dist < bollardLat + 0.6) rugSafe = false;
+      }
+      if (!rugSafe) continue;
       const rug = new THREE.Mesh(
         new THREE.PlaneGeometry(r.w, r.d),
         new THREE.MeshStandardMaterial({ color: r.col, roughness: 0.92 })
@@ -611,17 +615,17 @@ export function buildWarehouseEnvironment(scene, group, track) {
       g.position.set(p.x, 6.8, p.z);
       g.rotation.y = p.heading;
 
-      const body = new THREE.Mesh(new THREE.BoxGeometry(6.6, 2.0, 0.16), frameMat);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(7.8, 2.25, 0.16), frameMat);
       g.add(body);
       const tex = aisleSignTex(sg.key, sg.code, sg.title, sg.bg, sg.fg);
       const sm = new THREE.MeshBasicMaterial({ map: tex });
-      const f1 = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.88), sm);
+      const f1 = new THREE.Mesh(new THREE.PlaneGeometry(7.56, 2.08), sm);
       f1.position.z = -0.09; f1.rotation.y = Math.PI;
-      const f2 = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.88), sm);
+      const f2 = new THREE.Mesh(new THREE.PlaneGeometry(7.56, 2.08), sm);
       f2.position.z = 0.09;
       g.add(f1, f2);
 
-      for (const sx of [-2.6, 2.6]) {
+      for (const sx of [-3.1, 3.1]) {
         const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, CEIL_H - 6.8, 4), cableMat);
         cable.position.set(sx, (CEIL_H - 6.8) / 2 + 0.9, 0);
         g.add(cable);

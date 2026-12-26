@@ -139,7 +139,7 @@ export const TRACKS = {
     name: '居家倉儲大賣場',
     desc: '挑高賣場結帳大廳起跑，穿梭高聳貨架通道、樣品展示間 S 彎與底端髮夾迴轉。',
     laps: 3,
-    halfWidth: 3.4,
+    halfWidth: 4.8,
     env: 'warehouse',
     points: [
       [-42, -56], [8, -56], [58, -56], [88, -42], [92, 0], [88, 44],
