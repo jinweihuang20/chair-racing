@@ -178,13 +178,15 @@ export function textTexture(text, { w = 512, h = 128, bg = '#ffffff', fg = '#111
 // 啟動時先開始下載第一次畫面（辦公室賽道與椅子）會用到的 HDR 與貼圖，和騎士模型同時下載，
 // 不再等騎士模型全部下載完才開始下載場景。真正建立材質時會從快取拿到同一份。
 // 只預先下載第一個畫面需要的檔案，其他賽道的貼圖仍在選到該賽道時才下載，避免搶頻寬。
-export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop', 'akina', 'akagi'];
+export const ALL_TRACK_IDS = ['office', 'parking', 'rooftop', 'akina', 'akagi', 'shuto', 'warehouse'];
 
 // 各賽道實際會使用到的 HDR 與 PBR 材質組（山道使用預先烘培的天空環境反射，不需要下載 HDR）
 const TRACK_ASSETS = {
   office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
   parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'], extraTex: ['tex/concrete_garage_diff_1k.webp'] },
   rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
+  shuto: { hdr: null, tex: ['asphalt_track', 'concrete_floor_02'] },
+  warehouse: { hdr: 'empty_warehouse_01', tex: ['concrete_floor_02'] },
   akina: {
     hdr: null,
     tex: ['asphalt_track', 'forest_ground_04', 'mossy_rock', 'gravel_road', 'japanese_stone_wall', 'japanese_cedar_bark', 'pine_bark', 'concrete_floor_02'],

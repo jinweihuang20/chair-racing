@@ -121,6 +121,32 @@ export const TRACKS = {
       [-379.58, 398.33], [-390.08, 400.0], [-400.58, 405.53],
     ],
   },
+  shuto: {
+    id: 'shuto',
+    name: '東京首都高 C1',
+    desc: '夜間高架高速道路，寬敞大弧彎接長隧道減速彎與連續 S 彎，並帶有高架緩坡起伏。',
+    laps: 3,
+    halfWidth: 4.8,
+    env: 'shuto',
+    points: [
+      [-65, -95], [0, -95], [65, -95], [115, -80], [140, -40], [135, 10],
+      [115, 55], [85, 88], [40, 102], [-8, 92], [-38, 66], [-52, 32],
+      [-86, 18], [-118, 30], [-136, 2], [-132, -45], [-108, -82],
+    ],
+  },
+  warehouse: {
+    id: 'warehouse',
+    name: '居家倉儲大賣場',
+    desc: '挑高賣場結帳大廳起跑，穿梭高聳貨架通道、樣品展示間 S 彎與底端髮夾迴轉。',
+    laps: 3,
+    halfWidth: 3.4,
+    env: 'warehouse',
+    points: [
+      [-42, -56], [8, -56], [58, -56], [88, -42], [92, 0], [88, 44],
+      [56, 60], [24, 52], [4, 24], [-24, 24], [-44, 54], [-74, 64],
+      [-98, 48], [-94, 18], [-86, -18], [-82, -46],
+    ],
+  },
 };
 
 function cr(p0, p1, p2, p3, t) {
@@ -215,7 +241,7 @@ export class Track {
     }
     this.checkpointCount = 8;
           // 海拔：單程賽道依距離比例套用真實剖面；反向時同一條剖面反過來走
-          this.hasElevation = this.open && !!ELEVATION_SCALE[def.id];
+          this.hasElevation = !!ELEVATION_SCALE[def.id];
           this.elevScale = this.hasElevation ? ELEVATION_SCALE[def.id] : 0;
           this.elev = new Float64Array(N);
           if (this.hasElevation) {
@@ -242,9 +268,13 @@ export class Track {
         gradeAtS(s) {
           if (!this.hasElevation) return 0;
           const h = 2;
-          const a = Math.max(0, s - h), b = Math.min(this.length, s + h);
-          if (b - a < 1e-6) return 0;
-          return (this.heightAtS(b) - this.heightAtS(a)) / (b - a);
+          if (this.open) {
+            const a = Math.max(0, s - h), b = Math.min(this.length, s + h);
+            if (b - a < 1e-6) return 0;
+            return (this.heightAtS(b) - this.heightAtS(a)) / (b - a);
+          }
+          const a = this.wrapS(s - h), b = this.wrapS(s + h);
+          return (this.heightAtS(b) - this.heightAtS(a)) / (2 * h);
         }
 
   // 左法線（面向切線方向的左手邊）

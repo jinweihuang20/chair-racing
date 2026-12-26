@@ -4,6 +4,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { pbrSet, loadTex as loadTex2, checkerTexture, textTexture, loadHDR, clothTexture } from './assets.js';
 import { buildRemadeMountain, getMountainEnvRT } from './mountainEnv.js';
 import { buildOfficeEnvironment } from './officeEnv.js';
+import { buildShutoEnvironment } from './shutoEnv.js';
+import { buildWarehouseEnvironment } from './warehouseEnv.js';
 
 const pmremCache = new Map();
 
@@ -709,7 +711,7 @@ function slopeLineGeometry(track, atS, hw, len = 0.8) {
   const p = track.pointAtS(atS);
   const corners = [];
   for (const [lat, along] of [[hw, -len / 2], [-hw, -len / 2], [hw, len / 2], [-hw, len / 2]]) {
-    const ss = Math.max(0, Math.min(track.length, atS + along));
+    const ss = track.open ? Math.max(0, Math.min(track.length, atS + along)) : track.wrapS(atS + along);
     const y = 0.02 + track.heightAtS(ss);
     corners.push(p.x + p.nx * lat + p.tx * along, y, p.z + p.nz * lat + p.tz * along);
   }
@@ -744,6 +746,10 @@ export const ENV = {
   // 山道：秋名與赤城皆為晴朗白天
   akina: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff7e8, intensity: 3.0, dir: [0.42, 1, 0.36] }, exposure: 1.0, hemi: 0.62, hemiSky: 0xd6e8ff, hemiGround: 0x5a6648, shadowRadius: 1.6, mountain: true },
   akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff6e6, intensity: 2.8, dir: [0.45, 1, 0.3] }, exposure: 0.96, hemi: 0.58, mountain: true },
+  // 東京首都高 C1：夜間高架，自訂夜空 PMREM 環境光，冷藍月光＋暖橘路面反彈光
+  shuto: { hdr: null, customEnv: true, background: false, sun: { color: 0xa4c0ff, intensity: 1.25, dir: [0.35, 1, 0.25] }, exposure: 1.22, hemi: 0.92, hemiSky: 0x4e649c, hemiGround: 0x4d3624, shadowRadius: 2.0 },
+  // 居家倉儲大賣場：明亮工業日光燈
+  warehouse: { hdr: 'empty_warehouse_01', background: false, sun: { color: 0xfffcf5, intensity: 1.8, dir: [0.25, 1, 0.2] }, exposure: 0.96, hemi: 1.12, hemiSky: 0xffffff, hemiGround: 0x7a756e, shadowRadius: 2.4 },
 };
 
 export async function buildEnvironment(scene, track, renderer) {
@@ -758,6 +764,11 @@ export async function buildEnvironment(scene, track, renderer) {
     scene.environment = envRT.texture;
     // 明確設定背景色，避免沿用上一條賽道的 HDR 背景貼圖
     scene.background = new THREE.Color(env === 'akina' ? 0xc6d9ea : 0xc2d6e8);
+    scene.backgroundBlurriness = 0;
+    scene.backgroundIntensity = 1.0;
+  } else if (cfg.customEnv) {
+    scene.fog = null;
+    scene.background = new THREE.Color(0x060b18);
     scene.backgroundBlurriness = 0;
     scene.backgroundIntensity = 1.0;
   } else {
@@ -786,8 +797,13 @@ export async function buildEnvironment(scene, track, renderer) {
   let mountainMeta = null;
 
   let officeCtx = null;
+  let envMeta = null;
   if (env === 'office') {
     officeCtx = await buildOfficeEnvironment(scene, group, track, { makeDesk });
+  } else if (env === 'shuto') {
+    envMeta = buildShutoEnvironment(scene, group, track, renderer);
+  } else if (env === 'warehouse') {
+    envMeta = buildWarehouseEnvironment(scene, group, track);
   } else if (false) {
     const floor = surfaceMaterial('dirty_carpet', { repeatMeters: 1.5, color: 0xb9bcc4 });
     group.add(groundPlane(260, floor, 0));
@@ -982,7 +998,7 @@ export async function buildEnvironment(scene, track, renderer) {
   // 路緣（紅白）；山道改用自己的路肩、邊線與護欄
   const curb = curbMaterial();
   // 辦公室：邊界改由走道牆／隔間板呈現，不再放紅白路緣與金屬護欄
-  for (const s of (cfg.mountain || env === 'office' ? [] : [-1, 1])) {
+  for (const s of (cfg.mountain || env === 'office' || env === 'shuto' || env === 'warehouse' ? [] : [-1, 1])) {
     const cg = ribbon(track, s * (hw + shoulder), s * (hw + shoulder + 0.35), 0.02);
     const uv = cg.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) / 1.2);
@@ -1054,9 +1070,9 @@ export async function buildEnvironment(scene, track, renderer) {
   return {
     group,
     cfg,
-    fog: mountainMeta ? mountainMeta.fog : null,
-    cameraFar: mountainMeta ? mountainMeta.cameraFar : 800,
-    updateAtmosphere: mountainMeta ? mountainMeta.updateAtmosphere : null,
+    fog: mountainMeta ? mountainMeta.fog : (envMeta ? envMeta.fog : null),
+    cameraFar: mountainMeta ? mountainMeta.cameraFar : (envMeta ? envMeta.cameraFar : 800),
+    updateAtmosphere: mountainMeta ? mountainMeta.updateAtmosphere : (envMeta ? envMeta.updateAtmosphere : null),
     cullGroups: mountainMeta ? mountainMeta.cullGroups : null,
     stats: mountainMeta ? mountainMeta.stats : null,
   };

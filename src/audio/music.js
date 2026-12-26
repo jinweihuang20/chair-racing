@@ -10,6 +10,8 @@ const MUSIC_FILES = {
   rooftop: 'audio/music/rooftop.m4a', // 頂樓：Hot Roadway
   akina: 'audio/music/akina.m4a',     // 秋名山（正向／反向同一首）：Fever Stadium
   akagi: 'audio/music/akagi.m4a',     // 赤城山（正向／反向同一首）：Blossom Mountain [Remake] (Climax)
+  shuto: 'audio/music/parking.m4a',   // 東京首都高 C1：沿用 Darkness Road [Remake]（夜間飆速氛圍）
+  warehouse: 'audio/music/office.m4a', // 居家倉儲大賣場：沿用 Dizzy Racing（室內輕快氛圍）
   menu: 'audio/music/menu.m4a',       // 非比賽畫面：Funky Menu Loop
 };
 const MUSIC_GAIN = 0.32;   // 音樂音量（音效主音量為 1），避免蓋過踩地聲

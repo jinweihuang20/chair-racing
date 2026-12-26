@@ -63,6 +63,8 @@ export const TRACK_ENV_LABEL = {
   rooftop: '黃昏柏油',
   akina: '白天杉木山道',
   akagi: '白天湖畔山道',
+  shuto: '夜間高架高速',
+  warehouse: '室內倉儲賣場',
 };
 
 export const LOADING_TIPS = [
