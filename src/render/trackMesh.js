@@ -801,9 +801,9 @@ export async function buildEnvironment(scene, track, renderer) {
   if (env === 'office') {
     officeCtx = await buildOfficeEnvironment(scene, group, track, { makeDesk });
   } else if (env === 'shuto') {
-    envMeta = buildShutoEnvironment(scene, group, track, renderer);
+    envMeta = await buildShutoEnvironment(scene, group, track, renderer);
   } else if (env === 'warehouse') {
-    envMeta = buildWarehouseEnvironment(scene, group, track);
+    envMeta = await buildWarehouseEnvironment(scene, group, track);
   } else if (false) {
     const floor = surfaceMaterial('dirty_carpet', { repeatMeters: 1.5, color: 0xb9bcc4 });
     group.add(groundPlane(260, floor, 0));

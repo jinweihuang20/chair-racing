@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { loadTex, pbrSet } from './assets.js';
+import { loadGlbModels, xform, addGlbInstances } from './glbInstancer.js';
 
 // 居家倉儲大賣場（IKEA / Costco 風格室內環形賽道）環境
 // 原則：WebGL2 效能優先，無後處理、無動態大量點光源。
@@ -259,13 +261,28 @@ function flatRibbon(track, l0, l1, y, { uvW = 1, uvH = 1, flipWinding = false } 
 
 // ---------- 建立環境 ----------
 
-export function buildWarehouseEnvironment(scene, group, track) {
+export async function buildWarehouseEnvironment(scene, group, track) {
   const hw = track.halfWidth; // 4.8
   const shoulder = 0.9;
   const laneHW = hw + shoulder; // 5.7
   const stripeW = 0.36;
   const bollardLat = laneHW + stripeW + 0.24; // 6.3
   const len = track.length;
+
+  // 載入近景真實 CC0 3D 模型（重用既有辦公室模型 + 新增賣場／倉儲模型）
+  const modelsPromise = loadGlbModels({
+    sofa: 'models/warehouse/sofa_02.glb',
+    coffeeTable: 'models/warehouse/modern_coffee_table_01.glb',
+    woodCrate: 'models/warehouse/wooden_crate_01.glb',
+    plasticCrate: 'models/warehouse/plastic_crate_02.glb',
+    shelf: 'models/warehouse/steel_frame_shelves_01.glb',
+    barrel: 'models/warehouse/Barrel_01.glb',
+    handTruck: 'models/warehouse/hand_truck.glb',
+    armchair: 'models/office/modern_arm_chair_01.glb',
+    plant: 'models/office/potted_plant_02.glb',
+    wetSign: 'models/office/WetFloorSign_01.glb',
+    extinguisher: 'models/office/korean_fire_extinguisher_01.glb',
+  });
 
   // 1. 拋光水泥大廳地板
   const floorGeo = new THREE.PlaneGeometry(HALL_W, HALL_D);
@@ -274,12 +291,15 @@ export function buildWarehouseEnvironment(scene, group, track) {
     const uv = floorGeo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (HALL_W / 14), uv.getY(i) * (HALL_D / 14));
   }
+  const concPbr = pbrSet('concrete_floor_02');
   const floorMat = new THREE.MeshStandardMaterial({
     map: warehouseFloorTex(),
-    roughness: 0.48,
-    metalness: 0.08,
-    envMapIntensity: 1.0,
+    normalMap: concPbr.normalMap,
+    roughness: 0.78,
+    metalness: 0.04,
+    envMapIntensity: 0.52,
   });
+  floorMat.normalScale.set(0.22, 0.22);
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.receiveShadow = true;
   group.add(floor);
@@ -287,9 +307,9 @@ export function buildWarehouseEnvironment(scene, group, track) {
   // 2. 賽道表面（含招牌白色 IKEA 導引箭頭）
   const trackMat = new THREE.MeshStandardMaterial({
     map: warehouseTrackTex(),
-    roughness: 0.44,
-    metalness: 0.08,
-    envMapIntensity: 1.1,
+    roughness: 0.62,
+    metalness: 0.05,
+    envMapIntensity: 0.48,
   });
   const trackMesh = new THREE.Mesh(flatRibbon(track, -laneHW, laneHW, 0.012, { uvW: 1, uvH: 18.5 }), trackMat);
   trackMesh.receiveShadow = true;
@@ -346,7 +366,12 @@ export function buildWarehouseEnvironment(scene, group, track) {
 
     // 鋼構橫樑桁架（InstancedMesh）
     const trussGeo = new THREE.BoxGeometry(0.45, 0.72, HALL_D);
-    const trussMat = new THREE.MeshStandardMaterial({ color: 0x5c626b, metalness: 0.45, roughness: 0.55 });
+    const trussMat = new THREE.MeshStandardMaterial({
+      color: 0x5c626b,
+      metalness: 0.38,
+      roughness: 0.66,
+      envMapIntensity: 0.5,
+    });
     const txPositions = [];
     for (let x = -110; x <= 110; x += 22) txPositions.push(x);
     const trusses = new THREE.InstancedMesh(trussGeo, trussMat, txPositions.length);
@@ -543,6 +568,7 @@ export function buildWarehouseEnvironment(scene, group, track) {
     }
   }
 
+  const showroomPlacements = [];
   // 8. 樣品展示間區（中央 S 彎兩側）：色彩地毯、木格柵隔板、簡約家具量體與暖燈
   {
     const rugDefs = [
@@ -552,7 +578,6 @@ export function buildWarehouseEnvironment(scene, group, track) {
       { x: 10, z: 10, w: 11, d: 6.5, col: 0xd9b144 },
     ];
     const woodMat = new THREE.MeshStandardMaterial({ color: 0xba8d58, roughness: 0.72 });
-    const sofaMat = new THREE.MeshStandardMaterial({ color: 0xe5e0d4, roughness: 0.88 });
     const shadeMat = new THREE.MeshBasicMaterial({ color: 0xffebb8 });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x2c2e32, roughness: 0.5 });
 
@@ -579,13 +604,8 @@ export function buildWarehouseEnvironment(scene, group, track) {
       panel.position.set(r.x, 1.45, r.z + r.d * 0.35);
       group.add(panel);
 
-      // 簡約沙發與茶几
-      const sofa = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 1.2), sofaMat);
-      sofa.position.set(r.x - 1.2, 0.425, r.z);
-      group.add(sofa);
-      const tbl = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.42, 0.9), woodMat);
-      tbl.position.set(r.x + 1.6, 0.21, r.z);
-      group.add(tbl);
+      // 真實 CC0 展示家具在後方統一以 InstancedMesh 放置（保留地毯、展示背板與暖燈）
+      showroomPlacements.push(r);
 
       // 暖光立燈
       const lp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.1, 6), poleMat);
@@ -632,6 +652,123 @@ export function buildWarehouseEnvironment(scene, group, track) {
       }
       group.add(g);
     }
+  }
+
+
+  // 10. 近景真實 CC0 3D 道具實例化放置（展示間家具、木箱／塑膠物流箱、工業油桶、手推車、警示立牌、滅火器）
+  const models = await modelsPromise;
+  {
+    const rnd = seededRandom(5150);
+    // 10a. 展示間真實家具（沙發、茶几、單人扶手椅、盆栽、鋼架層架）
+    const sofaM = [], tblM = [], armM = [], plantM = [], shelfM = [];
+    for (const r of showroomPlacements) {
+      const f = 1.45; // 放大到與賽道／大廳比例舒服協調的展示尺寸
+      if (models.sofa) {
+        const s = (2.75 / Math.max(0.5, models.sofa.size.x)) * (f * 0.85);
+        sofaM.push(xform(r.x - 1.3, 0.02, r.z + 0.6, Math.PI, s));
+      }
+      if (models.coffeeTable) {
+        const s = (1.35 / Math.max(0.3, models.coffeeTable.size.x)) * (f * 0.85);
+        tblM.push(xform(r.x - 1.2, 0.02, r.z - 1.0, 0, s));
+      }
+      if (models.armchair) {
+        const s = (0.95 / Math.max(0.3, models.armchair.size.x)) * (f * 0.85);
+        armM.push(xform(r.x + 1.9, 0.02, r.z - 0.1, -Math.PI * 0.65, s));
+      }
+      if (models.plant) {
+        const s = (1.45 / Math.max(0.3, models.plant.size.y)) * (f * 0.8);
+        plantM.push(xform(r.x - r.w * 0.36, 0.02, r.z + r.d * 0.22, rnd() * Math.PI * 2, s));
+        plantM.push(xform(r.x + r.w * 0.36, 0.02, r.z - r.d * 0.18, rnd() * Math.PI * 2, s * 0.92));
+      }
+      if (models.shelf) {
+        const s = (2.3 / Math.max(0.5, models.shelf.size.y));
+        shelfM.push(xform(r.x + r.w * 0.28, 0.02, r.z + r.d * 0.25, Math.PI, s));
+      }
+    }
+    addGlbInstances(group, models.sofa, sofaM, { receiveShadow: true });
+    addGlbInstances(group, models.coffeeTable, tblM, { receiveShadow: true });
+    addGlbInstances(group, models.armchair, armM, { receiveShadow: true });
+    addGlbInstances(group, models.plant, plantM);
+    addGlbInstances(group, models.shelf, shelfM);
+
+    // 10b. 沿賽道兩側安全外緣（嚴格距護柱 >= 1.2m）擺放真實物流道具
+    const woodCrateM = [], plasticCrateM = [], barrelM = [], handTruckM = [], wetSignM = [], extM = [];
+    const safeProp = (x, z, extra = 1.3) => {
+      if (Math.abs(x) > HALL_W / 2 - 4 || Math.abs(z) > HALL_D / 2 - 4) return false;
+      return track.nearest(x, z).dist >= bollardLat + extra;
+    };
+
+    // 結帳區與起跑直線兩側顯眼近景：手推車、堆疊木箱、塑膠物流箱、黃色小心地滑牌
+    for (const [sFrac, side] of [
+      [0.025, 1], [0.055, -1], [0.09, 1], [0.14, 1], [0.18, -1],
+      [0.24, 1], [0.30, -1], [0.38, 1], [0.46, 1], [0.56, -1],
+      [0.64, 1], [0.72, -1], [0.79, 1], [0.86, -1], [0.92, 1], [0.96, -1],
+    ]) {
+      const s = sFrac * len;
+      const p = track.pointAtS(s, side * (bollardLat + 1.9 + rnd() * 1.1));
+      if (!safeProp(p.x, p.z, 1.3)) continue;
+      const rot = p.heading + (rnd() - 0.5) * 0.6;
+      const roll = Math.floor(sFrac * 100) % 4;
+      if (roll === 0 && models.woodCrate) {
+        const sc = 1.45 / Math.max(0.3, models.woodCrate.size.y);
+        woodCrateM.push(xform(p.x, 0, p.z, rot, sc));
+        woodCrateM.push(xform(p.x + p.tx * 1.5, 0, p.z + p.tz * 1.5, rot + 0.15, sc * 0.92));
+        woodCrateM.push(xform(p.x + p.tx * 0.4, 1.43, p.z + p.tz * 0.4, rot - 0.2, sc * 0.85));
+      } else if (roll === 1 && models.plasticCrate) {
+        const sc = 0.72 / Math.max(0.2, models.plasticCrate.size.y);
+        plasticCrateM.push(xform(p.x, 0, p.z, rot, sc));
+        plasticCrateM.push(xform(p.x, 0.71, p.z, rot + 0.18, sc));
+        plasticCrateM.push(xform(p.x + p.tx * 1.25, 0, p.z + p.tz * 1.25, rot - 0.1, sc));
+      } else if (roll === 2 && models.barrel) {
+        const sc = 1.12 / Math.max(0.3, models.barrel.size.y);
+        barrelM.push(xform(p.x, 0, p.z, rot, sc));
+        barrelM.push(xform(p.x + p.tx * 0.92, 0, p.z + p.tz * 0.92, rot + 1.1, sc));
+        barrelM.push(xform(p.x + p.tx * 0.46 + p.nx * side * 0.85, 0, p.z + p.tz * 0.46 + p.nz * side * 0.85, rot + 2.0, sc));
+      } else if (models.handTruck) {
+        const sc = 1.45 / Math.max(0.3, models.handTruck.size.y);
+        handTruckM.push(xform(p.x, 0, p.z, rot + Math.PI * 0.5, sc));
+      }
+    }
+
+    // 明確在起跑視角與彎道旁多擺幾組顯眼道具（確保進場第一眼就看到真實 CC0 模型）
+    for (const [s, side, kind] of [
+      [16, 1, 'handTruck'], [24, 1, 'woodCrate'], [34, 1, 'barrel'], [44, -1, 'plasticCrate'],
+      [20, 1, 'wetSign'], [290, 1, 'wetSign'], [360, -1, 'wetSign'], [470, 1, 'wetSign'],
+      [10, 1, 'extinguisher'], [155, -1, 'extinguisher'], [320, 1, 'extinguisher'], [430, -1, 'extinguisher'],
+    ]) {
+      const p = track.pointAtS(s, side * (bollardLat + (kind === 'wetSign' || kind === 'extinguisher' ? 1.15 : 2.1)));
+      if (!safeProp(p.x, p.z, kind === 'wetSign' || kind === 'extinguisher' ? 0.85 : 1.4)) continue;
+      if (kind === 'handTruck' && models.handTruck) {
+        const sc = 1.55 / Math.max(0.3, models.handTruck.size.y);
+        handTruckM.push(xform(p.x, 0, p.z, p.heading - Math.PI * 0.35, sc));
+      } else if (kind === 'woodCrate' && models.woodCrate) {
+        const sc = 1.5 / Math.max(0.3, models.woodCrate.size.y);
+        woodCrateM.push(xform(p.x, 0, p.z, p.heading + 0.12, sc));
+        woodCrateM.push(xform(p.x + p.tx * 1.4, 0, p.z + p.tz * 1.4, p.heading - 0.1, sc));
+        woodCrateM.push(xform(p.x + p.tx * 0.25, 1.48, p.z + p.tz * 0.25, p.heading + 0.35, sc * 0.9));
+      } else if (kind === 'barrel' && models.barrel) {
+        const sc = 1.15 / Math.max(0.3, models.barrel.size.y);
+        barrelM.push(xform(p.x, 0, p.z, p.heading, sc));
+        barrelM.push(xform(p.x + p.tx * 0.95, 0, p.z + p.tz * 0.95, p.heading + 1.2, sc));
+      } else if (kind === 'plasticCrate' && models.plasticCrate) {
+        const sc = 0.78 / Math.max(0.2, models.plasticCrate.size.y);
+        plasticCrateM.push(xform(p.x, 0, p.z, p.heading + 0.2, sc));
+        plasticCrateM.push(xform(p.x, 0.77, p.z, p.heading - 0.15, sc));
+      } else if (kind === 'wetSign' && models.wetSign) {
+        const sc = 0.95 / Math.max(0.2, models.wetSign.size.y);
+        wetSignM.push(xform(p.x, 0, p.z, p.heading + (side > 0 ? -0.5 : 0.5), sc));
+      } else if (kind === 'extinguisher' && models.extinguisher) {
+        const sc = 0.9 / Math.max(0.2, models.extinguisher.size.y);
+        extM.push(xform(p.x, 0, p.z, p.heading, sc));
+      }
+    }
+
+    addGlbInstances(group, models.woodCrate, woodCrateM, { receiveShadow: true });
+    addGlbInstances(group, models.plasticCrate, plasticCrateM, { receiveShadow: true });
+    addGlbInstances(group, models.barrel, barrelM, { receiveShadow: true });
+    addGlbInstances(group, models.handTruck, handTruckM);
+    addGlbInstances(group, models.wetSign, wetSignM);
+    addGlbInstances(group, models.extinguisher, extM);
   }
 
   return {

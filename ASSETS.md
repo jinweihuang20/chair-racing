@@ -56,3 +56,25 @@
 | `public/tex/office_cubicle_fabric_*_512.webp` | 隔間布面 | Poly Haven 布料貼圖，縮小為 512px | CC0 1.0 |
 
 - 模型經 Draco 壓縮，解碼器放在 `public/draco/`（Three.js 隨附的 Draco 解碼器）。
+
+## 東京首都高 C1 與居家倉儲大賣場近景寫實化資產（Poly Haven CC0 1.0）
+
+所有新增 3D 模型皆轉為自包含二進位 GLB（貼圖壓縮至 512px JPEG），透過 `InstancedMesh` 實例化繪製；`concrete_wall_003` PBR 貼圖壓縮為 512px WebP。
+
+| 資產名稱 | 用途 | 來源網址 | 授權 |
+| --- | --- | --- | --- |
+| `public/models/warehouse/sofa_02.glb` (165 KB) | 大賣場展示間沙發 | https://polyhaven.com/a/sofa_02 | CC0 1.0 |
+| `public/models/warehouse/modern_coffee_table_01.glb` (213 KB) | 大賣場展示間茶几 | https://polyhaven.com/a/modern_coffee_table_01 | CC0 1.0 |
+| `public/models/warehouse/wooden_crate_01.glb` (307 KB) | 大賣場堆疊木箱 | https://polyhaven.com/a/wooden_crate_01 | CC0 1.0 |
+| `public/models/warehouse/plastic_crate_02.glb` (320 KB) | 大賣場堆疊塑膠物流箱 | https://polyhaven.com/a/plastic_crate_02 | CC0 1.0 |
+| `public/models/warehouse/steel_frame_shelves_01.glb` (221 KB) | 大賣場展示間鋼架 | https://polyhaven.com/a/steel_frame_shelves_01 | CC0 1.0 |
+| `public/models/warehouse/Barrel_01.glb` (215 KB) | 大賣場工業桶 | https://polyhaven.com/a/Barrel_01 | CC0 1.0 |
+| `public/models/warehouse/hand_truck.glb` (665 KB) | 大賣場倉儲手推車 | https://polyhaven.com/a/hand_truck | CC0 1.0 |
+| `public/models/shuto/utility_box_01.glb` (247 KB) | 首都高路側控制電箱 | https://polyhaven.com/a/utility_box_01 | CC0 1.0 |
+| `public/models/shuto/utility_box_02.glb` (306 KB) | 首都高隧道口／高架配電櫃 | https://polyhaven.com/a/utility_box_02 | CC0 1.0 |
+| `public/models/shuto/Barrel_02.glb` (165 KB) | 首都高警示防撞桶 | https://polyhaven.com/a/Barrel_02 | CC0 1.0 |
+| `public/models/shuto/old_tyre.glb` (205 KB) | 首都高彎道緩衝輪胎疊 | https://polyhaven.com/a/old_tyre | CC0 1.0 |
+| `public/models/shuto/industrial_wall_lamp.glb` (345 KB) | 首都高隧道內壁工業壁燈 | https://polyhaven.com/a/industrial_wall_lamp | CC0 1.0 |
+| `public/tex/concrete_wall_003_{diff,nor_gl,arm}_512.webp` (112 KB) | 首都高高架混凝土／隧道內壁與洞口 PBR | https://polyhaven.com/a/concrete_wall_003 | CC0 1.0 |
+
+（另重用專案既有 Poly Haven CC0 資產：`modern_arm_chair_01.glb`、`potted_plant_02.glb`、`WetFloorSign_01.glb`、`korean_fire_extinguisher_01.glb`、`concrete_floor_02`、`asphalt_track` 與 `guardrail_metal`。）

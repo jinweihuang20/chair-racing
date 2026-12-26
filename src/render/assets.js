@@ -185,8 +185,17 @@ const TRACK_ASSETS = {
   office: { hdr: 'empty_warehouse_01', tex: ['dirty_carpet', 'laminate_floor_02'] },
   parking: { hdr: 'parking_garage', tex: ['concrete_floor_02'], extraTex: ['tex/concrete_garage_diff_1k.webp'] },
   rooftop: { hdr: 'venice_sunset', tex: ['asphalt_track', 'floor_tiles_06'] },
-  shuto: { hdr: null, tex: ['asphalt_track', 'concrete_floor_02'] },
-  warehouse: { hdr: 'empty_warehouse_01', tex: ['concrete_floor_02'] },
+  shuto: {
+    hdr: null,
+    tex: ['asphalt_track', 'concrete_floor_02'],
+    extraTex: ['tex/concrete_wall_003_diff_512.webp', 'tex/guardrail_metal_diff_512.webp'],
+    extraTexLinear: ['tex/concrete_wall_003_nor_gl_512.webp', 'tex/concrete_wall_003_arm_512.webp', 'tex/guardrail_metal_nor_gl_512.webp', 'tex/guardrail_metal_arm_512.webp'],
+  },
+  warehouse: {
+    hdr: 'empty_warehouse_01',
+    tex: ['concrete_floor_02'],
+    extraTexLinear: ['tex/guardrail_metal_nor_gl_512.webp', 'tex/guardrail_metal_arm_512.webp'],
+  },
   akina: {
     hdr: null,
     tex: ['asphalt_track', 'forest_ground_04', 'mossy_rock', 'gravel_road', 'japanese_stone_wall', 'japanese_cedar_bark', 'pine_bark', 'concrete_floor_02'],

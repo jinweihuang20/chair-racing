@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { loadTex, pbrSet } from './assets.js';
+import { loadGlbModels, xform, addGlbInstances } from './glbInstancer.js';
 
 // 東京首都高 C1（夜間高架高速道路）環境
 // 原則：WebGL2 效能優先，無後處理、無動態大量點光源。
@@ -484,7 +486,7 @@ function wallRange(track, i0, i1, lateral, y0, y1, { uvLen = 4, flipSign = false
 
 // ---------- 建立環境 ----------
 
-export function buildShutoEnvironment(scene, group, track, renderer) {
+export async function buildShutoEnvironment(scene, group, track, renderer) {
   const hw = track.halfWidth; // 4.8
   const shoulder = 0.9;
   const deckHW = hw + shoulder; // 5.7
@@ -494,6 +496,13 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
 
   const n = track.n;
   const len = track.length;
+  const modelsPromise = loadGlbModels({
+    utilBox1: 'models/shuto/utility_box_01.glb',
+    utilBox2: 'models/shuto/utility_box_02.glb',
+    barrel: 'models/shuto/Barrel_02.glb',
+    tyre: 'models/shuto/old_tyre.glb',
+    wallLamp: 'models/shuto/industrial_wall_lamp.glb',
+  });
   const tStartIdx = Math.round(SHUTO_TUNNEL_START_U * n);
   const tEndIdx = Math.round(SHUTO_TUNNEL_END_U * n);
   const inTunnelIdx = (i) => i >= tStartIdx && i <= tEndIdx;
@@ -554,12 +563,27 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
   group.add(cityGround);
 
   // 3. 高架橋道路表面（暗黑濕潤質感瀝青 + 清晰雙車道白線與邊線）
+  const asphaltPbr = pbrSet('asphalt_track');
+  const concWallNor = loadTex('tex/concrete_wall_003_nor_gl_512.webp');
+  const concWallArm = loadTex('tex/concrete_wall_003_arm_512.webp');
+  const concWallDiff = loadTex('tex/concrete_wall_003_diff_512.webp', { srgb: true });
+  for (const t of [concWallNor, concWallArm, concWallDiff]) {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+  }
+  const metalNor = loadTex('tex/guardrail_metal_nor_gl_512.webp');
+  const metalArm = loadTex('tex/guardrail_metal_arm_512.webp');
+  for (const t of [metalNor, metalArm]) {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+  }
+
   const roadMat = new THREE.MeshStandardMaterial({
     map: shutoRoadTex(),
     color: 0xffffff,
-    roughness: 0.46,
-    metalness: 0.14,
-    envMapIntensity: 1.6,
+    roughness: 0.52,
+    metalness: 0.12,
+    envMapIntensity: 1.25,
   });
   const roadMesh = new THREE.Mesh(ribbonRange(track, 0, n, -deckHW, deckHW, 0.014, 0.014, { uvW: 1, uvH: 18 }), roadMat);
   roadMesh.receiveShadow = true;
@@ -579,7 +603,7 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
   }
 
   // 4. 高架橋箱型結構底板與兩側混凝土側樑
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x4c5464, roughness: 0.84, metalness: 0.06, side: THREE.DoubleSide });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x6c7587, roughness: 0.9, metalness: 0.06, side: THREE.DoubleSide });
   const underMat = new THREE.MeshStandardMaterial({ color: 0x20242e, roughness: 0.92, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(ribbonRange(track, 0, n, -barrierLat - 0.3, barrierLat + 0.3, -DECK_DEPTH, -DECK_DEPTH, { flipWinding: true }), underMat));
   for (const sgn of [-1, 1]) {
@@ -606,7 +630,7 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
     const pierCount = Math.floor(len / pierStep);
     const colGeo = new THREE.BoxGeometry(2.6, 1, 2.2);
     const capGeo = new THREE.BoxGeometry(barrierLat * 2 + 1.0, 1.15, 2.5);
-    const pierMat = new THREE.MeshStandardMaterial({ color: 0x495162, roughness: 0.85, metalness: 0.06 });
+    const pierMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x656e80, roughness: 0.92, metalness: 0.05 });
     const cols = new THREE.InstancedMesh(colGeo, pierMat, pierCount);
     const caps = new THREE.InstancedMesh(capGeo, pierMat, pierCount);
     const dummy = new THREE.Object3D();
@@ -634,12 +658,15 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
   {
     const wallMat = new THREE.MeshStandardMaterial({
       map: shutoTunnelWallTex(),
-      roughness: 0.62,
+      normalMap: concWallNor,
+      roughnessMap: concWallArm,
+      roughness: 0.72,
       metalness: 0.08,
-      emissive: 0x3d2a16,
-      emissiveIntensity: 0.62,
+      emissive: 0x422d18,
+      emissiveIntensity: 0.68,
       side: THREE.DoubleSide,
     });
+    wallMat.normalScale.set(0.4, 0.4);
     const ceilInnerMat = new THREE.MeshStandardMaterial({
       map: shutoTunnelCeilTex(),
       roughness: 0.82,
@@ -677,7 +704,7 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
     const floorGlowGeo = new THREE.PlaneGeometry(deckHW * 2.0, 9.5);
     floorGlowGeo.rotateX(-Math.PI / 2);
     const floorGlowMat = new THREE.MeshBasicMaterial({
-      map: softGlowTex('tun_floor', 'rgba(255,176,82,0.32)', 'rgba(255,130,38,0.11)'),
+      map: softGlowTex('tun_floor', 'rgba(255,176,82,0.18)', 'rgba(255,130,38,0.06)'),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -735,7 +762,7 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
     group.add(studs);
 
     // 隧道入口與出口混凝土門架
-    const portalMat = new THREE.MeshStandardMaterial({ color: 0x3b404c, roughness: 0.78 });
+    const portalMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x5c6473, roughness: 0.86 });
     const portalSignTex = shutoGantrySignTex('tunnel', 'C1 汐留隧道', 'TUNNEL 注意減速', 'C1');
     const portalSignMat = new THREE.MeshBasicMaterial({ map: portalSignTex });
     for (const [sPortal, faceBack] of [[track.s[tStartIdx], true], [track.s[tEndIdx], false]]) {
@@ -783,7 +810,7 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
     const poolGeo = new THREE.PlaneGeometry(7.2, 11.2);
     poolGeo.rotateX(-Math.PI / 2);
 
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x8690a0, metalness: 0.55, roughness: 0.45 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x8c96a6, normalMap: metalNor, roughnessMap: metalArm, metalness: 0.62, roughness: 0.5 });
     const headMat = new THREE.MeshBasicMaterial({ color: 0xffd28a });
     const poolMat = new THREE.MeshBasicMaterial({
       map: softGlowTex('lamp_pool', 'rgba(255,190,104,0.34)', 'rgba(255,145,58,0.10)'),
@@ -837,7 +864,7 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
       { u: 0.66, key: 'shibuya', l1: '涉谷・新宿', l2: '← 東京鐵塔・谷町', badge: 'C1' },
       { u: 0.86, key: 'hamazaki', l1: '濱崎橋・終點', l2: '↑ 直線衝刺區', badge: 'C1' },
     ];
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x5c6473, metalness: 0.65, roughness: 0.45 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x6e7888, normalMap: metalNor, roughnessMap: metalArm, metalness: 0.68, roughness: 0.52 });
     for (const sg of signs) {
       const s = sg.u * len;
       const p = track.pointAtS(s);
@@ -957,6 +984,95 @@ export function buildShutoEnvironment(scene, group, track, renderer) {
       card.lookAt(0, GROUND_Y + cardH * (isTower ? 0.54 : 0.45), 0);
       group.add(card);
     }
+  }
+
+
+  // 13. 近景真實 CC0 3D 道具實例化放置（路側電箱、防撞桶、廢輪胎緩衝墊、隧道工業壁燈）
+  const shModels = await modelsPromise;
+  {
+    const util1M = [], util2M = [], barrelM = [], tyreM = [], lampM = [];
+
+    // 13a. 隧道內壁工業壁燈（沿雙側內壁 ±(tunnelHW - 0.12)，高 y=4.6m）
+    if (shModels.wallLamp) {
+      const sc = 0.72 / Math.max(0.2, shModels.wallLamp.size.y);
+      const tLen = track.s[tEndIdx] - track.s[tStartIdx];
+      const count = Math.floor(tLen / 16);
+      for (let i = 0; i < count; i++) {
+        const s = track.s[tStartIdx] + (i + 0.5) * (tLen / count);
+        const ey = track.heightAtS(s);
+        for (const side of [-1, 1]) {
+          const p = track.pointAtS(s, side * (tunnelHW - 0.18));
+          lampM.push(xform(p.x, ey + 4.4, p.z, p.heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2), sc));
+        }
+      }
+      addGlbInstances(group, shModels.wallLamp, lampM);
+    }
+
+    // 13b. 隧道洞口兩側與急彎外側：防撞警示桶、道路電箱、廢輪胎緩衝疊（嚴格位於護欄外緣/路肩，絕不擋路）
+    const portalSpots = [
+      [track.s[tStartIdx] - 5.5, -1], [track.s[tStartIdx] - 5.5, 1],
+      [track.s[tEndIdx] + 5.5, -1], [track.s[tEndIdx] + 5.5, 1],
+    ];
+    for (const [s, side] of portalSpots) {
+      const p = track.pointAtS(s, side * (deckHW - 0.15));
+      const ey = track.heightAtS(s);
+      if (shModels.barrel) {
+        const sc = 1.05 / Math.max(0.3, shModels.barrel.size.y);
+        barrelM.push(xform(p.x, ey + 0.02, p.z, p.heading, sc));
+        barrelM.push(xform(p.x - p.tx * 0.85, ey + 0.02, p.z - p.tz * 0.85, p.heading + 1.1, sc));
+      }
+      const pu = track.pointAtS(s - 3.5, side * (barrierLat + 0.65));
+      if (shModels.utilBox2 && side > 0) {
+        const sc = 1.8 / Math.max(0.3, shModels.utilBox2.size.y);
+        util2M.push(xform(pu.x, ey - 0.1, pu.z, pu.heading - Math.PI / 2, sc));
+      }
+    }
+
+    // 沿起跑直線與高速彎道外側擺放道路控制電箱（護欄外基座）與防撞輪胎疊
+    for (let u = 0.04; u < 0.96; u += 0.08) {
+      const s = u * len;
+      if (inTunnelS(s)) continue;
+      const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
+      const ey = track.heightAtS(s);
+      const pBox = track.pointAtS(s, side * (barrierLat - 0.42));
+      if (shModels.utilBox1 && (u < 0.38 || u > 0.64)) {
+        if (Math.abs(u - 0.06) < 0.03 || Math.abs(u - 0.22) < 0.03 || Math.abs(u - 0.68) < 0.03 || Math.abs(u - 0.84) < 0.03) {
+          const sc = 1.48 / Math.max(0.3, shModels.utilBox1.size.y);
+          util1M.push(xform(pBox.x, ey + 0.02, pBox.z, pBox.heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2), sc));
+        }
+      }
+      const pTyre = track.pointAtS(s + 9, -side * (deckHW - 0.28));
+      if (shModels.tyre) {
+        const eyt = track.heightAtS(s + 9);
+        const sc = 0.78 / Math.max(0.2, Math.max(shModels.tyre.size.x, shModels.tyre.size.y));
+        // 若模型原始方向為直立輪胎（高 > 厚），繞 X 軸放平再疊高
+        const upright = shModels.tyre.size.y > Math.min(shModels.tyre.size.x, shModels.tyre.size.z) * 1.3;
+        const thick = (upright ? Math.min(shModels.tyre.size.x, shModels.tyre.size.z) : shModels.tyre.size.y) * sc;
+        const rx = upright ? Math.PI / 2 : 0;
+        const yOff = upright ? thick * 0.52 : 0.02;
+        tyreM.push(xform(pTyre.x, eyt + yOff, pTyre.z, pTyre.heading, sc, sc, sc, rx, 0));
+        tyreM.push(xform(pTyre.x, eyt + yOff + thick * 0.92, pTyre.z, pTyre.heading + 0.8, sc, sc, sc, rx, 0));
+      }
+    }
+
+    // 起跑直線顯眼處（s=52m, 76m）放置防撞桶與電箱，讓第一眼就有首都高寫實設備細節
+    for (const [s, side] of [[52, -1], [68, 1], [86, -1]]) {
+      const ey = track.heightAtS(s);
+      const p = track.pointAtS(s, side * (barrierLat - 0.45));
+      if (shModels.utilBox2 && s === 52) {
+        const sc = 1.72 / Math.max(0.3, shModels.utilBox2.size.y);
+        util2M.push(xform(p.x, ey + 0.02, p.z, p.heading + Math.PI / 2, sc));
+      } else if (shModels.barrel) {
+        const sc = 1.05 / Math.max(0.3, shModels.barrel.size.y);
+        barrelM.push(xform(p.x, ey + 0.02, p.z, p.heading, sc));
+        barrelM.push(xform(p.x + p.tx * 0.75, ey + 0.02, p.z + p.tz * 0.75, p.heading + 0.9, sc));
+      }
+    }
+
+    addGlbInstances(group, shModels.utilBox1, util1M);
+    addGlbInstances(group, shModels.utilBox2, util2M);
+    addGlbInstances(group, shModels.barrel, barrelM);
+    addGlbInstances(group, shModels.tyre, tyreM);
   }
 
   return {
