@@ -2017,9 +2017,9 @@ function buildLobbyLineup(room) {
     const tw = Math.min(220, g.measureText(label).width);
     const pw = Math.max(82, tw + 34);
     const px = (256 - pw) / 2;
-    g.fillStyle = p.id === mpClient.playerId ? 'rgba(240,184,64,0.92)' : 'rgba(10,14,22,0.85)';
+    g.fillStyle = p.id === mpClient.playerId ? 'rgba(243,245,248,0.94)' : 'rgba(10,14,22,0.85)';
     g.beginPath(); g.roundRect(px, 10, pw, 40, 8); g.fill();
-    g.fillStyle = p.id === mpClient.playerId ? '#140e02' : '#f8fafc';
+    g.fillStyle = p.id === mpClient.playerId ? '#0b0d12' : '#f8fafc';
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(label, 128, 31, pw - 16);
     const tex = new THREE.CanvasTexture(cv);
@@ -2872,7 +2872,7 @@ function drawMinimap(world) {
 
   // 起終點線
   const p0 = t.pointAtS(0);
-  g.strokeStyle = '#f0b840'; g.lineWidth = 5;
+  g.strokeStyle = '#e53935'; g.lineWidth = 5;
   g.beginPath(); g.moveTo(X(p0.x + p0.nx * t.halfWidth * 1.4), Z(p0.z + p0.nz * t.halfWidth * 1.4)); g.lineTo(X(p0.x - p0.nx * t.halfWidth * 1.4), Z(p0.z - p0.nz * t.halfWidth * 1.4)); g.stroke();
   if (t.open) {
     // 單程賽道：終點線
@@ -2884,7 +2884,7 @@ function drawMinimap(world) {
   // 車手標記
   for (const r of [...world.racers].reverse()) {
     const isMe = r.id === activeLocalPlayerId;
-    g.fillStyle = isMe ? '#f0b840' : r.custom.color;
+    g.fillStyle = isMe ? '#f3f5f8' : r.custom.color;
     g.beginPath(); g.arc(X(r.x), Z(r.z), isMe ? 9.5 : (r.isBotFill ? 5.5 : 7), 0, Math.PI * 2); g.fill();
     g.strokeStyle = isMe ? '#0b0d10' : (r.isBotFill ? 'rgba(255,255,255,0.65)' : '#38bdf8'); g.lineWidth = isMe ? 2.5 : 2; g.stroke();
   }

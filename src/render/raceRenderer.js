@@ -85,7 +85,7 @@ function makeNameplateSprite(name, { color = '#f0b840', isAI = false, isBotFill 
   g.beginPath();
   g.roundRect(px, py, pillW, pillH, 10);
   g.fill();
-  g.strokeStyle = isBotFill ? 'rgba(255,255,255,0.22)' : 'rgba(240,184,64,0.68)';
+  g.strokeStyle = isBotFill ? 'rgba(255,255,255,0.22)' : 'rgba(243,245,248,0.62)';
   g.lineWidth = 2.5;
   g.stroke();
 

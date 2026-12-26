@@ -120,12 +120,12 @@ export function buildTrackSvg(points, { active = false, open = false, reverse = 
   const startX = sx(startPt[0]).toFixed(1);
   const startY = sz(startPt[1]).toFixed(1);
   const endMark = open ? `<rect x="${(sx(endPt[0]) - 3).toFixed(1)}" y="${(sz(endPt[1]) - 3).toFixed(1)}" width="6" height="6" fill="#f4f6f8" stroke="#0b0d10" stroke-width="1.2"/>` : '';
-  const stroke = active ? '#f0b840' : 'rgba(244,246,248,0.68)';
-  const glow = active ? 'rgba(240,184,64,0.28)' : 'rgba(255,255,255,0.12)';
+  const stroke = active ? '#f3f5f8' : 'rgba(244,246,248,0.68)';
+  const glow = active ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.12)';
   return `<svg viewBox="0 0 ${W} ${H}" class="track-svg" aria-hidden="true">
     <path d="${d}" fill="none" stroke="${glow}" stroke-width="8.5" stroke-linejoin="round" stroke-linecap="round"/>
     <path d="${d}" fill="none" stroke="${stroke}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${startX}" cy="${startY}" r="3.4" fill="${active ? '#e63946' : '#f0b840'}" stroke="#0b0d10" stroke-width="1.4"/>
+    <circle cx="${startX}" cy="${startY}" r="3.4" fill="${active ? '#e53935' : '#c9d1dc'}" stroke="#0b0d10" stroke-width="1.4"/>
     ${endMark}
   </svg>`;
 }

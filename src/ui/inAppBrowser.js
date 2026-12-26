@@ -119,14 +119,14 @@ export function showInAppBrowserGate(info) {
   display:flex;align-items:flex-start;justify-content:center;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));box-sizing:border-box}
 .iab-gate *{box-sizing:border-box}
 .iab-card{width:100%;max-width:440px;margin:auto 0;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.13);border-radius:14px;padding:22px 20px}
-.iab-title{margin:0 0 10px;font-size:21px;line-height:1.35;color:#f0b840}
+.iab-title{margin:0 0 10px;font-size:21px;line-height:1.35;color:#f3f5f8}
 .iab-lead{margin:0 0 16px;font-size:15px;line-height:1.6;color:#f3f5f8}
 .iab-steps{margin:0 0 16px;padding:12px 14px 12px 34px;background:rgba(0,0,0,.28);border-radius:10px;font-size:15px;line-height:1.7}
 .iab-steps li+li{margin-top:4px}
 .iab-label{font-size:13px;color:#9aa3b2;margin:0 0 6px}
 .iab-url{width:100%;font-size:14px;padding:10px 12px;border-radius:9px;border:1px solid rgba(255,255,255,.24);background:#0b0e14;color:#f3f5f8;margin:0 0 10px}
 .iab-btn{display:block;width:100%;padding:13px 14px;border-radius:10px;font-size:16px;font-weight:700;border:none;cursor:pointer;margin:0 0 10px}
-.iab-btn.primary{background:#f0b840;color:#1a1204}
+.iab-btn.primary{background:#f3f5f8;color:#0b0d12}
 .iab-btn.secondary{background:rgba(255,255,255,.085);color:#f3f5f8;border:1px solid rgba(255,255,255,.24)}
 .iab-note{margin:6px 0 0;font-size:13px;line-height:1.6;color:#9aa3b2}
 .iab-status{min-height:1.4em;margin:0 0 4px;font-size:14px;color:#2ed573}
@@ -161,7 +161,7 @@ export function showInAppBrowserGate(info) {
       status.style.color = '#2ed573';
       status.textContent = '已複製連結，請打開手機的預設瀏覽器貼上並前往。';
     } else {
-      status.style.color = '#f0b840';
+      status.style.color = '#d8dee9';
       status.textContent = '無法自動複製，請長按上方連結全選後複製。';
       urlInput.focus();
       urlInput.select();
