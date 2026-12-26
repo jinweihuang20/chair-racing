@@ -9,6 +9,7 @@ import { SkidMarks } from './skidMarks.js';
 import { NitroFx } from './nitroFx.js';
 import { GhostRenderer } from './ghostRenderer.js';
 import { PetFleet } from './petFollower.js';
+import { FootPushFx } from './footPushFx.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
@@ -207,6 +208,8 @@ export class RaceRenderer {
     this.ghostRenderer = new GhostRenderer(scene);
     this.ghostActive = false;
     this.petFleet = new PetFleet(scene);
+    this.footPushFx = new FootPushFx(scene);
+    this.footContactOut = {};
     this.boostFx = 0;
   }
 
@@ -323,6 +326,8 @@ export class RaceRenderer {
     this.skidMarks.reset(world.track);
     this.nitroFx.clear();
     this.petFleet.ensure(this.views);
+    this.footPushFx.setTrack(world.track.def.id);
+    this.footPushFx.clear();
     this.camInit = false;
     this.camFollowInit = false;
   }
@@ -461,6 +466,7 @@ export class RaceRenderer {
     this.ghostRenderer.clear();
     this.ghostActive = false;
     this.petFleet.clear();
+    this.footPushFx.clear();
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -679,6 +685,7 @@ export class RaceRenderer {
     this.skidMarks.update(this.views, states, mode === 'race' && this.world.phase === 'racing');
     this.nitroFx.update(this.views, this.time);
     this.petFleet.update(dt, mode === 'results' ? this.victoryTime : this.time, this.views, states, mode, localIdx);
+    this.updateFootPushFx(dt, mode, localIdx);
 
     // 幽靈車（純視覺渲染層，零碰撞；倒數時停在起跑線 t=0，比賽開始後依 world.time 同步）
     const pvGhost = this.views[localIdx];
@@ -840,6 +847,37 @@ export class RaceRenderer {
       v.pushVisUpdatedAt = this.time;
     }
     return Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) * 0.16;
+  }
+
+  // 腳蹬地特效：左右腳真正踩到地面的瞬間，在鞋底落點噴出衝擊圈、往後塵霧與高速火星。
+  // 本地選手用完整粒子量，AI／其他玩家用較少的粒子。
+  updateFootPushFx(dt, mode, localIdx) {
+    const fx = this.footPushFx;
+    if (!fx) return;
+    const world = this.world;
+    const racing = mode === 'race' && world && (world.phase === 'racing' || world.phase === 'countdown');
+    const track = world ? world.track : null;
+    const out = this.footContactOut;
+    for (let i = 0; i < this.views.length; i++) {
+      const v = this.views[i];
+      const r = v.r;
+      if (!v.pushVis) continue; // 腿部動畫尚未初始化（本幀稍早已更新）
+      const mask = fx.detect(v, r, racing && !r.finished);
+      if (!mask) continue;
+      const isLocal = i === localIdx;
+      if (!isLocal && v.hiddenNear) continue;
+      const speed = Math.hypot(r.vx || 0, r.vz || 0);
+      const isBoost = (r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0;
+      if (mask & 1) {
+        fx.footContact(v, -1, track, out);
+        fx.emit(out, -1, speed, isBoost, isLocal);
+      }
+      if (mask & 2) {
+        fx.footContact(v, 1, track, out);
+        fx.emit(out, 1, speed, isBoost, isLocal);
+      }
+    }
+    fx.update(dt, this.camera);
   }
 
   // 開場鏡頭：倒數前 5 秒沿起跑格中線由前往後平滑掃視所有選手（不逐一特寫），最後接到本地選手後方追尾鏡頭。
