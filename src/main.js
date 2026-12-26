@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './ui/style.css';
+import './ui/gtHud.css';
 import { TRACKS, Track, isOpenTrack, normalizeDirection } from './sim/track.js';
 import { RaceWorld, NITRO } from './sim/world.js';
 import {
@@ -73,7 +74,8 @@ const save = loadSave();
 
 // 版本號由 vite.config.js 在建置時注入（v0.1.<提交數>），用來確認線上版本是否已更新。
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
-const SPEEDO_MAX = 120; // 賽車式時速錶滿刻度 (km/h)
+const SPEEDO_MAX = 120; // GT 數位時速錶滿刻度 (km/h)
+const SPEEDO_REDZONE = 0.78; // 速度條最高約 22% 為紅區
 let speedoShown = -1;
 const loadingTipText = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
 
@@ -198,19 +200,22 @@ app.innerHTML = `
   </div>
 
   <div id="hud" class="screen hidden">
-    <div class="hud-top">
-      <div class="pos-card" id="posCard">
+    <div class="hud-top gt-strip">
+      <div class="pos-card gt-pos" id="posCard">
         <div class="pos-main"><span id="posNum">1</span><small id="posTotal">/6</small></div>
-        <div class="pos-side">
-          <span class="pos-label">名次</span>
-          <span class="pos-lap" id="lapNum">1/3 圈</span>
-        </div>
+        <span class="pos-label"><b>POS</b><small>名次</small></span>
       </div>
-      <div class="timing-card">
-        <div class="timing-main"><span class="timing-lbl">總時間</span><b id="timeNum">0:00.000</b></div>
+      <div class="gt-div" aria-hidden="true"></div>
+      <div class="gt-lap">
+        <span class="gt-k">LAP</span>
+        <span class="pos-lap" id="lapNum">1/3 圈</span>
+      </div>
+      <div class="gt-div" aria-hidden="true"></div>
+      <div class="timing-card gt-time">
+        <div class="timing-main"><span class="timing-lbl">TOTAL</span><b id="timeNum">0:00.000</b></div>
         <div class="timing-splits">
-          <span>本圈 <b id="curLap">0:00.000</b></span>
-          <span class="best">最佳 <b id="bestLap">--</b></span>
+          <span>LAP <b id="curLap">0:00.000</b></span>
+          <span class="best">BEST <b id="bestLap">--</b></span>
         </div>
       </div>
     </div>
@@ -218,39 +223,23 @@ app.innerHTML = `
     <button class="pause-btn" id="btnPause" type="button" aria-label="暫停">${ICONS.pause}</button>
     <div class="standings" id="standings"></div>
     <div class="minimap-wrap"><canvas class="minimap" id="minimap" width="260" height="260"></canvas></div>
-    <div class="speedo">
-      <svg class="speedo-svg" viewBox="0 0 200 200" aria-hidden="true">
-        <defs>
-          <radialGradient id="speedoFace" cx="50%" cy="42%" r="62%">
-            <stop offset="0" stop-color="#2a303b" />
-            <stop offset="0.7" stop-color="#14181f" />
-            <stop offset="1" stop-color="#07090d" />
-          </radialGradient>
-          <linearGradient id="speedoBezel" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#8d97a6" />
-            <stop offset="0.45" stop-color="#3a414c" />
-            <stop offset="1" stop-color="#aab3c0" />
-          </linearGradient>
-        </defs>
-        <circle class="speedo-bezel" cx="100" cy="100" r="96" />
-        <circle class="speedo-face" cx="100" cy="100" r="91" />
-        <path class="speedo-track" d="M 36.36 163.64 A 90 90 0 1 1 163.64 163.64" />
-        <path class="speedo-redzone" d="M 183.15 65.56 A 90 90 0 0 1 163.64 163.64" />
-        <path class="speedo-fill" id="speedArc" d="M 36.36 163.64 A 90 90 0 1 1 163.64 163.64" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100" />
-        <g class="speedo-ticks"><line x1="46.97" y1="153.03" x2="38.48" y2="161.52" class="maj" /><line x1="33.48" y1="144.45" x2="27.66" y2="148.33" class="min" /><line x1="26.09" y1="130.61" x2="19.62" y2="133.29" class="min" /><line x1="21.54" y1="115.61" x2="14.67" y2="116.97" class="min" /><line x1="25" y1="100" x2="13" y2="100" class="maj" /><line x1="21.54" y1="84.39" x2="14.67" y2="83.03" class="min" /><line x1="26.09" y1="69.39" x2="19.62" y2="66.71" class="min" /><line x1="33.48" y1="55.55" x2="27.66" y2="51.67" class="min" /><line x1="46.97" y1="46.97" x2="38.48" y2="38.48" class="maj" /><line x1="55.55" y1="33.48" x2="51.67" y2="27.66" class="min" /><line x1="69.39" y1="26.09" x2="66.71" y2="19.62" class="min" /><line x1="84.39" y1="21.54" x2="83.03" y2="14.67" class="min" /><line x1="100" y1="25" x2="100" y2="13" class="maj" /><line x1="115.61" y1="21.54" x2="116.97" y2="14.67" class="min" /><line x1="130.61" y1="26.09" x2="133.29" y2="19.62" class="min" /><line x1="144.45" y1="33.48" x2="148.33" y2="27.66" class="min" /><line x1="153.03" y1="46.97" x2="161.52" y2="38.48" class="maj" /><line x1="166.52" y1="55.55" x2="172.34" y2="51.67" class="min" /><line x1="173.91" y1="69.39" x2="180.38" y2="66.71" class="min red" /><line x1="178.46" y1="84.39" x2="185.33" y2="83.03" class="min red" /><line x1="175" y1="100" x2="187" y2="100" class="maj red" /><line x1="178.46" y1="115.61" x2="185.33" y2="116.97" class="min red" /><line x1="173.91" y1="130.61" x2="180.38" y2="133.29" class="min red" /><line x1="166.52" y1="144.45" x2="172.34" y2="148.33" class="min red" /><line x1="153.03" y1="153.03" x2="161.52" y2="161.52" class="maj red" /></g>
-        <g class="speedo-labels"><text x="56.16" y="143.84">0</text><text x="38" y="100">20</text><text x="56.16" y="56.16">40</text><text x="100" y="38">60</text><text x="143.84" y="56.16">80</text><text x="162" y="100" class="red">100</text><text x="143.84" y="143.84" class="red">120</text></g>
-        <text class="speedo-cap" x="100" y="66">km/h</text>
-        <g class="speedo-needle" id="speedNeedle" transform="rotate(-135 100 100)">
-          <polygon points="97.2,106 102.8,106 101,20 99,20" />
-          <polygon class="tail" points="97.8,100 102.2,100 101.6,112 98.4,112" />
-        </g>
-        <circle class="speedo-hub" cx="100" cy="100" r="8" />
-        <circle class="speedo-hub-dot" cx="100" cy="100" r="3" />
-        <g class="speedo-read">
-          <rect class="speedo-read-bg" x="62" y="140" width="76" height="36" rx="5" />
-          <text class="kmh" id="speedNum" x="100" y="168">0</text>
-        </g>
-      </svg>
+    <div class="speedo gt-pod" id="speedPod">
+      <div class="gt-speed">
+        <span class="gt-speed-num" id="speedNum">0</span>
+        <span class="gt-speed-unit"><b>KM/H</b><small class="gt-redline-tag">REDLINE</small></span>
+      </div>
+      <div class="gt-speed-bar" aria-hidden="true"><i id="speedBarFill"></i><em class="gt-speed-redzone"></em></div>
+      <div class="nitro-hud hidden" id="nitroHud" aria-label="氮氣">
+        <div class="nitro-row">
+          <div class="nitro-title">NITRO</div>
+          <div class="nitro-gauge"><i id="nitroFill"></i></div>
+          <div class="nitro-bottles" id="nitroBottles"><span></span><span></span></div>
+        </div>
+        <div class="nitro-time hidden" id="nitroTime">
+          <span>剩餘</span>
+          <div class="nitro-time-bar"><i id="nitroTimeFill"></i></div>
+        </div>
+      </div>
     </div>
 
     <div class="center-msg hidden" id="centerMsg"></div>
@@ -267,17 +256,6 @@ app.innerHTML = `
 
   <div class="push-hint hidden" id="pushHint"></div>
 
-  <div class="nitro-hud hidden" id="nitroHud" aria-label="氮氣">
-    <div class="nitro-row">
-      <div class="nitro-title">氮氣</div>
-      <div class="nitro-gauge"><i id="nitroFill"></i></div>
-      <div class="nitro-bottles" id="nitroBottles"><span></span><span></span></div>
-    </div>
-    <div class="nitro-time hidden" id="nitroTime">
-      <span>剩餘</span>
-      <div class="nitro-time-bar"><i id="nitroTimeFill"></i></div>
-    </div>
-  </div>
   <div class="start-hint hidden" id="startHint">起跑時雙腳同按：完美起步</div>
   <div class="perfect-banner hidden" id="perfectBanner">完美起步！</div>
 
@@ -2846,9 +2824,17 @@ function updateHUD(world) {
     speedoShown = kmh;
     $('speedNum').textContent = kmh;
     const ratio = Math.max(0, Math.min(1, kmh / SPEEDO_MAX));
-    // 進度弧使用 pathLength=100，虛線長度與路徑實際長度無關，不會斷成兩段
-    $('speedArc').setAttribute('stroke-dashoffset', (100 * (1 - ratio)).toFixed(2));
-    $('speedNeedle').setAttribute('transform', `rotate(${(-135 + 270 * ratio).toFixed(2)} 100 100)`);
+    // GT 數位儀表：水平速度條依時速比例填滿，進入最高約 22% 紅區時切換為賽事紅
+    const bar = $('speedBarFill');
+    if (bar) {
+      bar.style.width = (ratio * 100).toFixed(1) + '%';
+      // 填滿段前段為攝影棚白，超過紅區起點（78%）的部分轉為賽事紅
+      const cut = ratio > SPEEDO_REDZONE ? ((SPEEDO_REDZONE / ratio) * 100).toFixed(2) + '%' : '100%';
+      const bg = `linear-gradient(90deg, #f3f5f8 0 ${cut}, #e53935 ${cut} 100%)`;
+      if (bar.style.background !== bg) bar.style.background = bg;
+    }
+    const pod = $('speedPod');
+    if (pod) pod.classList.toggle('redzone', ratio >= SPEEDO_REDZONE);
   }
 
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
