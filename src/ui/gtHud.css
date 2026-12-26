@@ -385,7 +385,7 @@ body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
 }
 #hud .ghost-delta.kind-pb .gd-dot { background: #5ceeff; }
 #hud .ghost-delta .gd-tag {
-  font-size: 9.5px; font-weight: 900; letter-spacing: 0.16em;
+  font-size: 10px; font-weight: 900; letter-spacing: 0.06em;
   color: rgba(243, 245, 248, 0.78);
 }
 #hud .ghost-delta.kind-wr .gd-tag { color: #ffd266; }
@@ -543,11 +543,16 @@ body:has(#hudNetBadge:not(.hidden)) #hud .speedo.gt-pod {
   letter-spacing: 0.02em;
   color: #f3f5f8;
 }
+#hud .gt-strip .pos-card.is-ghost-mode .pos-label {
+  letter-spacing: 0.06em;
+}
 #hud .gt-strip .pos-card.is-ghost-mode .pos-label b {
   color: #5ceeff;
+  letter-spacing: 0.06em;
 }
 #hud .gt-strip .pos-card.is-ghost-mode .pos-label small {
   color: #ffd266;
+  letter-spacing: 0.04em;
 }
 @media (max-width: 760px) and (orientation: portrait) {
   #hud .gt-strip .pos-main #posNum.is-ghost-1v1 { font-size: 19px; }

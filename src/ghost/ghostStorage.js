@@ -5,9 +5,9 @@ import { getServerUrl } from '../net/serverConfig.js';
 export const GHOST_PB_PREFIX = 'chair_rally_ghost_pb_v1:';
 export const GHOST_MODES = ['both', 'wr', 'pb', 'off'];
 export const GHOST_MODE_LABELS = {
-  both: 'WR+PB',
-  wr: '僅 WR',
-  pb: '僅 PB',
+  both: '全服＋個人',
+  wr: '全服紀錄',
+  pb: '個人最佳',
   off: '關閉',
 };
 

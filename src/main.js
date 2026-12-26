@@ -143,7 +143,7 @@ app.innerHTML = `
       <div class="menu-bottom lobby-bottom">
         <div class="menu-cta">
           <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
-          <button class="btn ghost-mode-cta" id="btnGhostMode" type="button">${ICONS.ghost}<span>幽靈挑戰</span></button>
+          <button class="btn ghost-mode-cta" id="btnGhostMode" type="button">${ICONS.ghost}<span>紀錄挑戰</span></button>
           <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
           <button class="btn garage-cta" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
         </div>
@@ -167,7 +167,7 @@ app.innerHTML = `
         <div class="track-grid" id="trackSelect"></div>
       </div>
       <div class="ts-actions">
-        <div class="ghost-target-bar hidden" id="ghostTargetBar" role="group" aria-label="選擇單挑目標"></div>
+        <div class="ghost-target-bar hidden" id="ghostTargetBar" role="group" aria-label="選擇挑戰目標"></div>
         <div class="ts-selected" id="trackSelectedSummary"></div>
         <button class="btn primary cta-lg" id="btnTrackStart" type="button">${ICONS.play}<span id="btnTrackStartLabel">開始比賽</span></button>
       </div>
@@ -229,7 +229,7 @@ app.innerHTML = `
         </div>
       </div>
     </div>
-    <div class="ghost-delta hidden" id="ghostDelta" aria-live="off"><i class="gd-dot"></i><span class="gd-tag" id="ghostDeltaTag">WR</span><b class="gd-val" id="ghostDeltaVal">-0.00s</b></div>
+    <div class="ghost-delta hidden" id="ghostDelta" aria-live="off"><i class="gd-dot"></i><span class="gd-tag" id="ghostDeltaTag">全服</span><b class="gd-val" id="ghostDeltaVal">-0.00s</b></div>
     <div class="hud-net-badge hidden" id="hudNetBadge"></div>
     <button class="pause-btn" id="btnPause" type="button" aria-label="暫停">${ICONS.pause}</button>
     <div class="standings" id="standings"></div>
@@ -1102,12 +1102,12 @@ function renderGhostTargetBar() {
 
   const wrSub = wr ? `${formatGhostTimeShort(wr.timeMs)}・${esc(wr.name)}` : '尚無紀錄｜完賽即立標';
   const pbSub = pb ? formatGhostTimeShort(pb.timeMs) : '尚無紀錄｜完賽即立標';
-  const bothSub = (wr || pb) ? `${wr ? 'WR' : ''}${wr && pb ? '＋' : ''}${pb ? 'PB' : ''}` : '完賽建立首筆紀錄';
+  const bothSub = (wr || pb) ? `${wr ? '全服' : ''}${wr && pb ? '＋' : ''}${pb ? '個人' : ''}` : '完賽建立首筆紀錄';
 
   bar.innerHTML = [
-    { val: 'wr', title: '單挑 WR', sub: wrSub, cls: 'is-wr' },
-    { val: 'pb', title: '單挑 PB', sub: pbSub, cls: 'is-pb' },
-    { val: 'both', title: '雙幽靈 WR+PB', sub: bothSub, cls: 'is-both' },
+    { val: 'wr', title: '挑戰全服紀錄', sub: wrSub, cls: 'is-wr' },
+    { val: 'pb', title: '挑戰個人最佳', sub: pbSub, cls: 'is-pb' },
+    { val: 'both', title: '全服＋個人', sub: bothSub, cls: 'is-both' },
   ].map((o) => `
     <button type="button" class="gt-target-btn ${o.cls}${curTarget === o.val ? ' active' : ''}" data-ghost-target="${o.val}" aria-pressed="${curTarget === o.val}">
       <span class="gt-target-title">${o.title}</span>
@@ -1206,16 +1206,16 @@ function ghostRecordHtml(info) {
   const bits = [];
   if (g.isNewWr) {
     const deltaText = g.wrDiffMs > 0 ? `（快 ${(g.wrDiffMs / 1000).toFixed(2)} 秒）` : '';
-    bits.push(`<div class="rr-line rr-ghost-line wr"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-ghost-badge wr">刷新全站幽靈紀錄！${deltaText}</span></div></div>`);
+    bits.push(`<div class="rr-line rr-ghost-line wr"><span class="rr-lbl">紀錄挑戰</span><div class="rr-val"><span class="rr-ghost-badge wr">刷新全服紀錄！${deltaText}</span></div></div>`);
   } else if (g.kind === 'beatPb') {
-    bits.push(`<div class="rr-line rr-ghost-line pb"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-ghost-badge pb">刷新個人幽靈紀錄（快 ${(g.diffMs / 1000).toFixed(2)} 秒）</span></div></div>`);
+    bits.push(`<div class="rr-line rr-ghost-line pb"><span class="rr-lbl">紀錄挑戰</span><div class="rr-val"><span class="rr-ghost-badge pb">刷新個人最佳（快 ${(g.diffMs / 1000).toFixed(2)} 秒）</span></div></div>`);
   } else if (g.kind === 'firstPb') {
-    bits.push(`<div class="rr-line rr-ghost-line pb"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-ghost-badge pb first">已儲存本賽道個人幽靈車（${formatGhostTimeShort(g.timeMs)}）</span></div></div>`);
+    bits.push(`<div class="rr-line rr-ghost-line pb"><span class="rr-lbl">紀錄挑戰</span><div class="rr-val"><span class="rr-ghost-badge pb first">已儲存本賽道個人最佳紀錄（${formatGhostTimeShort(g.timeMs)}）</span></div></div>`);
   } else if (g.kind === 'slowerPb') {
-    bits.push(`<div class="rr-line rr-ghost-line"><span class="rr-lbl">幽靈車</span><div class="rr-val"><span class="rr-muted">距個人幽靈差 +${(g.diffMs / 1000).toFixed(2)} 秒</span></div></div>`);
+    bits.push(`<div class="rr-line rr-ghost-line"><span class="rr-lbl">紀錄挑戰</span><div class="rr-val"><span class="rr-muted">距個人最佳差 +${(g.diffMs / 1000).toFixed(2)} 秒</span></div></div>`);
   }
   if (g.wrNeedId) {
-    bits.push(`<div class="rr-note">設定遊戲 ID 後，突破紀錄可上傳全站 WR 幽靈車</div>`);
+    bits.push(`<div class="rr-note">設定遊戲 ID 後，突破紀錄可上傳全服紀錄</div>`);
   }
   return bits.join('');
 }
@@ -1223,13 +1223,13 @@ function ghostRecordHtml(info) {
 function syncTrackSelectModeUI() {
   const isGhost = trackSelectMode === 'ghost';
   const ey = $('tsEyebrow');
-  if (ey) ey.textContent = isGhost ? '1v1 單挑' : '本地遊玩';
+  if (ey) ey.textContent = isGhost ? '1v1 競速' : '本地遊玩';
   const hd = $('tsHeading');
-  if (hd) hd.textContent = isGhost ? '幽靈挑戰' : '選擇賽道';
+  if (hd) hd.textContent = isGhost ? '紀錄挑戰' : '選擇賽道';
   const cta = $('btnTrackStartLabel');
   if (cta) cta.textContent = isGhost ? '開始挑戰' : '開始比賽';
   const hint = document.querySelector('.ts-panel-hint');
-  if (hint) hint.textContent = isGhost ? '無 AI 對手，與幽靈車 1 對 1 單挑競速' : '點選賽道預覽，再按「開始比賽」';
+  if (hint) hint.textContent = isGhost ? '無 AI 對手，與紀錄影子 1 對 1 競速' : '點選賽道預覽，再按「開始比賽」';
   renderGhostTargetBar();
 }
 
@@ -3024,14 +3024,14 @@ function updateHUD(world) {
   const pc = $('posCard');
   if (isGhostChallenge && !isMultiplayerRace) {
     const ref = activeGhostState.deltaRef;
-    const vsSub = ref ? (ref.merged ? 'WR/PB' : (ref.kind === 'wr' ? 'WR' : 'PB')) : 'TIME';
+    const vsSub = ref ? (ref.merged ? '雙紀錄' : (ref.kind === 'wr' ? '全服紀錄' : '個人最佳')) : '單人計時';
     $('posNum').textContent = '1v1';
     $('posNum').classList.add('is-ghost-1v1');
     $('posTotal').textContent = '';
     $('posTotal').classList.add('hidden');
     const lblB = pc.querySelector('.pos-label b');
     const lblS = pc.querySelector('.pos-label small');
-    if (lblB) lblB.textContent = ref ? 'VS' : 'SOLO';
+    if (lblB) lblB.textContent = ref ? '紀錄挑戰' : '計時';
     if (lblS) lblS.textContent = vsSub;
     pc.classList.add('is-ghost-mode');
     pc.classList.toggle('rank-1', false);
@@ -3087,7 +3087,7 @@ function updateHUD(world) {
     const dMs = ref ? computeGhostDelta(ref.ghost, world.time * 1000, p.progress) : null;
     if (ref && dMs !== null) {
       const ahead = dMs <= 0;
-      const tag = ref.merged ? 'WR/PB' : (ref.kind === 'wr' ? 'WR' : 'PB');
+      const tag = ref.merged ? '全服／個人' : (ref.kind === 'wr' ? '全服' : '個人');
       const val = formatGhostDelta(dMs);
       const key = `${ref.kind}|${tag}|${ahead ? 1 : 0}|${val}`;
       if (key !== lastGhostDeltaKey) {
@@ -3286,16 +3286,16 @@ function showResults(world) {
       $('resultsTitle').textContent = '挑戰未完成';
       duelEl.innerHTML = '<div class="gdc-empty">未完成賽道，請再試一次！</div>';
     } else if (!ref || !ref.ghost) {
-      $('resultsTitle').textContent = '首筆幽靈紀錄已建立！';
+      $('resultsTitle').textContent = '首筆紀錄已建立！';
       duelEl.innerHTML = `
         <div class="gdc-row">
           <div class="gdc-side me">
             <span class="gdc-lbl">你的成績</span>
             <b class="gdc-time">${formatGhostTimeShort(myMs)}</b>
           </div>
-          <div class="gdc-mid"><span class="gdc-vs">NEW</span><span class="gdc-delta set">已立標</span></div>
+          <div class="gdc-mid"><span class="gdc-vs">新紀錄</span><span class="gdc-delta set">已立標</span></div>
           <div class="gdc-side ghost">
-            <span class="gdc-lbl">目標幽靈</span>
+            <span class="gdc-lbl">挑戰目標</span>
             <b class="gdc-time empty">尚無紀錄</b>
           </div>
         </div>`;
@@ -3304,9 +3304,9 @@ function showResults(world) {
       const diffMs = myMs - targetMs;
       const won = diffMs < 0;
       const isWr = ref.kind === 'wr';
-      const targetName = isWr ? `WR ${esc(ref.ghost.name || '')}`.trim() : 'PB 個人最佳';
+      const targetName = isWr ? `全服紀錄 ${esc(ref.ghost.name || '')}`.trim() : '個人最佳';
       $('resultsTitle').textContent = won
-        ? (isWr ? '擊敗 WR 幽靈！' : '打破個人 PB！')
+        ? (isWr ? '擊敗全服紀錄！' : '打破個人最佳！')
         : `差距 +${(diffMs / 1000).toFixed(2)}s`;
       duelEl.innerHTML = `
         <div class="gdc-row">

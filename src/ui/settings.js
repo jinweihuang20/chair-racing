@@ -18,15 +18,15 @@ export const SETTINGS_SECTIONS = [
   },
   {
     id: 'ghost',
-    title: '幽靈挑戰',
+    title: '紀錄挑戰',
     items: [
       {
-        key: 'ghostTarget', type: 'select', label: '預設單挑目標',
+        key: 'ghostTarget', type: 'select', label: '預設挑戰目標',
         default: 'wr',
         options: [
-          { value: 'wr', label: '單挑 WR' },
-          { value: 'pb', label: '單挑 PB' },
-          { value: 'both', label: '雙幽靈' },
+          { value: 'wr', label: '全服紀錄' },
+          { value: 'pb', label: '個人最佳' },
+          { value: 'both', label: '全服＋個人' },
         ],
       },
     ],

@@ -17,7 +17,7 @@ const GHOST_STYLE = {
     border: 'rgba(92, 238, 255, 0.88)',
     ringColor: 0x5ceeff,
     jetColor: 0x8cf4ff,
-    tagPrefix: 'PB',
+    tagPrefix: '個人最佳',
   },
   wr: {
     color: 0xffd266,
@@ -28,7 +28,7 @@ const GHOST_STYLE = {
     border: 'rgba(255, 210, 102, 0.92)',
     ringColor: 0xffd266,
     jetColor: 0xffe296,
-    tagPrefix: 'WR',
+    tagPrefix: '全服紀錄',
   },
 };
 
@@ -67,12 +67,12 @@ function makeGroundHaloTexture(hex) {
 
 function makeGhostNameplate({ kind, merged, name, timeMs }) {
   const style = GHOST_STYLE[kind] || GHOST_STYLE.pb;
-  const prefix = merged ? 'WR/PB' : style.tagPrefix;
+  const prefix = merged ? '全服／個人' : style.tagPrefix;
   const tText = formatGhostTimeShort(timeMs);
   const label = kind === 'wr' || merged ? `${prefix} ${name || ''} ${tText}`.replace(/\s+/g, ' ').trim() : `${prefix} ${tText}`;
 
   const cv = document.createElement('canvas');
-  const w = 360, h = 72;
+  const w = 440, h = 72;
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
   g.font = '800 28px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
@@ -117,7 +117,7 @@ function makeGhostNameplate({ kind, merged, name, timeMs }) {
     depthWrite: false,
   });
   const sp = new THREE.Sprite(mat);
-  sp.scale.set(2.15, 0.43, 1);
+  sp.scale.set(2.60, 0.43, 1);
   sp.renderOrder = 22;
   sp.userData.tex = tex;
   return sp;
