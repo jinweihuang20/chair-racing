@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadTex, pbrSet } from './assets.js';
 import { loadGlbModels, xform, addGlbInstances } from './glbInstancer.js';
+import { buildTokyoTower } from './tokyoTower.js';
 
 // 東京首都高 C1（夜間高架高速道路）環境
 // 原則：WebGL2 效能優先，無後處理、無動態大量點光源。
@@ -384,32 +385,253 @@ function shutoSkylineCardTex(variant, withTower = false) {
   });
 }
 
-// 首都高綠色高架路標門架貼圖
-function shutoGantrySignTex(key, line1, line2, badge = 'C1') {
-  return cachedTex(`shuto_sign_${key}`, 512, 160, (g, w, h) => {
-    g.fillStyle = '#0e6b3f';
+// 首都高綠色高架路標門架貼圖（官方首都高綠 #00703c + 圓角 C1 標誌 + 日英雙語）
+function shutoGantrySignTex(key, line1, line2, badge = 'C1', arrowText = '') {
+  return cachedTex(`shuto_sign_v2_${key}`, 768, 224, (g, w, h) => {
+    g.fillStyle = '#00703c';
     g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#f2f6f2';
-    g.lineWidth = 8;
-    g.strokeRect(8, 8, w - 16, h - 16);
-
-    g.fillStyle = '#f4f7f5';
+    g.strokeStyle = '#f6faf7';
+    g.lineWidth = 10;
     g.beginPath();
-    g.roundRect(28, 34, 88, 92, 12);
+    g.roundRect(10, 10, w - 20, h - 20, 14);
+    g.stroke();
+
+    // 官方首都高 C1 圓角徽章
+    g.fillStyle = '#f6faf7';
+    g.beginPath();
+    g.roundRect(36, 44, 124, 136, 18);
     g.fill();
-    g.fillStyle = '#0e6b3f';
-    g.font = 'bold 42px "Noto Sans TC", sans-serif';
+    g.strokeStyle = '#00703c';
+    g.lineWidth = 6;
+    g.strokeRect(46, 54, 104, 116);
+    g.fillStyle = '#00703c';
+    g.font = '900 58px "Noto Sans JP", "Noto Sans TC", sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(badge, 72, 82);
+    g.fillText(badge, 98, 116);
 
     g.fillStyle = '#ffffff';
     g.textAlign = 'left';
-    g.font = 'bold 44px "Noto Sans TC", "Hiragino Sans", sans-serif';
-    g.fillText(line1, 136, 58);
-    g.fillStyle = '#e2f5e9';
-    g.font = 'bold 30px "Noto Sans TC", "Hiragino Sans", sans-serif';
-    g.fillText(line2, 136, 110);
+    g.font = 'bold 58px "Noto Sans JP", "Hiragino Sans", "Noto Sans TC", sans-serif';
+    g.fillText(line1, 186, 84, w - (arrowText ? 310 : 220));
+    g.fillStyle = '#e0f5e8';
+    g.font = 'bold 34px "Noto Sans JP", "Hiragino Sans", "Noto Sans TC", sans-serif';
+    g.fillText(line2, 186, 152, w - (arrowText ? 310 : 220));
+
+    if (arrowText) {
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.font = '900 84px sans-serif';
+      g.fillText(arrowText, w - 82, 116);
+    }
+  });
+}
+
+// 首都高 LED 道路情報板貼圖（點陣暖橘／警戒紅／順暢綠日文顯示）
+function shutoLedBoardTex(key, line1, line2, color1 = '#ffae30', color2 = '#ffd27a') {
+  return cachedTex(`shuto_led_${key}`, 640, 192, (g, w, h) => {
+    g.fillStyle = '#0a0d12';
+    g.fillRect(0, 0, w, h);
+    // 細緻 LED 點陣網格背景
+    g.fillStyle = '#141922';
+    for (let y = 10; y < h - 10; y += 10) {
+      for (let x = 10; x < w - 10; x += 10) {
+        g.fillRect(x, y, 4, 4);
+      }
+    }
+    g.strokeStyle = '#384152';
+    g.lineWidth = 10;
+    g.strokeRect(5, 5, w - 10, h - 10);
+
+    // 輕微外光暈字體
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.shadowColor = color1;
+    g.shadowBlur = 14;
+    g.fillStyle = color1;
+    g.font = 'bold 54px "Noto Sans JP", "Noto Sans TC", sans-serif';
+    g.fillText(line1, w / 2, 68, w - 56);
+    g.shadowColor = color2;
+    g.shadowBlur = 10;
+    g.fillStyle = color2;
+    g.font = 'bold 42px "Noto Sans JP", "Noto Sans TC", sans-serif';
+    g.fillText(line2, w / 2, 134, w - 56);
+    g.shadowBlur = 0;
+  });
+}
+
+// 路面白色拉長日本高速公路標示貼圖（60 速限 / C1 / 箭頭）
+function shutoRoadStencilTex(kind) {
+  return cachedTex(`shuto_stencil_${kind}`, 256, 512, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(244,248,255,0.88)';
+    if (kind === '60') {
+      g.save();
+      g.translate(w / 2, h / 2);
+      g.scale(0.95, 2.3);
+      g.font = '900 176px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('60', 0, 8);
+      g.restore();
+    } else if (kind === 'C1') {
+      g.save();
+      g.translate(w / 2, h / 2);
+      g.scale(0.95, 2.2);
+      g.font = '900 172px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('C1', 0, 8);
+      g.restore();
+    } else if (kind === 'arrow') {
+      g.beginPath();
+      g.moveTo(w * 0.5, 24);
+      g.lineTo(w * 0.84, 190);
+      g.lineTo(w * 0.62, 190);
+      g.lineTo(w * 0.62, 488);
+      g.lineTo(w * 0.38, 488);
+      g.lineTo(w * 0.38, 190);
+      g.lineTo(w * 0.16, 190);
+      g.closePath();
+      g.fill();
+    } else if (kind === 'gore') {
+      g.fillStyle = '#ffd230';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#1d222b';
+      for (let y = -h; y < h * 2; y += 96) {
+        g.beginPath();
+        g.moveTo(0, y);
+        g.lineTo(w, y + 48);
+        g.lineTo(w, y + 96);
+        g.lineTo(0, y + 48);
+        g.closePath();
+        g.fill();
+      }
+    }
+  });
+}
+
+// 首都高金屬吸音遮音壁貼圖（下半混凝土紐澤西護欄 + 波紋吸音板）
+function shutoSoundWallTex() {
+  return cachedTex('shuto_sound_wall', 256, 256, (g, w, h) => {
+    // 混凝土紐澤西護欄基座
+    g.fillStyle = '#7e8798';
+    g.fillRect(0, h * 0.56, w, h * 0.44);
+    // 紅白反光警示帶
+    g.save();
+    g.beginPath();
+    g.rect(0, h * 0.58, w, h * 0.12);
+    g.clip();
+    g.fillStyle = '#eef2f6';
+    g.fillRect(0, h * 0.58, w, h * 0.12);
+    g.fillStyle = '#d92d2d';
+    for (let x = -32; x < w + 32; x += 48) {
+      g.beginPath();
+      g.moveTo(x, h * 0.58); g.lineTo(x + 24, h * 0.58);
+      g.lineTo(x + 12, h * 0.70); g.lineTo(x - 12, h * 0.70);
+      g.closePath(); g.fill();
+    }
+    g.restore();
+    // 波紋鋼質吸音板
+    g.fillStyle = '#626c7d';
+    g.fillRect(0, 0, w, h * 0.56);
+    for (let y = 8; y < h * 0.55; y += 14) {
+      g.fillStyle = 'rgba(255,255,255,0.08)';
+      g.fillRect(0, y, w, 4);
+      g.fillStyle = 'rgba(10,14,22,0.22)';
+      g.fillRect(0, y + 6, w, 4);
+    }
+    // 直立 H 型鋼支柱分隔
+    g.fillStyle = '#434b5a';
+    g.fillRect(0, 0, 12, h * 0.56);
+    g.fillRect(w / 2 - 6, 0, 12, h * 0.56);
+  }, { repeat: true });
+}
+
+// 隧道口車道號誌燈（綠 ↓）與非常電話燈箱貼圖
+function shutoLaneCtrlTex() {
+  return cachedTex('shuto_lane_ctrl', 128, 128, (g, w, h) => {
+    g.fillStyle = '#11151d';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#3c4657';
+    g.lineWidth = 8;
+    g.strokeRect(4, 4, w - 8, h - 8);
+    g.shadowColor = '#2eff7b';
+    g.shadowBlur = 16;
+    g.fillStyle = '#3dff88';
+    g.beginPath();
+    g.moveTo(w * 0.5, 102);
+    g.lineTo(w * 0.80, 62);
+    g.lineTo(w * 0.62, 62);
+    g.lineTo(w * 0.62, 24);
+    g.lineTo(w * 0.38, 24);
+    g.lineTo(w * 0.38, 62);
+    g.lineTo(w * 0.20, 62);
+    g.closePath();
+    g.fill();
+  });
+}
+
+function shutoClearanceBarTex() {
+  return cachedTex('shuto_clearance_bar', 512, 64, (g, w, h) => {
+    g.fillStyle = '#f2f5f9';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#d92828';
+    for (let x = -64; x < w + 64; x += 48) {
+      g.beginPath();
+      g.moveTo(x, 0); g.lineTo(x + 24, 0);
+      g.lineTo(x + 8, h); g.lineTo(x - 16, h);
+      g.closePath(); g.fill();
+    }
+    g.fillStyle = '#141820';
+    g.fillRect(w * 0.35, 8, w * 0.30, h - 16);
+    g.fillStyle = '#ffe052';
+    g.font = 'bold 34px "Noto Sans JP", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('高さ制限 4.1m', w / 2, h / 2 + 2);
+  });
+}
+
+function shutoEmergencyPhoneTex() {
+  return cachedTex('shuto_emg_phone', 160, 128, (g, w, h) => {
+    g.fillStyle = '#0e7a48';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 6;
+    g.strokeRect(5, 5, w - 10, h - 10);
+    g.fillStyle = '#ff9824';
+    g.fillRect(14, 16, w - 28, 38);
+    g.fillStyle = '#101418';
+    g.font = 'bold 26px "Noto Sans JP", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('SOS', w / 2, 36);
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 30px "Noto Sans JP", sans-serif';
+    g.fillText('非常電話', w / 2, 86);
+  });
+}
+
+// 都市建築直立發光日文霓虹看板
+function shutoNeonSignTex(key, chars, bg, fg, border) {
+  return cachedTex(`shuto_neon_${key}`, 128, 384, (g, w, h) => {
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = border;
+    g.lineWidth = 10;
+    g.strokeRect(6, 6, w - 12, h - 12);
+    g.fillStyle = fg;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.shadowColor = fg;
+    g.shadowBlur = 12;
+    const step = (h - 48) / chars.length;
+    g.font = `900 ${Math.min(72, Math.floor(step * 0.78))}px "Noto Sans JP", "Hiragino Sans", sans-serif`;
+    for (let i = 0; i < chars.length; i++) {
+      g.fillText(chars[i], w / 2, 24 + step * (i + 0.52));
+    }
+    g.shadowBlur = 0;
   });
 }
 
@@ -648,11 +870,93 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     metalness: 0.20,
     side: THREE.DoubleSide,
   });
+  // 低矮紅白護欄（全程保底）
   for (const sgn of [-1, 1]) {
     const b1 = new THREE.Mesh(wallRange(track, 0, tStartIdx, sgn * barrierLat, 0, 1.05, { uvLen: 6 }), barrierMat);
     const b2 = new THREE.Mesh(wallRange(track, tEndIdx, n, sgn * barrierLat, 0, 1.05, { uvLen: 6 }), barrierMat);
     b1.receiveShadow = true; b2.receiveShadow = true;
     group.add(b1, b2);
+  }
+  // 首都高經典雙層遮音壁（金屬吸音板 + 上段半透明壓克力／聚碳酸酯隔音板）
+  // 刻意保留起點直線左側（東京鐵塔景觀側）與高架觀景大彎為低矮開放護欄，讓東京鐵塔與摩天樓夜景一覽無遺！
+  const soundWallMat = new THREE.MeshStandardMaterial({
+    map: shutoSoundWallTex(),
+    roughness: 0.62,
+    metalness: 0.25,
+    side: THREE.DoubleSide,
+  });
+  const glassBarrierMat = new THREE.MeshBasicMaterial({
+    color: 0x9ec0f0,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const glassCapMat = new THREE.MeshStandardMaterial({ color: 0x76839a, metalness: 0.65, roughness: 0.45, side: THREE.DoubleSide });
+  const soundRanges = [
+    [Math.floor(n * 0.22), tStartIdx, -1],
+    [Math.floor(n * 0.24), tStartIdx, 1],
+    [Math.floor(n * 0.78), Math.floor(n * 0.96), -1],
+    [Math.floor(n * 0.78), Math.floor(n * 0.96), 1],
+  ];
+  for (const [i0, i1, sgn] of soundRanges) {
+    if (i1 <= i0 + 2) continue;
+    const lat = sgn * (barrierLat + 0.06);
+    group.add(new THREE.Mesh(wallRange(track, i0, i1, lat, 0.0, 1.95, { uvLen: 6 }), soundWallMat));
+    group.add(new THREE.Mesh(wallRange(track, i0, i1, lat, 1.95, 2.75, { uvLen: 6 }), glassBarrierMat));
+    group.add(new THREE.Mesh(wallRange(track, i0, i1, lat, 2.75, 2.86, { uvLen: 6 }), glassCapMat));
+  }
+
+  // 5a. 日本高速公路路面標示貼紙（60 速限、C1、箭頭、黃黑槽化線）
+  {
+    const st60Mat = new THREE.MeshBasicMaterial({ map: shutoRoadStencilTex('60'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const stC1Mat = new THREE.MeshBasicMaterial({ map: shutoRoadStencilTex('C1'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const stArrMat = new THREE.MeshBasicMaterial({ map: shutoRoadStencilTex('arrow'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    const stGeo = new THREE.PlaneGeometry(2.35, 6.2);
+    stGeo.rotateX(-Math.PI / 2);
+    stGeo.rotateY(Math.PI);
+    const dummy = new THREE.Object3D();
+    const putStencils = (mat, spots) => {
+      const m = new THREE.InstancedMesh(stGeo, mat, spots.length);
+      spots.forEach(([u, lat], idx) => {
+        const s = u * len;
+        const p = track.pointAtS(s, lat);
+        const ey = track.heightAtS(s);
+        const pitch = -Math.atan(track.gradeAtS(s));
+        dummy.position.set(p.x, ey + 0.048, p.z);
+        dummy.rotation.order = 'YXZ';
+        dummy.rotation.set(pitch, p.heading, 0);
+        dummy.updateMatrix();
+        m.setMatrixAt(idx, dummy.matrix);
+      });
+      group.add(m);
+    };
+    putStencils(st60Mat, [[0.04, -2.0], [0.04, 2.0], [0.26, -2.0], [0.52, 2.0], [0.80, -2.0]]);
+    putStencils(stC1Mat, [[0.08, -2.0], [0.08, 2.0], [0.64, -2.0], [0.90, 2.0]]);
+    putStencils(stArrMat, [[0.14, -2.0], [0.14, 2.0], [0.35, -2.0], [0.35, 2.0], [0.70, -2.0], [0.70, 2.0], [0.94, -2.0], [0.94, 2.0]]);
+
+    // 隧道口與分歧處黃黑警示槽化線帶
+    const goreMat = new THREE.MeshBasicMaterial({ map: shutoRoadStencilTex('gore'), transparent: true, opacity: 0.92, depthWrite: false });
+    const goreGeo = new THREE.PlaneGeometry(1.1, 7.5);
+    goreGeo.rotateX(-Math.PI / 2);
+    const goreSpots = [
+      [SHUTO_TUNNEL_START_U - 0.015, -(deckHW - 0.5)],
+      [SHUTO_TUNNEL_START_U - 0.015, (deckHW - 0.5)],
+      [SHUTO_TUNNEL_END_U + 0.015, -(deckHW - 0.5)],
+      [SHUTO_TUNNEL_END_U + 0.015, (deckHW - 0.5)],
+    ];
+    const gm = new THREE.InstancedMesh(goreGeo, goreMat, goreSpots.length);
+    goreSpots.forEach(([u, lat], idx) => {
+      const s = u * len;
+      const p = track.pointAtS(s, lat);
+      const ey = track.heightAtS(s);
+      dummy.position.set(p.x, ey + 0.046, p.z);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(-Math.atan(track.gradeAtS(s)), p.heading, 0);
+      dummy.updateMatrix();
+      gm.setMatrixAt(idx, dummy.matrix);
+    });
+    group.add(gm);
   }
 
 
@@ -829,33 +1133,75 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     }
     group.add(studs);
 
-    // 隧道入口與出口混凝土門架
-    const portalMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x5c6473, roughness: 0.86 });
-    const portalSignTex = shutoGantrySignTex('tunnel', 'C1 汐留隧道', 'TUNNEL 注意減速', 'C1');
+    // 隧道內壁非常電話（SOS 緊急電話燈箱）
+    {
+      const emgTex = shutoEmergencyPhoneTex();
+      const emgMat = new THREE.MeshBasicMaterial({ map: emgTex });
+      const emgGeo = new THREE.PlaneGeometry(1.0, 0.8);
+      const emgSpots = [0.44, 0.50, 0.56];
+      for (const u of emgSpots) {
+        const s = u * len;
+        const ey = track.heightAtS(s);
+        for (const side of [-1, 1]) {
+          const p = track.pointAtS(s, side * (tunnelHW - 0.08));
+          const em = new THREE.Mesh(emgGeo, emgMat);
+          em.position.set(p.x, ey + 2.35, p.z);
+          em.rotation.y = p.heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+          group.add(em);
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.7, 0.85), new THREE.MeshBasicMaterial({ color: 0xff9224 }));
+          frame.position.set(p.x, ey + 1.0, p.z);
+          frame.rotation.y = p.heading;
+          group.add(frame);
+        }
+      }
+    }
+
+    // 汐留トンネル 隧道入口與出口寫實混凝土門架（綠底銘牌 + 紅白高さ制限橫桿 + 雙車道綠↓號誌）
+    const portalMat = new THREE.MeshStandardMaterial({ map: concWallDiff, normalMap: concWallNor, roughnessMap: concWallArm, color: 0x6c7587, roughness: 0.84 });
+    const portalSignTex = shutoGantrySignTex('shiodome_tun', '汐留トンネル', 'Shiodome Tunnel · 速度注意', 'C1');
     const portalSignMat = new THREE.MeshBasicMaterial({ map: portalSignTex });
+    const clearBarMat = new THREE.MeshBasicMaterial({ map: shutoClearanceBarTex() });
+    const laneCtrlMat = new THREE.MeshBasicMaterial({ map: shutoLaneCtrlTex() });
     for (const [sPortal, faceBack] of [[track.s[tStartIdx], true], [track.s[tEndIdx], false]]) {
       const p = track.pointAtS(sPortal);
       const ey = track.heightAtS(sPortal);
       const pg = new THREE.Group();
       pg.position.set(p.x, ey, p.z);
       pg.rotation.y = p.heading;
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(tunnelHW * 2 + 2.4, 2.1, 1.3), portalMat);
-      beam.position.set(0, TUNNEL_H + 0.55, 0);
+      const zOut = faceBack ? -0.78 : 0.78;
+      const rotOut = faceBack ? Math.PI : 0;
+
+      // 厚實箱型門楣與兩側翼牆
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(tunnelHW * 2 + 2.8, 2.5, 1.5), portalMat);
+      beam.position.set(0, TUNNEL_H + 0.75, 0);
       pg.add(beam);
       for (const side of [-1, 1]) {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.15, TUNNEL_H + 1.6, 1.3), portalMat);
-        jamb.position.set(side * (tunnelHW + 0.65), (TUNNEL_H + 0.5) / 2, 0);
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(1.3, TUNNEL_H + 2.0, 1.5), portalMat);
+        jamb.position.set(side * (tunnelHW + 0.72), (TUNNEL_H + 0.6) / 2, 0);
         pg.add(jamb);
-        const warn = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.5, 1.38), new THREE.MeshBasicMaterial({ color: 0xffa030 }));
-        warn.position.set(side * (tunnelHW + 0.05), 1.8, 0);
+        const warn = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.0, 1.58), new THREE.MeshBasicMaterial({ color: 0xffa828 }));
+        warn.position.set(side * (tunnelHW + 0.04), 1.9, 0);
         pg.add(warn);
       }
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 1.8), portalSignMat);
-      sign.position.set(0, TUNNEL_H + 0.55, faceBack ? -0.68 : 0.68);
-      sign.rotation.y = faceBack ? Math.PI : 0;
+      // 汐留トンネル 銘牌
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 2.15), portalSignMat);
+      sign.position.set(0, TUNNEL_H + 0.95, zOut);
+      sign.rotation.y = rotOut;
       pg.add(sign);
-      const pLight = new THREE.Mesh(new THREE.BoxGeometry(tunnelHW * 1.9, 0.2, 1.36), new THREE.MeshBasicMaterial({ color: 0xffb347 }));
-      pLight.position.set(0, TUNNEL_H - 0.1, 0);
+      // 紅白限高橫桿
+      const clearBar = new THREE.Mesh(new THREE.BoxGeometry(tunnelHW * 1.92, 0.52, 0.16), clearBarMat);
+      clearBar.position.set(0, TUNNEL_H - 0.55, zOut * 1.03);
+      pg.add(clearBar);
+      // 入口雙車道照明綠箭頭號誌燈（↓）
+      for (const lx of [-2.25, 2.25]) {
+        const lc = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), laneCtrlMat);
+        lc.position.set(lx, TUNNEL_H - 1.42, zOut * 1.04);
+        lc.rotation.y = rotOut;
+        pg.add(lc);
+      }
+      // 入口加強鈉燈光帶
+      const pLight = new THREE.Mesh(new THREE.BoxGeometry(tunnelHW * 1.9, 0.22, 1.52), new THREE.MeshBasicMaterial({ color: 0xffc864 }));
+      pLight.position.set(0, TUNNEL_H - 0.12, 0);
       pg.add(pLight);
       group.add(pg);
     }
@@ -924,45 +1270,81 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     group.add(poles, arms, heads, pools);
   }
 
-  // 9. 綠色日本首都高龍門路標架（避開起點與隧道區間）
+  // 9. 首都高 C1 雙弦鋼桁架龍門路標＋LED 道路情報板
   {
-    const signs = [
-      { u: 0.13, key: 'ginza', l1: '銀座・霞關', l2: '↑ 都心環狀線內回', badge: 'C1' },
-      { u: 0.34, key: 'pre_tun', l1: '前方隧道減速', l2: 'TUNNEL 50m', badge: 'C1' },
-      { u: 0.66, key: 'shibuya', l1: '涉谷・新宿', l2: '← 東京鐵塔・谷町', badge: 'C1' },
-      { u: 0.86, key: 'hamazaki', l1: '濱崎橋・終點', l2: '↑ 直線衝刺區', badge: 'C1' },
-    ];
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x6e7888, normalMap: metalNor, roughnessMap: metalArm, metalness: 0.68, roughness: 0.52 });
-    for (const sg of signs) {
-      const s = sg.u * len;
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x737f92, normalMap: metalNor, roughnessMap: metalArm, metalness: 0.72, roughness: 0.48 });
+    const makeTrussGantry = (u, panelW, panelH, tex, hasFlankLights = false) => {
+      const s = u * len;
       const p = track.pointAtS(s);
       const ey = track.heightAtS(s);
       const g = new THREE.Group();
       g.position.set(p.x, ey, p.z);
       g.rotation.y = p.heading;
-      const postLat = barrierLat + 0.32;
+      const postLat = barrierLat + 0.42;
+      const spanW = postLat * 2 + 0.5;
+      // 兩側雙管鋼柱
       for (const side of [-1, 1]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 7.6, 0.32), steelMat);
-        post.position.set(side * postLat, 3.8, 0);
-        g.add(post);
+        for (const dz of [-0.28, 0.28]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 8.2, 8), steelMat);
+          post.position.set(side * postLat, 4.1, dz);
+          g.add(post);
+        }
+        for (let hy = 1.5; hy <= 7.5; hy += 1.5) {
+          const tie = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 0.62), steelMat);
+          tie.position.set(side * postLat, hy, 0);
+          g.add(tie);
+        }
       }
-      const truss = new THREE.Mesh(new THREE.BoxGeometry(postLat * 2 + 0.4, 0.45, 0.45), steelMat);
-      truss.position.set(0, 6.75, 0);
-      g.add(truss);
-      const signTex = shutoGantrySignTex(sg.key, sg.l1, sg.l2, sg.badge);
-      const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-      const backing = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.25, 0.14), steelMat);
-      backing.position.set(0, 6.75, 0.12);
+      // 開放式上下雙弦鋼桁架橫樑
+      const yBot = 6.25, yTop = 7.45;
+      for (const y of [yBot, yTop]) {
+        for (const dz of [-0.28, 0.28]) {
+          const chord = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.14, 0.14), steelMat);
+          chord.position.set(0, y, dz);
+          g.add(chord);
+        }
+      }
+      const bays = 8;
+      for (let i = 0; i <= bays; i++) {
+        const bx = -spanW * 0.5 + (i / bays) * spanW;
+        const vert = new THREE.Mesh(new THREE.BoxGeometry(0.09, yTop - yBot, 0.09), steelMat);
+        vert.position.set(bx, (yBot + yTop) * 0.5, -0.28);
+        g.add(vert);
+        const vert2 = vert.clone();
+        vert2.position.z = 0.28;
+        g.add(vert2);
+      }
+      const backing = new THREE.Mesh(new THREE.BoxGeometry(panelW + 0.2, panelH + 0.2, 0.16), steelMat);
+      backing.position.set(0, 6.85, -0.34);
       g.add(backing);
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(7.0, 2.1), signMat);
-      face.position.set(0, 6.75, 0.04);
-      face.rotation.y = Math.PI;
-      g.add(face);
-      const face2 = new THREE.Mesh(new THREE.PlaneGeometry(7.0, 2.1), signMat);
-      face2.position.set(0, 6.75, 0.21);
-      g.add(face2);
+      const signMat = new THREE.MeshBasicMaterial({ map: tex });
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(panelW, panelH), signMat);
+      front.position.set(0, 6.85, -0.44);
+      front.rotation.y = Math.PI;
+      g.add(front);
+      const back = new THREE.Mesh(new THREE.PlaneGeometry(panelW, panelH), signMat);
+      back.position.set(0, 6.85, -0.24);
+      g.add(back);
+      if (hasFlankLights) {
+        for (const lx of [-panelW * 0.32, panelW * 0.32]) {
+          const lampBar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.10, 0.26), new THREE.MeshBasicMaterial({ color: 0xeaf4ff }));
+          lampBar.position.set(lx, 6.85 - panelH * 0.5 - 0.18, -0.62);
+          g.add(lampBar);
+        }
+      }
       group.add(g);
-    }
+    };
+
+    // 4 面首都高官方綠色大型雙語路標
+    makeTrussGantry(0.125, 8.2, 2.35, shutoGantrySignTex('shibakoen', '芝公園・霞が関', 'Shibakoen · Kasumigaseki', 'C1', '↑'), true);
+    makeTrussGantry(0.325, 8.2, 2.35, shutoGantrySignTex('pre_shiodome', '汐留トンネル', 'Shiodome Tunnel · 銀座 Ginza', 'C1', '↑'), true);
+    makeTrussGantry(0.665, 8.2, 2.35, shutoGantrySignTex('tanimachi', '谷町 JCT・渋谷', 'Tanimachi · Shibuya · 東京タワー', 'C1', '←'), true);
+    makeTrussGantry(0.865, 8.2, 2.35, shutoGantrySignTex('hamazaki', '浜崎橋 JCT・芝浦', 'Hamazakibashi · Shibaura', 'C1', '↑'), true);
+
+    // 3 面 LED 道路情報板（暖橘／警戒紅／順暢綠點陣文字）
+    makeTrussGantry(0.195, 6.6, 1.95, shutoLedBoardTex('curve', 'この先 急カーブ 注意', '速度落せ / SHARP CURVE', '#ff9f26', '#ff4d36'), false);
+    makeTrussGantry(0.352, 6.6, 1.95, shutoLedBoardTex('tun_led', '汐留トンネル 速度注意', '前照灯 点灯確認', '#ffb838', '#ffe49e'), false);
+    makeTrussGantry(0.725, 6.6, 1.95, shutoLedBoardTex('smooth', 'C1 内回り 順調', '芝公園 → 浜崎橋 渋滞なし', '#45ff8e', '#c4ffda'), false);
   }
 
   // 10. 彎道外側黃黑箭頭導向板（InstancedMesh）
@@ -990,10 +1372,25 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
         chMesh.setMatrixAt(idx, dummy.matrix);
       });
       group.add(chMesh);
+      // 急彎外側琥珀色閃爍風格警示燈（警戒灯）
+      const bkGeo = new THREE.SphereGeometry(0.18, 6, 5);
+      const bkMat = new THREE.MeshBasicMaterial({ color: 0xff9e1a });
+      const bkMesh = new THREE.InstancedMesh(bkGeo, bkMat, chevrons.length);
+      chevrons.forEach((ch, idx) => {
+        const s = track.s[ch.i];
+        const lat = (inTunnelIdx(ch.i) ? tunnelHW - 0.18 : barrierLat - 0.08) * ch.side;
+        const p = track.pointAtS(s, lat);
+        const ey = track.heightAtS(s);
+        dummy.position.set(p.x, ey + 2.45, p.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        bkMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      group.add(bkMesh);
     }
   }
 
-  // 11. 鄰近都市中低層辦公大樓（避開高架橋與隧道）
+  // 11. 鄰近東京高樓群（嚴格讓出起點直線→東京鐵塔的壯闊視廊＋屋頂機械室與紅色航空障害燈＋日文直立霓虹看板）
   {
     const rnd = seededRandom(202612);
     const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -1002,26 +1399,35 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
       map: bldgTex,
       emissiveMap: bldgTex,
       emissive: 0xffeedd,
-      emissiveIntensity: 0.78,
-      roughness: 0.45,
-      metalness: 0.35,
+      emissiveIntensity: 0.80,
+      roughness: 0.42,
+      metalness: 0.36,
     });
     const list = [];
-    for (let tries = 0; tries < 900 && list.length < 56; tries++) {
+    for (let tries = 0; tries < 1200 && list.length < 56; tries++) {
       const x = (rnd() - 0.5) * 440;
       const z = (rnd() - 0.5) * 380;
       const nr = track.nearest(x, z);
-      if (nr.dist < 25) continue;
-      if (z < -70 && z > -130 && x > 40) continue;
+      if (nr.dist < 27) continue;
+      // 清除起跑直線往東京鐵塔 (242, -126) 的正視廊，絕不擋住鐵塔弧形塔腳、主展望台與尖塔！
+      if (x > -20 && z < -62 && z > -165) continue;
+      // 東京鐵塔基座芝公園緩衝區
+      if (Math.hypot(x - 268, z - (-134)) < 62) continue;
       list.push({
         x, z,
-        w: 16 + rnd() * 24,
-        d: 16 + rnd() * 24,
-        h: 22 + rnd() * 52,
-        rot: Math.floor(rnd() * 4) * (Math.PI / 2) + (rnd() - 0.5) * 0.1,
+        w: 16 + rnd() * 22,
+        d: 16 + rnd() * 22,
+        h: 24 + rnd() * 58,
+        rot: Math.floor(rnd() * 4) * (Math.PI / 2) + (rnd() - 0.5) * 0.08,
       });
     }
     const bldgs = new THREE.InstancedMesh(bldgGeo, bldgMat, list.length);
+    const capGeo = new THREE.BoxGeometry(0.55, 4.2, 0.55);
+    const capMat = new THREE.MeshBasicMaterial({ color: 0x202634 });
+    const caps = new THREE.InstancedMesh(capGeo, capMat, list.length);
+    const avGeo = new THREE.SphereGeometry(0.65, 6, 5);
+    const avMat = new THREE.MeshBasicMaterial({ color: 0xff2828, fog: false });
+    const avLights = new THREE.InstancedMesh(avGeo, avMat, list.length);
     const dummy = new THREE.Object3D();
     list.forEach((b, i) => {
       dummy.position.set(b.x, GROUND_Y + b.h / 2, b.z);
@@ -1029,31 +1435,70 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
       dummy.scale.set(b.w, b.h, b.d);
       dummy.updateMatrix();
       bldgs.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(b.x, GROUND_Y + b.h + 2.0, b.z);
+      dummy.scale.set(b.w, 1, b.d);
+      dummy.updateMatrix();
+      caps.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(b.x, GROUND_Y + b.h + 4.8, b.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      avLights.setMatrixAt(i, dummy.matrix);
     });
-    group.add(bldgs);
+    group.add(bldgs, caps, avLights);
+
+    // 挑選靠近起點直線與外彎兩側的建築懸掛高品味日文直立霓虹看板
+    const neonDefs = [
+      { key: 'ginza', chars: '銀座', bg: '#0c1b36', fg: '#ffe07d', bd: '#ffd04f' },
+      { key: 'shinbashi', chars: '新橋', bg: '#2c0f1e', fg: '#ff96c2', bd: '#ff4f98' },
+      { key: 'shiodome', chars: '汐留', bg: '#0a2426', fg: '#78f5ff', bd: '#24d9f0' },
+      { key: 'tokyo', chars: '東京', bg: '#2a1608', fg: '#ffb357', bd: '#ff7a22' },
+    ];
+    let nIdx = 0;
+    for (const b of list) {
+      if (nIdx >= 10) break;
+      const dTrack = track.nearest(b.x, b.z).dist;
+      if (dTrack > 52 || b.h < 30) continue;
+      const nd = neonDefs[nIdx % neonDefs.length];
+      const tex = shutoNeonSignTex(nd.key, nd.chars, nd.bg, nd.fg, nd.bd);
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.8, 12.5),
+        new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })
+      );
+      const tp = track.pointAtS(track.nearest(b.x, b.z).s);
+      const dx = tp.x - b.x, dz = tp.z - b.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      sign.position.set(b.x + (dx / dl) * (b.w * 0.56), GROUND_Y + b.h * 0.56, b.z + (dz / dl) * (b.d * 0.56));
+      sign.lookAt(tp.x, sign.position.y, tp.z);
+      group.add(sign);
+      nIdx++;
+    }
   }
 
-  // 12. 遠景東京夜景摩天樓與東京鐵塔（平面貼圖卡環繞地平線）
+  // 12. 遠景東京夜景摩天樓群（純背景平面貼圖卡，不畫平面假鐵塔）＋ 忠實比例 3D 鋼骨東京鐵塔！
   {
     const cardCount = 12;
-    const radius = 310;
-    const cardW = 190;
+    const radius = 325;
+    const cardW = 198;
     const cardH = 148;
     for (let i = 0; i < cardCount; i++) {
       const a = (i / cardCount) * Math.PI * 2;
-      // 讓東京鐵塔卡位於起跑直線正前偏右遠方（a=0 -> +X, -Z 視野）
-      const isTower = i === 11;
-      const tex = shutoSkylineCardTex(i % 4, isTower);
+      const tex = shutoSkylineCardTex(i % 4, false);
       const card = new THREE.Mesh(
         new THREE.PlaneGeometry(cardW, cardH),
         new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthWrite: false, side: THREE.DoubleSide })
       );
-      card.position.set(Math.cos(a) * radius, GROUND_Y + cardH * (isTower ? 0.54 : 0.45), Math.sin(a) * radius);
-      card.lookAt(0, GROUND_Y + cardH * (isTower ? 0.54 : 0.45), 0);
+      card.position.set(Math.cos(a) * radius, GROUND_Y + cardH * 0.44, Math.sin(a) * radius);
+      card.lookAt(0, GROUND_Y + cardH * 0.44, 0);
       group.add(card);
     }
-  }
 
+    // 忠實比例 3D 開放式鋼骨東京鐵塔（主直線左前方天際線壯闊構圖）
+    const tokyoTower = buildTokyoTower(group, { x: 268, y: GROUND_Y, z: -134, totalH: 138, rotY: 0.24 });
+    // 微脈動紅色航空障害燈
+    group.userData.tokyoTower = tokyoTower;
+  }
 
   // 13. 近景真實 CC0 3D 道具實例化放置（路側電箱、防撞桶、廢輪胎緩衝墊、隧道工業壁燈）
   const shModels = await modelsPromise;
