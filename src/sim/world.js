@@ -70,6 +70,7 @@ export const DRIFT = {
   noseRate: 2.7,       // 漂移中按住單腳時，車頭往該腳方向轉動的角速度（rad/s）
   noseReturn: 1.6,     // 漂移中兩腳都沒按或同時按住時，車頭朝行進方向收回的角速度（rad/s）
   noseAccel: 14,       // 車頭轉動角速度跟上目標的速度（1/s），避免突然跳動
+  altSlip: 0.16,       // 漂移中左右腳交替狂按的判定：滑移角小於此值 × 速度比例（speed/fullSpeed）時，視為沒有真正側滑的「假漂移」
 };
 PUSH.baseDv = 1.3;     // 每次踩地增加的速度（m/s），乘上椅子的推力係數
 PUSH.duration = PUSH.reach + PUSH.stroke + PUSH.recover;
@@ -226,6 +227,8 @@ export class RaceWorld {
       // 踩地狀態（每隻腳：-1 表示閒置，否則為這次踩地經過的秒數）
       pushL: -1, pushR: -1, pushLCd: 0, pushRCd: 0, pushPowL: 0, pushPowR: 0,
       prevLeftFoot: 0, prevRightFoot: 0, lastFoot: 0, pushCount: 0, lastPushPower: 0,
+      lastPushDrift: 0, // 上一次踩地時是否按住漂移（判定漂移中左右交替狂按用）
+      altDriftChain: 0, // 漂移中、滑移角很小的左右交替連續次數
       // 漂移狀態：driftActive 是否正在側滑、driftSide 側滑方向（1 左、-1 右）、driftTarget 目標滑移角
       driftActive: 0, driftSide: 0, driftTarget: 0, driftRecover: 0, prevDrift: 0,
       kickSide: 0, kickAge: 99, // 最近一次踩地的方向與經過時間（起漂判定用）
@@ -373,6 +376,7 @@ export class RaceWorld {
         r[pk] = 0;
         const footId = f.key === 'L' ? 1 : 2;
         const same = r.lastFoot === footId;
+        const prevFootId = r.lastFoot;
         r.lastFoot = footId;
         const st = r.stats;
         const speedRatio = clamp(Math.max(vf, 0) / st.maxSpeed, 0, 1.3);
@@ -394,7 +398,26 @@ export class RaceWorld {
           r.stepKick = (r.stepKick || 0) + side;
         }
         // 雙腳同時踩：每隻腳的力道略減（總和仍比單腳大，但不如交替有效率）
-        r['pushPow' + f.key] = Math.max(0.2, power);
+        // 漂移中左右腳交替狂按：上一次踩地也在按住漂移期間、這次換另一隻腳，且椅子其實沒有側滑（滑移角很小）時，
+        // 這次踩地不出推力。左右交替會讓車頭左右擺動互相抵銷，滑移角一直很小，卻仍維持漂移狀態並靠連續踩地保持高速；
+        // 真正的甩尾（同一側腳連續踩或按住）滑移角大，反打腳也發生在滑移角大的時候，都不受影響。
+        let altDrift = false;
+        let smallOpp = false;
+        if (inp.drift && !r.isAI && prevFootId && !same && r.lastPushDrift) {
+          const psp = Math.hypot(r.vx, r.vz);
+          const pslip = psp > 0.05 ? Math.abs(angDiff(r.heading, Math.atan2(r.vx, r.vz))) : 0;
+          const pscale = clamp(psp / DRIFT.fullSpeed, 0, 1);
+          if (pslip < DRIFT.altSlip * pscale) smallOpp = true;
+        }
+        // 起漂或換邊的第一次反向踩地仍保留推力；只有滑移角一直很小卻連續左右交替，才視為狂按假漂移。
+        if (smallOpp) {
+          r.altDriftChain = (r.altDriftChain || 0) + 1;
+          if (r.altDriftChain >= 2) altDrift = true;
+        } else {
+          r.altDriftChain = 0;
+        }
+        r['pushPow' + f.key] = altDrift ? 0 : Math.max(0.2, power);
+        r.lastPushDrift = inp.drift ? 1 : 0;
         r.pushCount++;
         this.events.push({ type: 'push', id: r.id, foot: f.key, power });
       }
@@ -1237,6 +1260,9 @@ export class RaceWorld {
         // 倒車與自動復位（向下相容擴充欄位 72..76，客戶端預測重播需要）
         r3(r.stuckTimer), r3(r.resetPenaltyTimer), r3(r.justResetTimer), r.resetCount || 0, r.input.reverse ? 1 : 0,
         r.prevReset ? 1 : 0, r.input.reset ? 1 : 0,
+        // 漂移中交替踩地判定（向下相容擴充欄位 79..80，客戶端預測重播需要）
+        r.lastPushDrift ? 1 : 0,
+        r.altDriftChain || 0,
       ]),
     };
   }
@@ -1300,6 +1326,8 @@ export class RaceWorld {
       r.prevReset = a[77] ? 1 : 0;
       r.input = { ...r.input, reset: a[78] ? 1 : 0 };
     }
+    if (a.length > 79) r.lastPushDrift = a[79] ? 1 : 0;
+    if (a.length > 80) r.altDriftChain = a[80] || 0;
   }
 
   applyNetState(s) {
