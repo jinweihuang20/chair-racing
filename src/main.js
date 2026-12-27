@@ -405,7 +405,7 @@ const $ = (id) => document.getElementById(id);
 })();
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
-// 卡住／逆向自動復位提示：復位前顯示倒數，復位後顯示懲罰倒數
+// 手動復位提示：復位後顯示懲罰倒數
 let resetPillKey = '';
 function updateResetPill(p) {
   const el = $('resetPill');
@@ -416,22 +416,14 @@ function updateResetPill(p) {
   if (active && (p.resetPenaltyTimer || 0) > 0) {
     mode = 'penalty';
     text = `復位懲罰 ${Math.max(0, p.resetPenaltyTimer).toFixed(1)}s`;
-  } else if (active && (p.stuckTimer || 0) > 1.2) {
-    const ai = !!p.isAI;
-    let threshold = ai ? 3.5 : 2.8;
-    // 與模擬一致：按住倒車且確實往後倒時放寬到 4 秒
-    if (p.reversing && (p.vf || 0) < -0.15) threshold = Math.max(threshold, 4.0);
-    const remain = Math.max(0, threshold - p.stuckTimer);
-    mode = 'warn';
-    text = `逆向／卡住 — ${remain.toFixed(1)}s 後自動復位`;
   }
+
   const key = mode + '|' + text;
   if (key === resetPillKey) return;
   resetPillKey = key;
   el.textContent = text;
   el.classList.toggle('hidden', !mode);
   el.classList.toggle('penalty', mode === 'penalty');
-  el.classList.toggle('warn', mode === 'warn');
 }
 
 // 暫停面板操作提示（區分觸控與鍵盤）

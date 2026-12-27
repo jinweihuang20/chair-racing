@@ -114,14 +114,10 @@ export const REVERSE = {
   turnKick: 1.1,       // 倒退中每踩一次左右腳的轉向衝量（rad/s）
 };
 
-// ---- 卡住／逆向自動復位（帶懲罰）----
-// 比賽中若長時間沒有沿賽道前進（卡住、貼牆、逆向），自動把椅子放回賽道中線並朝正前方，
-// 速度歸零並鎖定 RESET.penalty 秒不能推進，作為公平的時間懲罰。復位不會讓進度前進。
+// ---- 手動復位（帶懲罰）----
+// 玩家按下復位（鍵盤 R、手機「復位」鍵）時，把椅子放回賽道中線並朝正前方，
+// 速度歸零並鎖定 RESET.penalty 秒不能推進，作為公平的時間懲罰。復位不會讓進度前進。沒有自動復位。
 export const RESET = {
-  stuckTime: 2.8,        // 玩家卡住／逆向多久後自動復位（秒）
-  aiStuckTime: 3.5,      // AI 卡住多久後自動復位（秒）
-  reverseGraceTime: 4.0, // 按住倒車、面向前方且確實在往後倒時，放寬到這麼久才復位（秒）
-  warnAfter: 1.2,        // 卡住計時超過此秒數後，HUD 顯示自動復位倒數
   penalty: 1.2,          // 復位後鎖定推進的秒數
   toast: 1.6,            // 復位提示持續秒數
   nitroPenalty: 0.25,    // 復位時扣除目前氮氣集氣條的比例
@@ -222,8 +218,8 @@ export class RaceWorld {
       aiFoot: 0, aiHold: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.97 + this.rng() * 0.03, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
       aiLatAccel: 20 + this.rng() * 4, stuckTime: 0, wrongWay: false,
-      // 倒車與自動復位：stuckTimer 卡住／逆向累計秒數、resetPenaltyTimer 復位後鎖定剩餘秒數、
-      // justResetTimer 復位提示剩餘秒數、resetCount 本場自動復位次數
+      // 倒車與手動復位：stuckTimer 保留欄位（固定 0，維持網路快照欄位配置）、resetPenaltyTimer 復位後鎖定剩餘秒數、
+      // justResetTimer 復位提示剩餘秒數、resetCount 本場復位次數
       stuckTimer: 0, resetPenaltyTimer: 0, justResetTimer: 0, resetCount: 0, reversing: 0, prevReset: 0,
     };
   }
@@ -811,7 +807,7 @@ export class RaceWorld {
         const minD = a.stats.radius + b.stats.radius;
         const d2 = dx * dx + dz * dz;
         if (d2 >= minD * minD || d2 === 0) continue;
-        // 剛自動復位的椅子短暫不參與互撞，避免重生後立刻又被卡住
+        // 剛復位的椅子短暫不參與互撞，避免重生後立刻又被卡住
         if ((a.resetPenaltyTimer || 0) > 0 || (b.resetPenaltyTimer || 0) > 0) continue;
         const d = Math.sqrt(d2);
         const nx = dx / d, nz = dz / d;
@@ -911,7 +907,7 @@ export class RaceWorld {
     }
   }
 
-  // 卡住／逆向偵測與自動復位。在 resolveTrackBounds 之後呼叫（此時 s、trackLateral 已更新）。
+  // 手動復位與復位懲罰計時。在 resolveTrackBounds 之後呼叫（此時 s、trackLateral 已更新）。
   updateAutoReset(r, dt) {
     if ((r.justResetTimer || 0) > 0) r.justResetTimer = Math.max(0, r.justResetTimer - dt);
     if (this.phase !== 'racing' || r.finished) {
@@ -929,33 +925,13 @@ export class RaceWorld {
       r.prevReset = r.input && r.input.reset ? 1 : 0;
       return;
     }
-    const t = this.track;
-    const p = t.pointAtS(r.s);
-    const vFwd = r.vx * p.tx + r.vz * p.tz;
-    const speed = Math.hypot(r.vx, r.vz);
-    const cosA = Math.sin(r.heading) * p.tx + Math.cos(r.heading) * p.tz;
-    const limit = t.halfWidth + 0.9 - r.stats.radius * 0.3;
-    const againstWall = Math.abs(r.trackLateral) > limit - 0.55;
     const inp = r.input || {};
-    const stuck = vFwd < 0.8 && (speed < 1.2 || againstWall || cosA < -0.35);
-    // 按住倒車、面向前方且確實往後倒：視為正常倒車操作，放寬復位時間
-    const cleanReverse = !!inp.reverse && cosA > 0.2 && vFwd < -0.15;
-    if (stuck) {
-      r.stuckTimer = (r.stuckTimer || 0) + dt;
-    } else if (vFwd >= 1.5 && cosA > 0.2) {
-      r.stuckTimer = Math.max(0, (r.stuckTimer || 0) - dt * 2.5);
-    }
-    // 手動復位：只在按下的瞬間觸發一次，懲罰期間、倒數或完賽時忽略；一直按住不會重複觸發
+    // 手動復位：只在按下的瞬間觸發一次，懲罰期間、倒數或完賽時忽略；一直按住不會重複觸發。
+    // 沒有自動復位：卡住或逆向時由玩家自己按復位。
     const resetHeld = inp.reset ? 1 : 0;
     const resetPressed = resetHeld && !r.prevReset;
     r.prevReset = resetHeld;
-    if (resetPressed && !r.isAI) {
-      this.applyAutoReset(r);
-      return;
-    }
-    let threshold = r.isAI ? RESET.aiStuckTime : RESET.stuckTime;
-    if (cleanReverse) threshold = Math.max(threshold, RESET.reverseGraceTime);
-    if ((r.stuckTimer || 0) >= threshold - 1e-9) this.applyAutoReset(r);
+    if (resetPressed && !r.isAI) this.applyAutoReset(r);
   }
 
   applyAutoReset(r) {

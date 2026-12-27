@@ -2959,14 +2959,13 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   #touch .reverse { width: 46px; height: 46px; left: calc(50% - 52px); bottom: calc(max(30px, env(safe-area-inset-bottom)) + 64px); }
 }
 
-/* 自動復位提示 */
+/* 復位懲罰提示 */
 .reset-pill {
   position: absolute; left: 50%; top: calc(var(--safe-t) + 92px); transform: translateX(-50%);
   padding: 5px 14px; white-space: nowrap;
   font-size: 14px; font-weight: 900; letter-spacing: 0.06em;
   clip-path: var(--chamfer-sm); pointer-events: none; z-index: 5;
 }
-.reset-pill.warn { background: rgba(120, 72, 8, 0.9); border: 1px solid #ffc45c; color: #fff4dc; }
 .reset-pill.penalty { background: rgba(176, 32, 38, 0.92); border: 1px solid #ff9b9b; color: #fff; }
 
 /* 復位鍵：與倒車並排，用珊瑚紅區分，避免和琥珀色的倒車按錯 */

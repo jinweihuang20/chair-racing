@@ -256,7 +256,7 @@ export class NetworkSession {
       const minD = r.stats.radius + o.stats.radius;
       const d2 = dx * dx + dz * dz;
       if (d2 >= minD * minD) continue;
-      // 剛自動復位的椅子短暫不參與互撞（與伺服器 resolveChairCollisions 一致）
+      // 剛復位的椅子短暫不參與互撞（與伺服器 resolveChairCollisions 一致）
       if ((r.resetPenaltyTimer || 0) > 0 || (o.resetPenaltyTimer || 0) > 0) continue;
       let nx, nz, d;
       if (d2 === 0) { nx = Math.sin(r.heading); nz = Math.cos(r.heading); d = 0; }
