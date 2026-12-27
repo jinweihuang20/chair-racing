@@ -16,6 +16,7 @@ import {
 import { createSession } from './session/index.js';
 import { Controls } from './input/controls.js';
 import { RaceRenderer } from './render/raceRenderer.js';
+import { RearviewMirror } from './render/rearviewMirror.js';
 import { StudioShowroom } from './render/studioShowroom.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { ShowroomPet } from './render/petFollower.js';
@@ -240,6 +241,7 @@ app.innerHTML = `
       </div>
     </div>
     <div class="ghost-delta hidden" id="ghostDelta" aria-live="off"><i class="gd-dot"></i><span class="gd-tag" id="ghostDeltaTag">全服</span><b class="gd-val" id="ghostDeltaVal">-0.00s</b></div>
+    <div class="rearview-mirror hidden" id="rearviewMirror" aria-hidden="true"><div class="rv-glass"></div></div>
     <div class="hud-net-badge hidden" id="hudNetBadge"></div>
     <button class="pause-btn" id="btnPause" type="button" aria-label="暫停">${ICONS.pause}</button>
     <div class="standings" id="standings"></div>
@@ -3105,10 +3107,33 @@ $('btnRestart').onclick = () => {
 };
 $('btnQuit').onclick = handleQuitFromRace;
 // ---------- 設定（鏡頭距離、背景音樂與音效音量） ----------
+const rearviewMirror = new RearviewMirror(renderer, scene);
+// 後視鏡只在比賽進行中顯示：倒數、比賽中、完賽後等待結算；暫停、結算畫面、開場載入／等待／開場運鏡時隱藏
+function rearviewShouldShow(world) {
+  if (!rearviewMirror.enabled || state !== 'race' || !world) return false;
+  if (raceEntry && raceEntry.phase !== 'done') return false;
+  return world.phase === 'countdown' || world.phase === 'racing' || world.phase === 'finished';
+}
+function updateRearviewMirror(world, mode) {
+  const el = $('rearviewMirror');
+  const show = mode === 'race' && rearviewShouldShow(world);
+  if (el) el.classList.toggle('hidden', !show);
+  document.body.classList.toggle('rearview-on', show);
+  if (show) rearviewMirror.render(el, raceRenderer);
+}
+
 function applySetting(key, st = save.settings) {
   if (key === undefined || key === 'cameraDist') raceRenderer.setCameraDist(st.cameraDist);
   if (key === undefined || key === 'musicVol') gameMusic.setVolume(st.musicVol / 100);
   if (key === undefined || key === 'sfxVol') gameAudio.setVolume(st.sfxVol / 100);
+  if (key === undefined || key === 'rearviewMirror') {
+    rearviewMirror.setEnabled(st.rearviewMirror !== false);
+    if (st.rearviewMirror === false) {
+      const el = $('rearviewMirror');
+      if (el) el.classList.add('hidden');
+      document.body.classList.remove('rearview-on');
+    }
+  }
   if (key === undefined || key === 'ghostTarget') {
     syncGhostToggleButtons();
     applyActiveGhostsToRenderer();
@@ -3978,6 +4003,7 @@ function frame(now) {
     if (introProgress !== null) raceRenderer.applyIntroCamera(introProgress);
     raceRenderer.hideNearCamera(mode);
     raceRenderer.render();
+    updateRearviewMirror(world, mode);
     if (state !== 'results') { trackLapBanner(world); updateHUD(world); } else hideLapBanner();
     // 音效：踩地、滾輪、漂移依目前狀態更新；暫停或結算畫面時停止循環聲
     gameAudio.update(world, activeLocalPlayerId, { active: state === 'race' && (!paused || isMultiplayerRace) });

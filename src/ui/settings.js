@@ -2,7 +2,7 @@
 // 之後要新增設定時，只要在 SETTINGS_SECTIONS 加一個項目（並在 applySetting 補上對應效果），
 // 視窗、拉桿、存檔與「恢復預設」都會自動處理。
 
-// type: 'range' 拉桿。之後可擴充 'toggle'、'select' 等型別。
+// type: 'range' 拉桿、'toggle' 開關、'select' 分段選擇。
 export const SETTINGS_SECTIONS = [
   {
     id: 'camera',
@@ -13,6 +13,10 @@ export const SETTINGS_SECTIONS = [
         min: 2.6, max: 7.0, step: 0.1, default: 3.3,
         ends: ['近', '遠'],
         format: (v) => `${v.toFixed(1)} m`,
+      },
+      {
+        key: 'rearviewMirror', type: 'toggle', label: '後視鏡',
+        default: true,
       },
     ],
   },
@@ -66,6 +70,11 @@ function normalizeItem(it, raw) {
     const valid = it.options.some((o) => o.value === raw);
     return valid ? raw : it.default;
   }
+  if (it.type === 'toggle') {
+    if (raw === true || raw === 'true' || raw === 1) return true;
+    if (raw === false || raw === 'false' || raw === 0) return false;
+    return it.default;
+  }
   if (it.type === 'range') {
     const n = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
     if (typeof n !== 'number' || !Number.isFinite(n)) return it.default;
@@ -99,6 +108,16 @@ function itemHtml(it) {
         <span class="settings-label">${escAttr(it.label)}</span>
       </div>
       <div class="settings-seg" role="group" aria-label="${escAttr(it.label)}">${btns}</div>
+    </div>`;
+  }
+  if (it.type === 'toggle') {
+    return `
+    <div class="settings-row settings-row-toggle" data-setting="${it.key}">
+      <div class="settings-row-head">
+        <span class="settings-label" id="settingLabel_${it.key}">${escAttr(it.label)}</span>
+        <button type="button" class="settings-toggle" id="setting_${it.key}" role="switch" aria-checked="false"
+          aria-labelledby="settingLabel_${it.key}" data-setting-toggle="${it.key}"><i></i></button>
+      </div>
     </div>`;
   }
   if (it.type !== 'range') return '';
@@ -163,6 +182,13 @@ export function createSettingsUI({ settings, onChange, onReset }) {
         input.setAttribute('aria-valuetext', it.format ? it.format(v) : String(v));
       }
       if (out) out.textContent = it.format ? it.format(v) : String(v);
+      if (it.type === 'toggle') {
+        const btn = document.getElementById('setting_' + it.key);
+        if (btn) {
+          btn.classList.toggle('on', !!v);
+          btn.setAttribute('aria-checked', v ? 'true' : 'false');
+        }
+      }
       if (it.type === 'select') {
         modal.querySelectorAll(`[data-setting-seg="${it.key}"]`).forEach((btn) => {
           const on = btn.dataset.segVal === String(v);
@@ -190,6 +216,11 @@ export function createSettingsUI({ settings, onChange, onReset }) {
   modal.addEventListener('click', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('[data-setting-seg]') : null;
     if (btn) setValue(btn.dataset.settingSeg, btn.dataset.segVal);
+    const tg = e.target && e.target.closest ? e.target.closest('[data-setting-toggle]') : null;
+    if (tg) {
+      const key = tg.dataset.settingToggle;
+      setValue(key, !settings[key]);
+    }
   });
 
   function open() {

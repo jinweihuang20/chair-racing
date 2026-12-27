@@ -1130,3 +1130,156 @@ body:has(#results:not(.hidden)) .perfect-banner {
   .elim-pill { top: calc(var(--safe-t) + 42px); font-size: 11.5px; padding: 3px 10px; }
   .elim-toast { top: calc(var(--safe-t) + 70px); font-size: 11.5px; padding: 4px 10px; }
 }
+
+
+/* ======================================================================
+   即時 3D 後視鏡：頂部中央鏡框（框內透明，WebGL 畫布上的鏡像從框內透出）
+   ====================================================================== */
+#hud .rearview-mirror {
+  --rv-w: 280px;
+  --rv-h: 78px;
+  position: absolute;
+  left: 50%;
+  top: calc(var(--safe-t) + 52px);
+  transform: translateX(-50%);
+  width: var(--rv-w);
+  height: var(--rv-h);
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: 12px;
+  pointer-events: none !important;
+  z-index: 4;
+  /* 框內必須透明，WebGL 畫布上的鏡像才能透出來；金屬框用粗邊框呈現 */
+  background: transparent;
+  border: 4px solid #1b1f26;
+  border-top-color: #3d444f;
+  border-bottom-color: #0b0d11;
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.7);
+}
+#hud .rearview-mirror.hidden { display: none; }
+#hud .rearview-mirror .rv-glass {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.65), inset 0 2px 4px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+/* 鏡框上方中央的小支架 */
+#hud .rearview-mirror::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 26px;
+  height: 6px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, #2a2f38, #12151a);
+  border-radius: 2px 2px 0 0;
+  opacity: 0.9;
+}
+
+@media (max-width: 760px) and (orientation: portrait) {
+  #hud .rearview-mirror {
+    /* 夾在左側小地圖與右側時速錶之間：寬度隨螢幕縮放，左右各留 6px */
+    --rv-w: min(190px, calc(100vw - var(--safe-l) - var(--safe-r) - 244px));
+    --rv-h: 56px;
+    top: calc(var(--safe-t) + 50px);
+    /* 左右兩側的小地圖（84px）與時速錶（136px）寬度不同，鏡子置中於兩者之間的空隙 */
+    left: calc((100vw + var(--safe-l) - var(--safe-r) - 52px) / 2);
+    padding: 3px;
+    border-radius: 10px;
+  }
+  #hud .rearview-mirror .rv-glass { border-radius: 7px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #hud .rearview-mirror {
+    --rv-w: 180px;
+    --rv-h: 52px;
+    top: calc(var(--safe-t) + 40px);
+    padding: 3px;
+    border-radius: 9px;
+  }
+  #hud .rearview-mirror .rv-glass { border-radius: 6px; }
+}
+
+/* 後視鏡顯示時，上方中央的提示往下移到鏡子下方，避免重疊 */
+body.rearview-on #hud .ghost-delta { top: calc(var(--safe-t) + 52px + 78px + 6px); }
+body.rearview-on #hud .warn-msg,
+body.rearview-on #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 52px + 78px + 6px); }
+body.rearview-on #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 52px + 78px + 6px + 30px); }
+body.rearview-on .elim-pill { top: calc(var(--safe-t) + 52px + 78px + 6px); }
+body.rearview-on .elim-toast { top: calc(var(--safe-t) + 52px + 78px + 6px + 34px); }
+body.rearview-on #hud .reset-pill { top: calc(var(--safe-t) + 52px + 78px + 6px); }
+body.rearview-on .lap-banner { top: calc(var(--safe-t) + 52px + 78px + 16px); }
+body.rearview-on .finish-countdown { top: calc(var(--safe-t) + 52px + 78px + 72px); }
+body.rearview-on .push-hint { top: calc(var(--safe-t) + 52px + 78px + 6px); }
+body.rearview-on:has(#ghostDelta:not(.hidden)) .push-hint { top: calc(var(--safe-t) + 52px + 78px + 6px + 30px); }
+
+@media (max-width: 760px) and (orientation: portrait) {
+  /* 直向手機：鏡子與小地圖同高，原本貼在資訊條下方中央的提示改放到小地圖下方 */
+  body.rearview-on #hud .ghost-delta { top: calc(var(--safe-t) + 140px); }
+  body.rearview-on #hud .warn-msg,
+  body.rearview-on #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 140px); }
+  body.rearview-on #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 168px); }
+  body.rearview-on .elim-pill { top: calc(var(--safe-t) + 140px); }
+  body.rearview-on .elim-toast { top: calc(var(--safe-t) + 172px); }
+  body.rearview-on #hud .reset-pill { top: calc(var(--safe-t) + 140px); }
+  body.rearview-on .lap-banner { top: calc(var(--safe-t) + 176px); }
+  body.rearview-on .finish-countdown { top: calc(var(--safe-t) + 236px); }
+}
+@media (max-width: 360px) and (orientation: portrait) {
+  /* 極窄直向：幽靈秒差原本靠左放在小地圖下方，維持原位 */
+  body.rearview-on #hud .ghost-delta { left: var(--safe-l); transform: none; top: calc(var(--safe-t) + 140px); }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  body.rearview-on #hud .ghost-delta { top: calc(var(--safe-t) + 40px + 52px + 5px); }
+  body.rearview-on #hud .warn-msg,
+  body.rearview-on #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 40px + 52px + 5px); }
+  body.rearview-on #hud:has(#ghostDelta:not(.hidden)) .warn-msg { top: calc(var(--safe-t) + 40px + 52px + 5px + 26px); }
+  body.rearview-on .elim-pill { top: calc(var(--safe-t) + 40px + 52px + 5px); }
+  body.rearview-on .elim-toast { top: calc(var(--safe-t) + 40px + 52px + 5px + 28px); }
+  body.rearview-on #hud .reset-pill { top: calc(var(--safe-t) + 40px + 52px + 5px); }
+  body.rearview-on .lap-banner { top: calc(var(--safe-t) + 40px + 52px + 16px); }
+  body.rearview-on .finish-countdown { top: calc(var(--safe-t) + 40px + 52px + 62px); }
+  body.rearview-on .push-hint,
+  body.rearview-on:has(#ghostDelta:not(.hidden)) .push-hint { top: calc(var(--safe-t) + 40px + 52px + 5px); }
+}
+
+/* 設定：開關 */
+.settings-row-toggle .settings-row-head { margin-bottom: 0; min-height: 36px; }
+.settings-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 50px;
+  height: 28px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.10);
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.settings-toggle i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #d6dbe3;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+.settings-toggle.on {
+  background: #e53935;
+  border-color: rgba(255, 140, 136, 0.8);
+}
+.settings-toggle.on i { transform: translateX(22px); background: #ffffff; }
+.settings-toggle:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 2px; }
