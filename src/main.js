@@ -3293,7 +3293,7 @@ function updateNitroHud(world, p) {
 function updateFinishCountdown(world) {
   const el = $('finishCountdown');
   if (!el) return;
-  const active = world.phase === 'racing' && world.racers.some((r) => r.finished);
+  const active = world.phase === 'racing' && !world.isElimination && world.racers.some((r) => r.finished && !r.eliminated);
   el.classList.toggle('hidden', !active);
   if (!active) return;
   const left = Math.max(0, Math.ceil((world.finishGrace || 15) - (world.finishTimer || 0)));
