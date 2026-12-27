@@ -154,7 +154,7 @@ app.innerHTML = `
           <button class="btn daily-mode-cta" id="btnDailyMode" type="button">${ICONS.calendar}<span>每日挑戰</span></button>
           <button class="btn elim-mode-cta" id="btnElimMode" type="button">${ICONS.elim}<span>淘汰生存賽</span></button>
           <button class="btn ghost-mode-cta" id="btnGhostMode" type="button">${ICONS.ghost}<span>紀錄挑戰</span></button>
-          <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
+          <button class="btn mp-cta hidden" id="btnMpOpen" type="button" hidden>${ICONS.users}<span>多人連線</span></button>
           <button class="btn garage-cta" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
         </div>
       </div>
