@@ -1037,6 +1037,8 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 }
 
 .results-actions { display: flex; gap: 8px; padding: 10px 14px; }
+.results-actions .btn { transition: opacity 0.2s ease; }
+.results-actions.is-locked .btn { opacity: 0.45; pointer-events: none; }
 .results-actions .btn.primary { flex: 1.4; }
 .results-actions .btn.ghost { flex: 1; }
 

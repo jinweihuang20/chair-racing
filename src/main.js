@@ -551,6 +551,25 @@ let garageCam = 'auto';  // auto | full | head | rear
 let previewLock = null; // { customKey, group, id }
 let paused = false;
 let resultsShown = false;
+const RESULTS_INPUT_LOCK_MS = 1200;
+let resultsLockUntil = 0;
+let resultsLockTimer = null;
+function lockResultsActions() {
+  if (resultsLockTimer) { clearTimeout(resultsLockTimer); resultsLockTimer = null; }
+  resultsLockUntil = performance.now() + RESULTS_INPUT_LOCK_MS;
+  const actions = $('resultsActions');
+  const btns = [$('btnResultsMenu'), $('btnResultsGarage'), $('btnAgain')];
+  if (actions) actions.classList.add('is-locked');
+  for (const b of btns) if (b) b.disabled = true;
+  resultsLockTimer = setTimeout(() => {
+    resultsLockTimer = null;
+    if (actions) actions.classList.remove('is-locked');
+    for (const b of btns) if (b) b.disabled = false;
+  }, RESULTS_INPUT_LOCK_MS);
+}
+function isResultsLocked() {
+  return performance.now() < resultsLockUntil;
+}
 let preparing = false;
 let loadingToken = 0;
 
@@ -3001,6 +3020,7 @@ function leaveMultiplayerRoomToHub() {
   goMpHub();
 }
 function handleResultsAgain() {
+  if (isResultsLocked()) return;
   // 多人結算畫面不提供「再來一場」：Enter（含按鈕取得焦點後按 Enter）不會重賽，也不會代替玩家按「回到房間」
   if (isMultiplayerRace) return;
   if (isDailyChallenge && activeDailyChallenge) {
@@ -3010,6 +3030,7 @@ function handleResultsAgain() {
   startRace({ ghostChallenge: isGhostChallenge, elimination: isEliminationRace });
 }
 function handleResultsMenu() {
+  if (isResultsLocked()) return;
   // 多人結算畫面的「離開」：只讓自己離開房間，回到多人大廳（房間列表）
   if (isMultiplayerRace) {
     leaveMultiplayerRoomToHub();
@@ -3018,6 +3039,7 @@ function handleResultsMenu() {
   goMenu();
 }
 function handleResultsGarage() {
+  if (isResultsLocked()) return;
   if (isMultiplayerRace) {
     // 多人結算畫面不顯示改裝；若被觸發，只讓自己回到房間大廳
     showToast('請先回到房間再改裝');
@@ -3115,6 +3137,7 @@ window.addEventListener('keydown', (e) => {
   closeTrackSelect();
 }, true);
 $('btnAgain').onclick = () => {
+  if (isResultsLocked()) return;
   // 多人結算畫面的「回到房間」：只讓自己回到房間大廳，等伺服器回覆 returned_to_lobby 後切換畫面
   if (isMultiplayerRace) {
     if (state === 'results') mpClient.returnLobby();
@@ -3856,6 +3879,7 @@ function showResults(world) {
   const rScroll = $('resultsScroll');
   if (rScroll) rScroll.scrollTop = 0;
   show('results');
+  lockResultsActions();
   $('hudNetBadge').classList.add('hidden');
   $('pushHint').classList.add('hidden');
   $('touch').classList.remove('show');
