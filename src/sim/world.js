@@ -9,6 +9,18 @@ import { aiInput } from './ai.js';
 export const FIXED_DT = 1 / 60;
 export const SIM_VERSION = 3;
 
+// ---- 淘汰生存賽（Elimination Survival）參數 ----
+export const ELIM = {
+  first: 22,     // 首輪寬限時間（秒）
+  interval: 18,  // 後續每輪淘汰間隔（秒）
+  toast: 2.5,    // 淘汰提示顯示秒數
+};
+
+export function isEliminationTrack(trackId) {
+  const def = TRACKS[trackId];
+  return !!(def && !def.open);
+}
+
 // ---- 踩地推進參數 ----
 // 一次踩地：腳往前伸、踩到地面、把地面向前蹬（椅子往椅背方向前進）、再收回。
 export const PUSH = {
@@ -167,7 +179,14 @@ export class RaceWorld {
     this.direction = normalizeDirection(def.id, config.direction);
     this.track = new Track(def, 40, { direction: this.direction });
     this.open = this.track.open;
-    this.laps = this.open ? 1 : (config.laps || def.laps);
+    this.mode = (config.mode === 'elimination' || config.elimination) && !this.open ? 'elimination' : 'race';
+    this.isElimination = this.mode === 'elimination';
+    this.laps = this.isElimination ? 99 : (this.open ? 1 : (config.laps || def.laps));
+    this.elimTimer = this.isElimination ? (config.elimFirst ?? ELIM.first) : 0;
+    this.elimInterval = this.isElimination ? (config.elimInterval ?? ELIM.interval) : 0;
+    this.elimRound = this.isElimination ? 1 : 0;
+    this.elimLog = [];
+    this.lastEliminated = null;
     this.multiplayer = !!config.multiplayer;
     this.finishGrace = config.finishGrace ?? 15; // 第一名抵達終點後，最多再等這麼多秒就強制結算
     this.seed = config.seed ?? 12345;
@@ -221,6 +240,8 @@ export class RaceWorld {
       // 倒車與手動復位：stuckTimer 保留欄位（固定 0，維持網路快照欄位配置）、resetPenaltyTimer 復位後鎖定剩餘秒數、
       // justResetTimer 復位提示剩餘秒數、resetCount 本場復位次數
       stuckTimer: 0, resetPenaltyTimer: 0, justResetTimer: 0, resetCount: 0, reversing: 0, prevReset: 0,
+      // 淘汰生存賽狀態
+      eliminated: false, elimRank: 0,
     };
   }
 
@@ -267,6 +288,7 @@ export class RaceWorld {
     for (const r of this.racers) {
       let inp;
       if (locked) inp = emptyInput();
+      else if (r.eliminated) inp = emptyInput(); // 已淘汰選手不再加速，自然滑行退場
       else if (r.finished) inp = this.cruiseInput(r); // 完賽後自動慢慢踩
       else if (r.isAI) inp = aiInput(this, r);
       else inp = inputsById[r.id];
@@ -291,15 +313,21 @@ export class RaceWorld {
     this.updatePositions();
 
     if (this.phase === 'racing') {
-      const allDone = this.racers.every((r) => r.finished);
-      // 第一名（不論是玩家或 AI）抵達終點就開始結算倒數；時間到仍未完賽者維持未完賽並強制結算。
-      // 單機與多人都一樣，多人由伺服器的模擬判定，所有客戶端同時進入結算。
-      const anyFinished = this.racers.some((r) => r.finished);
-      if (anyFinished) this.finishTimer += dt;
-      if (allDone || (anyFinished && this.finishTimer >= this.finishGrace)) {
-        this.phase = 'finished';
-        this.events.push({ type: 'raceEnd' });
+      if (this.isElimination) {
+        this.updateElimination(dt);
+      } else {
+        const allDone = this.racers.every((r) => r.finished);
+        // 第一名（不論是玩家或 AI）抵達終點就開始結算倒數；時間到仍未完賽者維持未完賽並強制結算。
+        // 單機與多人都一樣，多人由伺服器的模擬判定，所有客戶端同時進入結算。
+        const anyFinished = this.racers.some((r) => r.finished);
+        if (anyFinished) this.finishTimer += dt;
+        if (allDone || (anyFinished && this.finishTimer >= this.finishGrace)) {
+          this.phase = 'finished';
+          this.events.push({ type: 'raceEnd' });
+        }
       }
+    } else if (this.lastEliminated && this.lastEliminated.timer > 0) {
+      this.lastEliminated.timer = Math.max(0, this.lastEliminated.timer - dt);
     }
     return this.events;
   }
@@ -807,7 +835,8 @@ export class RaceWorld {
         const minD = a.stats.radius + b.stats.radius;
         const d2 = dx * dx + dz * dz;
         if (d2 >= minD * minD || d2 === 0) continue;
-        // 剛復位的椅子短暫不參與互撞，避免重生後立刻又被卡住
+        // 剛復位或已淘汰的椅子不參與互撞，避免重生後卡住或成為幽靈路障
+        if (a.eliminated || b.eliminated) continue;
         if ((a.resetPenaltyTimer || 0) > 0 || (b.resetPenaltyTimer || 0) > 0) continue;
         const d = Math.sqrt(d2);
         const nx = dx / d, nz = dz / d;
@@ -910,7 +939,7 @@ export class RaceWorld {
   // 手動復位與復位懲罰計時。在 resolveTrackBounds 之後呼叫（此時 s、trackLateral 已更新）。
   updateAutoReset(r, dt) {
     if ((r.justResetTimer || 0) > 0) r.justResetTimer = Math.max(0, r.justResetTimer - dt);
-    if (this.phase !== 'racing' || r.finished) {
+    if (this.phase !== 'racing' || r.finished || r.eliminated) {
       // 倒數或完賽期間按下的復位不算：記錄按住狀態，開跑後要放開再按才會觸發
       r.prevReset = this.phase === 'countdown' ? (r.countdownResetHeld ? 1 : 0) : (r.input && r.input.reset ? 1 : 0);
       r.stuckTimer = 0;
@@ -1005,7 +1034,8 @@ export class RaceWorld {
     r.progress = prog;
 
     const speed = Math.hypot(r.vx, r.vz);
-    if (this.phase === 'racing' && !r.finished && speed < 1.2) r.stuckTime += dt; else r.stuckTime = Math.max(0, r.stuckTime - dt * 2);
+    if (this.phase === 'racing' && !r.finished && !r.eliminated && speed < 1.2) r.stuckTime += dt; else r.stuckTime = Math.max(0, r.stuckTime - dt * 2);
+    if (r.eliminated) { r.wrongWay = false; return; }
     const moveHeading = Math.atan2(r.vx, r.vz);
     const p = t.pointAtS(r.s);
     r.wrongWay = speed > 2 && Math.cos(angDiff(moveHeading, p.heading)) < -0.3;
@@ -1061,7 +1091,75 @@ export class RaceWorld {
     r.hitWall *= Math.exp(-6 * dt);
   }
 
+  updateElimination(dt) {
+    if (this.lastEliminated && this.lastEliminated.timer > 0) {
+      this.lastEliminated.timer = Math.max(0, this.lastEliminated.timer - dt);
+    }
+    const active = this.racers.filter((r) => !r.eliminated);
+    if (active.length <= 1) {
+      if (active.length === 1) {
+        const win = active[0];
+        win.elimRank = 1;
+        win.finished = true;
+        win.finishTime = this.time;
+      }
+      this.phase = 'finished';
+      this.updatePositions();
+      this.events.push({ type: 'raceEnd' });
+      return;
+    }
+    this.elimTimer -= dt;
+    if (this.elimTimer > 0) return;
+
+    // 淘汰目前存活選手中的最後一名（進度最低者；平手時索引較後者）
+    active.sort((a, b) => a.progress - b.progress || b.index - a.index);
+    const victim = active[0];
+    victim.eliminated = true;
+    victim.elimRank = active.length;
+    victim.finished = true;
+    victim.finishTime = this.time;
+    victim.wrongWay = false;
+    victim.driftActive = 0;
+    victim.nitroTimer = 0;
+
+    const remaining = active.length - 1;
+    const rec = { id: victim.id, name: victim.name, rank: victim.elimRank, time: this.time, remaining, timer: ELIM.toast };
+    this.elimLog.push({ id: victim.id, name: victim.name, rank: victim.elimRank, time: this.time });
+    this.lastEliminated = rec;
+    this.events.push({ type: 'eliminated', id: victim.id, name: victim.name, rank: victim.elimRank, remaining });
+
+    if (!victim.isAI || remaining <= 1) {
+      if (remaining === 1) {
+        const survivor = active[1];
+        survivor.elimRank = 1;
+        survivor.finished = true;
+        survivor.finishTime = this.time;
+      }
+      this.phase = 'finished';
+      this.updatePositions();
+      this.events.push({ type: 'raceEnd' });
+    } else {
+      this.elimRound += 1;
+      this.elimTimer = this.elimInterval || ELIM.interval;
+      this.updatePositions();
+    }
+  }
+
+  getActiveRacers() {
+    return this.racers.filter((r) => !r.eliminated);
+  }
+
   updatePositions() {
+    if (this.isElimination) {
+      const order = [...this.racers].sort((a, b) => {
+        if (!a.eliminated && b.eliminated) return -1;
+        if (a.eliminated && !b.eliminated) return 1;
+        if (a.eliminated && b.eliminated) return (a.elimRank || 99) - (b.elimRank || 99);
+        return b.progress - a.progress || a.index - b.index;
+      });
+      order.forEach((r, i) => { r.position = i + 1; });
+      return;
+    }
     const order = [...this.racers].sort((a, b) => {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
       if (a.finished) return -1;

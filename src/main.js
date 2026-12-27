@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import './ui/style.css';
 import './ui/gtHud.css';
 import { TRACKS, Track, isOpenTrack, normalizeDirection } from './sim/track.js';
-import { RaceWorld, NITRO } from './sim/world.js';
+import { RaceWorld, NITRO, isEliminationTrack } from './sim/world.js';
+import { getDailyChallenge, DAILY_BONUS_PARTS } from './sim/daily.js';
+import { getDailyRecord, recordDailyRun, fetchDailyLeaderboard, submitDailyResult } from './daily/dailyStorage.js';
 import {
   CHAIR_TYPES, WHEEL_OPTIONS, MATERIALS, RIDERS,
   ACCESSORIES, HELMETS, BACK_STYLES, SEAT_PADS, VICTORY_POSES, TITLES, PETS,
@@ -149,6 +151,8 @@ app.innerHTML = `
       <div class="menu-bottom lobby-bottom">
         <div class="menu-cta">
           <button class="btn primary cta-lg" id="btnStart" type="button">${ICONS.play}<span>本地遊玩</span></button>
+          <button class="btn daily-mode-cta" id="btnDailyMode" type="button">${ICONS.calendar}<span>每日挑戰</span></button>
+          <button class="btn elim-mode-cta" id="btnElimMode" type="button">${ICONS.elim}<span>淘汰生存賽</span></button>
           <button class="btn ghost-mode-cta" id="btnGhostMode" type="button">${ICONS.ghost}<span>紀錄挑戰</span></button>
           <button class="btn mp-cta" id="btnMpOpen" type="button">${ICONS.users}<span>多人連線</span></button>
           <button class="btn garage-cta" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
@@ -268,6 +272,8 @@ app.innerHTML = `
       <div class="lap-banner-title" id="lapBannerTitle"></div>
       <div class="lap-banner-sub"><span class="lap-banner-time" id="lapBannerTime"></span><span class="lap-banner-best hidden" id="lapBannerBest">最佳單圈</span></div>
     </div>
+    <div class="elim-pill hidden" id="elimPill" aria-live="off"></div>
+    <div class="elim-toast hidden" id="elimToast" aria-live="polite"></div>
     <div class="warn-msg hidden" id="wrongWay">${ICONS.alert}<span>逆向行駛！</span></div>
     <div class="reset-pill hidden" id="resetPill" aria-live="polite"></div>
   </div>
@@ -319,6 +325,7 @@ app.innerHTML = `
         <div class="reward-chips" id="resultsRewardBreakdown"></div>
         <div class="pet-unlock-banner hidden" id="resultsPetUnlock"></div>
         <div class="ghost-duel-card hidden" id="resultsGhostDuel"></div>
+        <div class="daily-results-card hidden" id="resultsDailyCard"></div>
         <div class="res-records" id="resultsRecords"></div>
         <div class="table-wrap" id="resultsTableWrap">
           <table><thead><tr><th>名次</th><th>選手</th><th>椅子</th><th>總時間</th><th>最佳單圈</th></tr></thead><tbody id="resultsBody"></tbody></table>
@@ -328,6 +335,20 @@ app.innerHTML = `
         <button class="btn ghost" id="btnResultsMenu" type="button">回主畫面</button>
         <button class="btn" id="btnResultsGarage" type="button">${ICONS.gear}<span>改裝</span></button>
         <button class="btn primary" id="btnAgain" type="button">${ICONS.restart}<span>再來一局</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dailyModal" class="records-modal daily-modal hidden" role="dialog" aria-modal="true" aria-label="每日挑戰">
+    <div class="records-card daily-card">
+      <div class="records-head daily-head">
+        <div class="records-title">${ICONS.calendar}<span id="dailyModalTitle">每日挑戰</span></div>
+        <button class="records-close" id="btnDailyClose" type="button" aria-label="關閉">${ICONS.close}</button>
+      </div>
+      <div class="daily-body" id="dailyModalBody"></div>
+      <div class="daily-actions">
+        <button class="btn ghost" id="btnDailyBack" type="button">返回</button>
+        <button class="btn primary cta-lg" id="btnDailyStart" type="button">${ICONS.play}<span>開始挑戰</span></button>
       </div>
     </div>
   </div>
@@ -1003,7 +1024,7 @@ function renderDirectionChoice() {
     const grid = $('trackSelect');
     grid.parentNode.insertBefore(box, grid);
   }
-  if (!isOpenTrack(save.trackId)) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  if (trackSelectMode === 'elim' || !isOpenTrack(save.trackId)) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   box.classList.remove('hidden');
   const dir = localDirection();
   box.innerHTML = `<span class="direction-label">方向</span>` +
@@ -1099,8 +1120,14 @@ function recordLine(label, value, extra = '') {
 function newBadge(text = '新紀錄') { return `<span class="rr-new">${text}</span>`; }
 
 // ---------- 幽靈挑戰（1v1 單挑）與幽靈車狀態 ----------
-let trackSelectMode = 'race'; // 'race' | 'ghost'
+let trackSelectMode = 'race'; // 'race' | 'ghost' | 'elim'
 let isGhostChallenge = false;
+let isDailyChallenge = false;
+let isEliminationRace = false;
+let activeDailyChallenge = null;
+let dailyFetchToken = 0;
+let lastElimPillKey = '';
+let lastElimToastKey = '';
 let ghostRecorder = null;
 const wrGhostCache = new Map(); // courseKey -> ghost | null
 const activeGhostState = { course: null, laps: 1, pb: null, wr: null, active: [], deltaRef: null, fetchToken: 0, wrPendingApply: false };
@@ -1264,14 +1291,19 @@ function ghostRecordHtml(info) {
 
 function syncTrackSelectModeUI() {
   const isGhost = trackSelectMode === 'ghost';
+  const isElim = trackSelectMode === 'elim';
   const ey = $('tsEyebrow');
-  if (ey) ey.textContent = isGhost ? '1v1 競速' : '本地遊玩';
+  if (ey) ey.textContent = isGhost ? '1v1 競速' : (isElim ? '生存競賽' : '本地遊玩');
   const hd = $('tsHeading');
-  if (hd) hd.textContent = isGhost ? '紀錄挑戰' : '選擇賽道';
+  if (hd) hd.textContent = isGhost ? '紀錄挑戰' : (isElim ? '淘汰生存賽' : '選擇賽道');
   const cta = $('btnTrackStartLabel');
-  if (cta) cta.textContent = isGhost ? '開始挑戰' : '開始比賽';
+  if (cta) cta.textContent = isGhost ? '開始挑戰' : (isElim ? '開始生存賽' : '開始比賽');
   const hint = document.querySelector('.ts-panel-hint');
-  if (hint) hint.textContent = isGhost ? '無 AI 對手，與紀錄影子 1 對 1 競速' : '點選賽道預覽，再按「開始比賽」';
+  if (hint) {
+    hint.textContent = isGhost
+      ? '無 AI 對手，與紀錄影子 1 對 1 競速'
+      : (isElim ? '每輪最後一名出局，僅限封閉繞圈賽道' : '點選賽道預覽，再按「開始比賽」');
+  }
   renderGhostTargetBar();
 }
 
@@ -1355,6 +1387,90 @@ function openRecordsModal(trackId, direction, laps) {
   renderRecordsModal();
 }
 function closeRecordsModal() { $('recordsModal').classList.add('hidden'); }
+
+// ---------- 每日挑戰（Daily Challenge） ----------
+function dailyBoardRowsHtml(entries, myName) {
+  if (!entries || !entries.length) {
+    return '<div class="daily-board-empty">今日尚未有人上榜，搶下第一名吧！</div>';
+  }
+  const myKey = String(myName || '').trim().toLowerCase();
+  return entries.map((e) => {
+    const me = myKey && String(e.name || '').trim().toLowerCase() === myKey;
+    const rCls = e.rank <= 3 ? ` r${e.rank}` : '';
+    return `<div class="daily-row${me ? ' me' : ''}"><span class="rank-num${rCls}">${e.rank}</span><span class="daily-row-name">${esc(e.name)}${me ? '<span class="st-tag me">你</span>' : ''}</span><b class="daily-row-time">${formatGhostTimeShort(e.timeMs)}</b></div>`;
+  }).join('');
+}
+
+function renderDailyModalBody(daily, boardState) {
+  const body = $('dailyModalBody');
+  const titleEl = $('dailyModalTitle');
+  if (!body) return;
+  if (titleEl) titleEl.textContent = daily.title;
+  const rec = getDailyRecord(daily.dateKey);
+  const trackDef = TRACKS[daily.trackId] || TRACKS.office;
+  const pbText = rec.bestTimeMs ? formatGhostTimeShort(rec.bestTimeMs) : '尚無紀錄';
+  const rewardBadge = rec.rewardClaimed
+    ? '<span class="daily-reward-tag claimed">今日首勝已領取</span>'
+    : `<span class="daily-reward-tag">首勝獎勵 +${daily.bonusParts} 零件</span>`;
+  const idNotice = save.playerName
+    ? ''
+    : '<div class="daily-id-hint">提示：先在主畫面點右上角名牌設定遊戲 ID，成績才會登上當日全服榜！</div>';
+  let boardHtml = '';
+  if (boardState.status === 'loading') {
+    boardHtml = '<div class="daily-board-empty">載入今日全服榜單中…</div>';
+  } else if (boardState.status === 'offline') {
+    boardHtml = `<div class="daily-board-empty">${esc(boardState.error || '目前離線，僅顯示本機紀錄')}</div>`;
+  } else {
+    boardHtml = dailyBoardRowsHtml((boardState.entries || []).slice(0, 5), save.playerName);
+  }
+
+  body.innerHTML = `
+    <div class="daily-hero">
+      <img class="daily-hero-img" src="${trackPreviewSrc(daily.trackId)}" alt="" draggable="false" decoding="async">
+      <span class="daily-hero-scrim" aria-hidden="true"></span>
+      <div class="daily-hero-info">
+        <div class="daily-hero-date">${esc(daily.dateLabel)} · 台灣時間每日重置</div>
+        <div class="daily-hero-track">${esc(daily.courseName)}</div>
+        <div class="daily-hero-meta">${daily.open ? '單程計時（0 AI）' : `${trackDef.laps} 圈計時（0 AI）`}</div>
+      </div>
+    </div>
+    <div class="daily-lock-grid">
+      <div class="daily-lock-item"><span class="dl-k">統一借用椅子</span><b class="dl-v">${esc(daily.chairName)}</b></div>
+      <div class="daily-lock-item"><span class="dl-k">指定選手</span><b class="dl-v">${esc(daily.riderName)}</b></div>
+      <div class="daily-lock-item"><span class="dl-k">今日個人最佳</span><b class="dl-v num">${pbText}</b></div>
+    </div>
+    <div class="daily-reward-row">${rewardBadge}</div>
+    ${idNotice}
+    <div class="daily-board-section">
+      <div class="daily-board-head">今日全服前 5 名</div>
+      <div class="daily-board-list">${boardHtml}</div>
+    </div>
+  `;
+}
+
+async function openDailyModal() {
+  if (state !== 'menu') return;
+  const daily = getDailyChallenge();
+  activeDailyChallenge = daily;
+  const modal = $('dailyModal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  renderDailyModalBody(daily, { status: 'loading', entries: [] });
+  const tok = ++dailyFetchToken;
+  const res = await fetchDailyLeaderboard(daily.dateKey);
+  if (tok !== dailyFetchToken || modal.classList.contains('hidden')) return;
+  if (res.ok) {
+    renderDailyModalBody(daily, { status: 'ok', entries: res.entries });
+  } else {
+    renderDailyModalBody(daily, { status: 'offline', error: res.error, entries: [] });
+  }
+}
+
+function closeDailyModal() {
+  dailyFetchToken++;
+  const modal = $('dailyModal');
+  if (modal) modal.classList.add('hidden');
+}
 
 function renderRecordsTabs() {
   const tabs = $('recordsTabs');
@@ -1480,7 +1596,13 @@ function renderTrackHero() {
 function renderTrackSelect() {
   const box = $('trackSelect');
   box.innerHTML = '';
-  for (const t of Object.values(TRACKS)) {
+  const isElim = trackSelectMode === 'elim';
+  const tracksList = isElim ? Object.values(TRACKS).filter((t) => isEliminationTrack(t.id)) : Object.values(TRACKS);
+  if (isElim && !isEliminationTrack(save.trackId) && tracksList.length) {
+    save.trackId = tracksList[0].id;
+    persist();
+  }
+  for (const t of tracksList) {
     const selected = t.id === save.trackId;
     const cleared = save.progress.clearedTracks.includes(t.id);
     const b = document.createElement('button');
@@ -1493,7 +1615,7 @@ function renderTrackSelect() {
         <span class="track-shot-scrim" aria-hidden="true"></span>
         <div class="track-card-top">
           <span class="${cleared ? 'track-cleared' : 'track-bonus'}">${cleared ? '已通' : '首通 +30'}</span>
-          <span class="track-laps">${t.open ? (reverseCard ? '單程・反向' : '單程・正向') : `${t.laps} 圈`}</span>
+          <span class="track-laps">${isElim ? '淘汰生存' : (t.open ? (reverseCard ? '單程・反向' : '單程・正向') : `${t.laps} 圈`)}</span>
         </div>
         ${buildTrackSvg(t.points, { active: selected, open: !!t.open, reverse: reverseCard })}
         <div class="track-shot-caption">
@@ -1511,7 +1633,7 @@ function renderTrackSelect() {
       const now = performance.now();
       if (save.trackId === t.id && trackSelectOpen && lastTrackTap.id === t.id && now - lastTrackTap.at < 380) {
         lastTrackTap = { id: null, at: 0 };
-        startRace({ ghostChallenge: trackSelectMode === 'ghost' });
+        startRace({ ghostChallenge: trackSelectMode === 'ghost', elimination: trackSelectMode === 'elim' });
         return;
       }
       lastTrackTap = { id: t.id, at: now };
@@ -1525,7 +1647,7 @@ function renderTrackSelect() {
   if (summary) {
     const t = TRACKS[save.trackId];
     const dirText = t.open ? (localDirection() === 'reverse' ? '・反向' : '・正向') : '';
-    summary.innerHTML = `<span class="ts-selected-label">目前賽道</span><span class="ts-selected-name">${esc(t.name)}${dirText}</span><span class="ts-selected-laps">${t.open ? '單程' : `${t.laps} 圈`}</span>`;
+    summary.innerHTML = `<span class="ts-selected-label">目前賽道</span><span class="ts-selected-name">${esc(t.name)}${isElim ? '' : dirText}</span><span class="ts-selected-laps">${isElim ? '淘汰生存' : (t.open ? '單程' : `${t.laps} 圈`)}</span>`;
   }
   renderDirectionChoice();
   renderGhostTargetBar();
@@ -2602,6 +2724,9 @@ async function startMultiplayerRace(msg) {
       state = 'race';
       isMultiplayerRace = true;
       isGhostChallenge = false;
+      isDailyChallenge = false;
+      isEliminationRace = false;
+      activeDailyChallenge = null;
       activeLocalPlayerId = yourId;
       lastRaceTrackId = config.trackId;
       resultsShown = false;
@@ -2683,8 +2808,12 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   mpUI.exitHub();
   invalidateLobbyLineup();
   isMultiplayerRace = false;
+  isGhostChallenge = false;
+  isDailyChallenge = false;
+  isEliminationRace = false;
   activeLocalPlayerId = 'player';
   garageReturnTo = 'menu';
+  closeDailyModal();
   preparing = true;
   state = 'menu';
   setTrackSelectOpen(false); // 回到主選單時一律顯示大廳，不停留在選賽道畫面
@@ -2742,6 +2871,10 @@ function endRace() {
   activeGhostState.wrPendingApply = false;
   raceRenderer.clearGhosts();
   hideGhostDeltaHud();
+  const ep = $('elimPill'); if (ep) ep.classList.add('hidden');
+  const et = $('elimToast'); if (et) et.classList.add('hidden');
+  lastElimPillKey = '';
+  lastElimToastKey = '';
   if (session) {
     session.dispose();
     session = null;
@@ -2749,29 +2882,50 @@ function endRace() {
   paused = false;
 }
 
-async function startRace({ ghostChallenge = false } = {}) {
-  isGhostChallenge = !!ghostChallenge;
+async function startRace({ ghostChallenge = false, dailyChallenge = null, elimination = false } = {}) {
+  const daily = dailyChallenge || null;
+  isDailyChallenge = !!daily;
+  isGhostChallenge = !!ghostChallenge && !isDailyChallenge;
+  isEliminationRace = !!elimination && !isDailyChallenge && !isGhostChallenge;
+  if (daily) activeDailyChallenge = daily;
+  const targetTrack = daily ? daily.trackId : save.trackId;
+  if (isEliminationRace && !isEliminationTrack(targetTrack)) {
+    save.trackId = 'office';
+    persist();
+  }
+  closeDailyModal();
   previewLock = null;
   manualOrbitActive = false;
   foregroundWaiting++;
-  foregroundTrack = save.trackId;
+  foregroundTrack = daily ? daily.trackId : save.trackId;
   beginRaceEntry('local');
   const entry = raceEntry;
   const token = loadingToken;
   await paintLoadingScreen();
-  try { await withEnvLock(() => startRaceLocked(token, { entry, ghostChallenge: isGhostChallenge })); }
+  try { await withEnvLock(() => startRaceLocked(token, { entry, ghostChallenge: isGhostChallenge, dailyChallenge: daily, elimination: isEliminationRace })); }
   catch (e) { console.warn(e); preparing = false; if (raceEntry === entry) cancelRaceEntry(); }
   finally { foregroundWaiting--; }
 }
-async function startRaceLocked(token = loadingToken, { entry = null, ghostChallenge = false } = {}) {
+async function startRaceLocked(token = loadingToken, { entry = null, ghostChallenge = false, dailyChallenge = null, elimination = false } = {}) {
   mpClient.abandonReconnect();
   mpUI.clearRoom();
   mpUI.exitHub();
   invalidateLobbyLineup();
   isMultiplayerRace = false;
-  isGhostChallenge = !!ghostChallenge;
+  const daily = dailyChallenge || null;
+  isDailyChallenge = !!daily;
+  isGhostChallenge = !!ghostChallenge && !isDailyChallenge;
+  isEliminationRace = !!elimination && !isDailyChallenge && !isGhostChallenge;
+  if (daily) activeDailyChallenge = daily;
+  const raceTrackId = daily ? daily.trackId : save.trackId;
+  const raceDir = daily ? daily.direction : localDirection();
+  const raceEnvId = envIdFor(raceTrackId, raceDir);
+  // 每日挑戰：臨時借用當天指定椅子與非自動油門選手，不改動玩家車庫存檔
+  const raceCustom = daily
+    ? { ...save.custom, chairType: daily.chairId, riderIndex: daily.riderIndex }
+    : save.custom;
   activeLocalPlayerId = 'player';
-  lastRaceTrackId = save.trackId;
+  lastRaceTrackId = raceTrackId;
   preparing = true;
   state = 'race';
   resultsShown = false;
@@ -2781,16 +2935,25 @@ async function startRaceLocked(token = loadingToken, { entry = null, ghostChalle
   $('hudNetBadge').classList.add('hidden');
   if (showChair) showChair.visible = false;
   studio.leave();
-  const reuse = envTrackId === localEnvId() && !!raceRenderer.envGroup;
+  const reuse = envTrackId === raceEnvId && !!raceRenderer.envGroup;
   if (!reuse) raceRenderer.clear();
   envKey = null;
-  const config = RaceWorld.singlePlayerConfig({ trackId: save.trackId, custom: save.custom, opponents: isGhostChallenge ? 0 : 5, seed: (Math.random() * 1e9) | 0 });
-  config.direction = localDirection();
+  const opponents = (isGhostChallenge || isDailyChallenge) ? 0 : 5;
+  const config = RaceWorld.singlePlayerConfig({ trackId: raceTrackId, custom: raceCustom, opponents, seed: (Math.random() * 1e9) | 0 });
+  config.direction = raceDir;
+  if (isEliminationRace) config.mode = 'elimination';
   session = createSession(config);
   try {
     await raceRenderer.load(session.world, { reuseEnv: reuse, localPlayerId: 'player' });
-    envTrackId = localEnvId();
-    prepareGhostsForCourse(config.trackId, config.direction, session.world.laps);
+    envTrackId = raceEnvId;
+    if (!isDailyChallenge && !isEliminationRace) {
+      prepareGhostsForCourse(config.trackId, config.direction, session.world.laps);
+    } else {
+      ghostRecorder = null;
+      raceRenderer.clearGhosts();
+      activeGhostState.active = [];
+      activeGhostState.deltaRef = null;
+    }
     raceRenderer.update(0, 1, 'race');
     raceRenderer.hideNearCamera('race');
     await prepareSceneForRender(renderer, scene, camera);
@@ -2840,7 +3003,11 @@ function leaveMultiplayerRoomToHub() {
 function handleResultsAgain() {
   // 多人結算畫面不提供「再來一場」：Enter（含按鈕取得焦點後按 Enter）不會重賽，也不會代替玩家按「回到房間」
   if (isMultiplayerRace) return;
-  startRace({ ghostChallenge: isGhostChallenge });
+  if (isDailyChallenge && activeDailyChallenge) {
+    startRace({ dailyChallenge: activeDailyChallenge });
+    return;
+  }
+  startRace({ ghostChallenge: isGhostChallenge, elimination: isEliminationRace });
 }
 function handleResultsMenu() {
   // 多人結算畫面的「離開」：只讓自己離開房間，回到多人大廳（房間列表）
@@ -2865,7 +3032,7 @@ let trackSelectOpen = false;
 let lastTrackTap = { id: null, at: 0 };
 function setTrackSelectOpen(open, mode = trackSelectMode) {
   trackSelectOpen = !!open;
-  if (trackSelectOpen) trackSelectMode = mode === 'ghost' ? 'ghost' : 'race';
+  if (trackSelectOpen) trackSelectMode = mode === 'ghost' ? 'ghost' : (mode === 'elim' ? 'elim' : 'race');
   $('lobbyView').classList.toggle('hidden', trackSelectOpen);
   $('trackSelectScreen').classList.toggle('hidden', !trackSelectOpen);
   $('menu').classList.toggle('tracks-open', trackSelectOpen);
@@ -2879,9 +3046,18 @@ function openTrackSelect(mode = 'race') { if (state === 'menu') setTrackSelectOp
 function closeTrackSelect() { if (trackSelectOpen) setTrackSelectOpen(false); }
 
 $('btnStart').onclick = () => openTrackSelect('race');
+if ($('btnDailyMode')) $('btnDailyMode').onclick = () => openDailyModal();
+if ($('btnElimMode')) $('btnElimMode').onclick = () => openTrackSelect('elim');
 if ($('btnGhostMode')) $('btnGhostMode').onclick = () => openTrackSelect('ghost');
+if ($('btnDailyClose')) $('btnDailyClose').onclick = closeDailyModal;
+if ($('btnDailyBack')) $('btnDailyBack').onclick = closeDailyModal;
+if ($('btnDailyStart')) $('btnDailyStart').onclick = () => {
+  const daily = activeDailyChallenge || getDailyChallenge();
+  startRace({ dailyChallenge: daily });
+};
+if ($('dailyModal')) $('dailyModal').onclick = (e) => { if (e.target.id === 'dailyModal') closeDailyModal(); };
 $('btnTrackBack').onclick = closeTrackSelect;
-$('btnTrackStart').onclick = () => startRace({ ghostChallenge: trackSelectMode === 'ghost' });
+$('btnTrackStart').onclick = () => startRace({ ghostChallenge: trackSelectMode === 'ghost', elimination: trackSelectMode === 'elim' });
 $('btnTrackRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
 $('btnMpOpen').onclick = () => mpUI.requirePlayerId(() => goMpHub());
 $('btnMpHubBack').onclick = goMenu;
@@ -2900,7 +3076,11 @@ $('btnGarageStart').onclick = () => {
 };
 $('btnPause').onclick = () => togglePause();
 $('btnResume').onclick = () => togglePause(false);
-$('btnRestart').onclick = () => { if (!isMultiplayerRace) startRace({ ghostChallenge: isGhostChallenge }); };
+$('btnRestart').onclick = () => {
+  if (isMultiplayerRace) return;
+  if (isDailyChallenge && activeDailyChallenge) startRace({ dailyChallenge: activeDailyChallenge });
+  else startRace({ ghostChallenge: isGhostChallenge, elimination: isEliminationRace });
+};
 $('btnQuit').onclick = handleQuitFromRace;
 // ---------- 設定（鏡頭距離、背景音樂與音效音量） ----------
 function applySetting(key, st = save.settings) {
@@ -3032,7 +3212,7 @@ function trackLapBanner(world) {
   const prev = lapBanner.lap;
   if (p.lap === prev) return;
   lapBanner.lap = p.lap;
-  if (world.open) return;                 // 單程山道沒有圈數提示
+  if (world.open || world.isElimination) return; // 單程山道／淘汰生存賽沒有圈數提示
   if (p.lap !== prev + 1 || prev < 0) return; // 重連或重置造成的跳動不提示
   if (p.lap < 1) return;
   // 第 1 圈模擬沒有寫入 lastLap（只在 lap > 1 時記錄），改用跨線後重設的 lapStartTime
@@ -3126,16 +3306,16 @@ function updateHUD(world) {
   const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
   if (!p) return;
   const pc = $('posCard');
-  if (isGhostChallenge && !isMultiplayerRace) {
-    const ref = activeGhostState.deltaRef;
-    const vsSub = ref ? (ref.merged ? '雙紀錄' : (ref.kind === 'wr' ? '全服紀錄' : '個人最佳')) : '單人計時';
-    $('posNum').textContent = '1v1';
+  if ((isGhostChallenge || isDailyChallenge) && !isMultiplayerRace) {
+    const ref = isDailyChallenge ? null : activeGhostState.deltaRef;
+    const vsSub = isDailyChallenge ? '統一條件' : (ref ? (ref.merged ? '雙紀錄' : (ref.kind === 'wr' ? '全服紀錄' : '個人最佳')) : '單人計時');
+    $('posNum').textContent = isDailyChallenge ? '每日' : '1v1';
     $('posNum').classList.add('is-ghost-1v1');
     $('posTotal').textContent = '';
     $('posTotal').classList.add('hidden');
     const lblB = pc.querySelector('.pos-label b');
     const lblS = pc.querySelector('.pos-label small');
-    if (lblB) lblB.textContent = ref ? '紀錄挑戰' : '計時';
+    if (lblB) lblB.textContent = isDailyChallenge ? '每日挑戰' : (ref ? '紀錄挑戰' : '計時');
     if (lblS) lblS.textContent = vsSub;
     pc.classList.add('is-ghost-mode');
     pc.classList.toggle('rank-1', false);
@@ -3157,7 +3337,10 @@ function updateHUD(world) {
   }
 
   const lapShown = Math.max(1, Math.min(world.laps, p.lap + 1));
-  if (world.open) {
+  if (world.isElimination) {
+    const alive = world.getActiveRacers().length;
+    $('lapNum').textContent = `存活 ${alive}/${world.racers.length}`;
+  } else if (world.open) {
     const pct = Math.max(0, Math.min(100, Math.floor((p.progress / world.track.length) * 100)));
     $('lapNum').textContent = p.finished ? '單程・完賽' : `單程・${pct}%`;
   } else $('lapNum').textContent = `${p.finished ? world.laps : lapShown}/${world.laps}`;
@@ -3185,6 +3368,48 @@ function updateHUD(world) {
 
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
   updateResetPill(p);
+  // 淘汰生存賽：倒數膠囊與危險脈衝提示
+  const elimPill = $('elimPill');
+  if (elimPill) {
+    const showElim = !!world.isElimination && !isMultiplayerRace && world.phase === 'racing' && !p.eliminated;
+    if (showElim) {
+      const alive = world.getActiveRacers().length;
+      const tLeft = Math.max(0, world.elimTimer || 0);
+      const isLast = p.position === alive && alive > 1;
+      const danger = isLast && tLeft <= 5.0;
+      const text = danger
+        ? `危險！最後一名！ ${tLeft.toFixed(1)}s`
+        : `淘汰倒數 ${tLeft.toFixed(1)}s · 存活 ${alive}/${world.racers.length}`;
+      const key = (danger ? 'D|' : 'N|') + text;
+      if (key !== lastElimPillKey) {
+        lastElimPillKey = key;
+        elimPill.textContent = text;
+        elimPill.classList.toggle('danger', danger);
+      }
+      elimPill.classList.remove('hidden');
+    } else {
+      if (lastElimPillKey !== '') {
+        lastElimPillKey = '';
+        elimPill.classList.add('hidden');
+        elimPill.classList.remove('danger');
+      }
+    }
+  }
+  const elimToast = $('elimToast');
+  if (elimToast) {
+    const le = world.isElimination ? world.lastEliminated : null;
+    if (le && le.timer > 0 && world.phase === 'racing') {
+      const key = `${le.rank}|${le.name}`;
+      if (key !== lastElimToastKey) {
+        lastElimToastKey = key;
+        elimToast.textContent = `⚡ ${le.name} 遭到淘汰！（第 ${le.rank} 名）`;
+      }
+      elimToast.classList.remove('hidden');
+    } else if (lastElimToastKey !== '') {
+      lastElimToastKey = '';
+      elimToast.classList.add('hidden');
+    }
+  }
   // 即時幽靈車秒差 Pill（僅單機 racing 期間顯示）
   const dEl = $('ghostDelta');
   if (dEl) {
@@ -3235,11 +3460,15 @@ function updateHUD(world) {
   }
 
   const standingsEl = $('standings');
-  if (standingsEl) standingsEl.classList.toggle('hidden', isGhostChallenge && !isMultiplayerRace);
-  const stHtml = isGhostChallenge && !isMultiplayerRace ? '' : world.getStandings().map((r) => {
+  const hideStandings = (isGhostChallenge || isDailyChallenge) && !isMultiplayerRace;
+  if (standingsEl) standingsEl.classList.toggle('hidden', hideStandings);
+  const stHtml = hideStandings ? '' : world.getStandings().map((r) => {
     const isMe = r.id === activeLocalPlayerId;
-    const tag = r.disconnected ? '<span class="st-tag off">離線</span>' : (r.isBotFill ? '<span class="st-tag">AI</span>' : '');
-    return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-pos">${r.position}</span><span class="st-bar" style="background:${esc(r.custom.color)}"></span><span class="st-name">${esc(r.name)}${tag}</span></div>`;
+    const elimCls = r.eliminated ? ' eliminated' : '';
+    const tag = r.eliminated
+      ? '<span class="st-tag off">淘汰</span>'
+      : (r.disconnected ? '<span class="st-tag off">離線</span>' : (r.isBotFill ? '<span class="st-tag">AI</span>' : ''));
+    return `<div class="st-row${isMe ? ' me' : ''}${elimCls}"><span class="st-pos">${r.position}</span><span class="st-bar" style="background:${esc(r.custom.color)}"></span><span class="st-name">${esc(r.name)}${tag}</span></div>`;
   }).join('');
   if (stHtml !== lastStandingHtml) {
     lastStandingHtml = stHtml;
@@ -3303,6 +3532,7 @@ function drawMinimap(world) {
 
   // 車手標記
   for (const r of [...world.racers].reverse()) {
+    if (r.eliminated && r.id !== activeLocalPlayerId) continue;
     const isMe = r.id === activeLocalPlayerId;
     g.fillStyle = isMe ? '#f3f5f8' : r.custom.color;
     g.beginPath(); g.arc(X(r.x), Z(r.z), isMe ? 9.5 : (r.isBotFill ? 5.5 : 7), 0, Math.PI * 2); g.fill();
@@ -3330,7 +3560,15 @@ function showResults(world) {
   state = 'results';
   const trackKey = lastRaceTrackId || save.trackId;
   const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
-  $('resultsTitle').textContent = p.position === 1 ? '奪得冠軍！' : `完賽・第 ${p.position} 名`;
+  const isDailyResults = isDailyChallenge && !isMultiplayerRace && !!activeDailyChallenge;
+  const isElimResults = !!world.isElimination && !isMultiplayerRace;
+  if (isElimResults) {
+    $('resultsTitle').textContent = p.position === 1 ? '生存冠軍！' : `第 ${p.position} 名 遭到淘汰`;
+  } else if (isDailyResults) {
+    $('resultsTitle').textContent = completed ? '每日挑戰完賽！' : '挑戰未完成';
+  } else {
+    $('resultsTitle').textContent = p.position === 1 ? '奪得冠軍！' : `完賽・第 ${p.position} 名`;
+  }
 
   const panel = $('resultsPanel');
   panel.classList.remove('rank-1', 'rank-2', 'rank-3');
@@ -3349,9 +3587,9 @@ function showResults(world) {
   const prevLap = entry.lap || null;
   const prevFinish = entry.finish[lapsKey] || null;
   // 獎勵沿用原本規則：刷新最佳單圈（山道即完賽時間）
-  const isNewBest = !!(completed && p.bestLap && (!prevLap || p.bestLap < prevLap));
+  const isNewBest = !isDailyResults && !isElimResults && !!(completed && p.bestLap && (!prevLap || p.bestLap < prevLap));
   const local = { newLap: false, newFinish: false, bestLap: prevLap, bestFinish: prevFinish };
-  if (completed) {
+  if (completed && !isDailyResults && !isElimResults) {
     if (p.bestLap && (!entry.lap || p.bestLap < entry.lap)) { entry.lap = p.bestLap; local.newLap = !open; }
     if (!entry.finish[lapsKey] || p.finishTime < entry.finish[lapsKey]) { entry.finish[lapsKey] = p.finishTime; local.newFinish = true; }
     save.best[recKey] = entry;
@@ -3360,11 +3598,11 @@ function showResults(world) {
   }
 
   const isDuelRace = isGhostChallenge && !isMultiplayerRace;
-  const isFirstClear = !save.progress.clearedTracks.includes(trackKey);
+  const isFirstClear = !isDailyResults && !isElimResults && !save.progress.clearedTracks.includes(trackKey);
   if (isFirstClear && completed) save.progress.clearedTracks.push(trackKey);
-  if (completed) {
+  if (completed || isElimResults) {
     save.progress.racesFinished += 1;
-    if (isDuelRace) {
+    if (isDuelRace || isDailyResults) {
       save.progress.timeTrialsFinished = (save.progress.timeTrialsFinished || 0) + 1;
     } else {
       if (p.position <= 3) save.progress.podiums = (save.progress.podiums || 0) + 1;
@@ -3373,13 +3611,32 @@ function showResults(world) {
   }
   const newlyUnlockedPets = checkPetMilestoneUnlocks(save.progress);
 
-  const reward = calcRaceReward({ position: p.position, isNewBest, isFirstTrackClear: isFirstClear && completed });
+  // 每日挑戰與淘汰生存賽獎勵計算
+  const dailyRecRes = (isDailyResults && completed)
+    ? recordDailyRun(activeDailyChallenge.dateKey, Math.round(p.finishTime * 1000))
+    : null;
+  const reward = calcRaceReward({
+    position: p.position,
+    isNewBest: !isDailyResults && !isElimResults && isNewBest,
+    isFirstTrackClear: !isDailyResults && !isElimResults && isFirstClear && completed,
+  });
+  if (dailyRecRes && dailyRecRes.firstClearToday && dailyRecRes.bonusParts > 0) {
+    reward.lines.push({ label: '每日首勝', amount: dailyRecRes.bonusParts });
+    reward.total += dailyRecRes.bonusParts;
+  }
+  if (isElimResults && p.position <= 3) {
+    const elimBonus = p.position === 1 ? 60 : (p.position === 2 ? 35 : 20);
+    reward.lines.push({ label: p.position === 1 ? '生存冠軍' : '前三存活', amount: elimBonus });
+    reward.total += elimBonus;
+  }
   save.progress.parts += reward.total;
   persist();
   updateMenuBadge();
 
   // 副標只保留賽道與方向／圈數；姿勢與新紀錄由下方紀錄區塊呈現，避免手機上換行
-  const lapText = world.open ? (world.direction === 'reverse' ? '反向' : '正向') : `${world.laps} 圈`;
+  const lapText = isElimResults
+    ? '淘汰生存賽'
+    : (isDailyResults ? `每日挑戰・${activeDailyChallenge.dateLabel}` : (world.open ? (world.direction === 'reverse' ? '反向' : '正向') : `${world.laps} 圈`));
   $('resultsSub').textContent = `${(TRACKS[trackKey] || TRACKS.office).name}・${lapText}`;
   $('resultsReward').textContent = `+${reward.total}`;
   $('resultsRewardBreakdown').innerHTML = reward.lines
@@ -3407,11 +3664,56 @@ function showResults(world) {
   }
 
   const duelEl = $('resultsGhostDuel');
+  const dailyCardEl = $('resultsDailyCard');
   const tblWrap = $('resultsTableWrap');
   const isDuelResults = isGhostChallenge && !isMultiplayerRace;
   panel.classList.toggle('is-ghost-duel', isDuelResults);
-  if (tblWrap) tblWrap.classList.toggle('hidden', isDuelResults);
+  panel.classList.toggle('is-daily-results', isDailyResults);
+  if (tblWrap) tblWrap.classList.toggle('hidden', isDuelResults || isDailyResults);
   if (duelEl) duelEl.classList.toggle('hidden', !isDuelResults);
+  if (dailyCardEl) dailyCardEl.classList.toggle('hidden', !isDailyResults);
+  if (isDailyResults && dailyCardEl) {
+    const daily = activeDailyChallenge;
+    const myMs = completed ? Math.round(p.finishTime * 1000) : null;
+    const pbMs = dailyRecRes ? dailyRecRes.bestTimeMs : getDailyRecord(daily.dateKey).bestTimeMs;
+    const renderDailyResCard = (boardInfo) => {
+      const rankText = boardInfo.rank ? `第 ${boardInfo.rank} 名` : (save.playerName ? (boardInfo.loading ? '上傳中…' : '未上榜') : '未設 ID');
+      const statusHtml = boardInfo.loading
+        ? '<div class="daily-board-empty">正在更新今日全服榜…</div>'
+        : (boardInfo.offline
+          ? `<div class="daily-board-empty">${esc(boardInfo.error || '目前離線，成績已暫存本機')}</div>`
+          : dailyBoardRowsHtml((boardInfo.entries || []).slice(0, 5), save.playerName));
+      const hint = save.playerName ? '' : '<div class="daily-id-hint">設定遊戲 ID 後即可參與當日全服排名！</div>';
+      dailyCardEl.innerHTML = `
+        <div class="daily-res-stats">
+          <div class="drs-item"><span class="dl-k">本次成績</span><b class="dl-v num">${myMs ? formatGhostTimeShort(myMs) : '未完賽'}</b></div>
+          <div class="drs-item"><span class="dl-k">個人最佳${dailyRecRes && dailyRecRes.isNewBest ? '・新紀錄' : ''}</span><b class="dl-v num">${pbMs ? formatGhostTimeShort(pbMs) : '--'}</b></div>
+          <div class="drs-item"><span class="dl-k">今日名次</span><b class="dl-v">${esc(rankText)}</b></div>
+        </div>
+        <div class="daily-res-combo">統一條件：${esc(daily.courseName)} ／ ${esc(daily.chairName)} ／ ${esc(daily.riderName)}</div>
+        ${hint}
+        <div class="daily-board-section">
+          <div class="daily-board-head">今日全服榜</div>
+          <div class="daily-board-list">${statusHtml}</div>
+        </div>
+      `;
+    };
+    if (completed && save.playerName && myMs) {
+      renderDailyResCard({ loading: true, entries: [] });
+      submitDailyResult({ date: daily.dateKey, name: save.playerName, timeMs: myMs }).then((res) => {
+        if (state !== 'results' || !isDailyChallenge) return;
+        if (res.ok) renderDailyResCard({ rank: res.rank, entries: res.entries });
+        else renderDailyResCard({ offline: true, error: res.error, entries: [] });
+      }).catch(() => {});
+    } else {
+      renderDailyResCard({ loading: true, entries: [] });
+      fetchDailyLeaderboard(daily.dateKey).then((res) => {
+        if (state !== 'results' || !isDailyChallenge) return;
+        if (res.ok) renderDailyResCard({ entries: res.entries });
+        else renderDailyResCard({ offline: true, error: res.error, entries: [] });
+      }).catch(() => {});
+    }
+  }
 
   if (isDuelResults && duelEl) {
     const ref = activeGhostState.deltaRef;
@@ -3460,18 +3762,23 @@ function showResults(world) {
     }
   }
 
+  const tblTimeHead = $('resultsTableWrap')?.querySelector('thead th:nth-child(4)');
+  if (tblTimeHead) tblTimeHead.textContent = isElimResults ? '生存時間' : '總時間';
   const myTitle = (TITLES[save.custom.title] || TITLES.rookie).name;
-  $('resultsBody').innerHTML = isDuelResults ? '' : world.getStandings().map((r) => {
+  $('resultsBody').innerHTML = (isDuelResults || isDailyResults) ? '' : world.getStandings().map((r) => {
     const isMe = r.id === activeLocalPlayerId;
     const ti = (TITLES[r.custom?.title] || TITLES.rookie).name;
     let badge = '';
-    if (isMe) badge = `<span class="title-mini">${esc(myTitle)}</span>`;
+    if (isElimResults && r.eliminated) badge = '<span class="st-tag off">淘汰</span>';
+    else if (isElimResults && r.position === 1) badge = '<span class="title-mini">生存王</span>';
+    else if (isMe) badge = `<span class="title-mini">${esc(myTitle)}</span>`;
     else if (r.disconnected) badge = '<span class="st-tag off">離線</span>';
     else if (r.isBotFill) badge = '<span class="st-tag">AI</span>';
     else if (isMultiplayerRace) badge = `<span class="st-tag">${esc(ti)}</span>`;
     const label = `${esc(r.name)}${badge}`;
     const rCls = r.position <= 3 ? ` r${r.position}` : '';
-    return `<tr class="${isMe ? 'me' : ''}"><td><span class="rank-num${rCls}">${r.position}</span></td><td>${label}</td><td><span class="dot" style="background:${esc(r.custom.color)}"></span>${esc((CHAIR_TYPES[r.custom.chairType] || CHAIR_TYPES.office).name)}</td><td>${r.finished ? fmtTime(r.finishTime) : '未完賽'}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
+    const timeCol = r.finished ? fmtTime(r.finishTime) : (isElimResults ? fmtTime(world.time) : '未完賽');
+    return `<tr class="${isMe ? 'me' : ''}"><td><span class="rank-num${rCls}">${r.position}</span></td><td>${label}</td><td><span class="dot" style="background:${esc(r.custom.color)}"></span>${esc((CHAIR_TYPES[r.custom.chairType] || CHAIR_TYPES.office).name)}</td><td>${timeCol}</td><td>${r.bestLap ? fmtTime(r.bestLap) : '--'}</td></tr>`;
   }).join('');
 
   const recInfo = {
@@ -3531,8 +3838,8 @@ function showResults(world) {
   }
 
   lastResultsRecord = recInfo;
-  renderResultsRecords(recInfo);
-  if (completed) {
+  renderResultsRecords((isDailyResults || isElimResults) ? null : recInfo);
+  if (completed && !isDailyResults && !isElimResults) {
     uploadRaceRecord(recInfo, {
       name: save.playerName || '',
       trackId: trackKey,

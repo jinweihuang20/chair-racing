@@ -21,6 +21,7 @@ import {
 import { GameRoom, generateRoomCode } from './room.js';
 import { loadRecords, submitRecord, recordsSummary, courseLeaderboard } from './records.js';
 import { getWrGhost, submitWrGhost } from './ghosts.js';
+import { getDailyBoard, submitDailyEntry } from './daily.js';
 
 const rooms = new Map(); // code -> GameRoom
 const clients = new Set(); // active ws connections
@@ -170,6 +171,17 @@ function ghostRateLimited(ip) {
   if (ghostPostTimes.size > 5000) ghostPostTimes.clear();
   return false;
 }
+const dailyPostTimes = new Map(); // ip -> timestamps
+const DAILY_POST_LIMIT = 30;        // 每個 IP 每分鐘最多上傳每日挑戰次數
+function dailyRateLimited(ip) {
+  const now = Date.now();
+  const arr = (dailyPostTimes.get(ip) || []).filter((t) => now - t < 60000);
+  if (arr.length >= DAILY_POST_LIMIT) { dailyPostTimes.set(ip, arr); return true; }
+  arr.push(now);
+  dailyPostTimes.set(ip, arr);
+  if (dailyPostTimes.size > 5000) dailyPostTimes.clear();
+  return false;
+}
 function readJsonBody(req, maxBytes = 4096) {
   return new Promise((resolve) => {
     let size = 0;
@@ -301,6 +313,37 @@ const server = http.createServer(async (req, res) => {
     let out;
     try { out = submitWrGhost(body); } catch (e) {
       console.error('[幽靈] 處理上傳失敗：', e);
+      out = { ok: false, status: 500, error: '伺服器錯誤' };
+    }
+    res.writeHead(out.status || 200, headers);
+    res.end(JSON.stringify(out));
+    return;
+  }
+
+  if (url.pathname === '/daily' && req.method === 'GET') {
+    const dateParam = url.searchParams.get('date') || '';
+    const out = getDailyBoard(dateParam);
+    res.writeHead(out.status || 200, headers);
+    res.end(JSON.stringify(out));
+    return;
+  }
+
+  if (url.pathname === '/daily' && req.method === 'POST') {
+    const ip = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (dailyRateLimited(ip)) {
+      res.writeHead(429, headers);
+      res.end(JSON.stringify({ ok: false, error: '上傳太頻繁，請稍後再試' }));
+      return;
+    }
+    const body = await readJsonBody(req);
+    if (!body) {
+      res.writeHead(400, headers);
+      res.end(JSON.stringify({ ok: false, error: '格式錯誤' }));
+      return;
+    }
+    let out;
+    try { out = submitDailyEntry(body); } catch (e) {
+      console.error('[每日挑戰] 處理上傳失敗：', e);
       out = { ok: false, status: 500, error: '伺服器錯誤' };
     }
     res.writeHead(out.status || 200, headers);

@@ -13,6 +13,7 @@ import { FootPushFx } from './footPushFx.js';
 import { DriftFx } from './driftFx.js';
 import { WallHitFx } from './wallHitFx.js';
 import { SlipstreamFx } from './slipstreamFx.js';
+import { StartBurstFx } from './startBurstFx.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
@@ -216,6 +217,7 @@ export class RaceRenderer {
     this.driftFx = new DriftFx(scene);
     this.wallHitFx = new WallHitFx(scene);
     this.slipstreamFx = new SlipstreamFx(scene);
+    this.startBurstFx = new StartBurstFx(scene);
     this.boostFx = 0;
   }
 
@@ -337,6 +339,7 @@ export class RaceRenderer {
     this.driftFx.clear();
     this.wallHitFx.clear();
     this.slipstreamFx.clear();
+    this.startBurstFx.clear();
     this.camInit = false;
     this.camFollowInit = false;
   }
@@ -479,6 +482,7 @@ export class RaceRenderer {
     this.driftFx.clear();
     this.wallHitFx.clear();
     this.slipstreamFx.clear();
+    this.startBurstFx.clear();
     if (keepEnv && this.envGroup) return;
     if (this.envGroup && this.envTrackId) { this.parkEnv(); return; }
     if (this.envGroup) { this.scene.remove(this.envGroup); disposeObject(this.envGroup); this.envGroup = null; }
@@ -875,7 +879,7 @@ export class RaceRenderer {
       const v = this.views[i];
       const r = v.r;
       if (!v.pushVis) continue; // 腿部動畫尚未初始化（本幀稍早已更新）
-      const mask = fx.detect(v, r, racing && !r.finished);
+      const mask = fx.detect(v, r, racing && !r.finished && !r.eliminated);
       if (!mask) continue;
       const isLocal = i === localIdx;
       if (!isLocal && v.hiddenNear) continue;
@@ -897,12 +901,17 @@ export class RaceRenderer {
   updateActionFx(dt, mode, localIdx, states) {
     const world = this.world;
     const racing = mode === 'race' && !!world && world.phase === 'racing';
+    const activeStartPhase = mode === 'race' && !!world && (world.phase === 'countdown' || world.phase === 'racing');
     const track = world ? world.track : null;
     for (let i = 0; i < this.views.length; i++) {
       const v = this.views[i];
       const st = states[i];
       if (!st) continue;
       const isLocal = i === localIdx;
+      if (activeStartPhase && !v.r.eliminated) {
+        this.startBurstFx.track(v, v.r, st, track, isLocal, racing);
+      }
+      if (v.r.eliminated && !isLocal) continue;
       // 被鏡頭附近隱藏的對手：暫停發射但保留追蹤狀態，重新出現時不會誤判成出彎釋放
       if (!isLocal && v.hiddenNear && racing) continue;
       this.driftFx.track(v, v.r, st, dt, track, isLocal, racing);
@@ -910,6 +919,7 @@ export class RaceRenderer {
     }
     this.driftFx.update(dt, this.camera);
     this.wallHitFx.update(dt, this.camera);
+    this.startBurstFx.update(dt, this.camera);
     this.slipstreamFx.update(dt, this.views, states, localIdx, track, this.camera, racing);
   }
 
@@ -1010,6 +1020,10 @@ export class RaceRenderer {
         vis = wasHidden ? d > 2.3 : d > 1.9;
         v.hiddenNear = !vis;
       } else v.hiddenNear = false;
+      // 淘汰生存賽：已淘汰的 AI 選手直接隱藏，避免成為賽道上的幽靈障礙
+      if (vis && mode === 'race' && i !== localIdx && v.r && v.r.eliminated) {
+        vis = false;
+      }
       // 復位懲罰期間：椅子輕微閃爍，提示暫時無法推進
       if (vis && mode === 'race' && v.r && (v.r.resetPenaltyTimer || 0) > 0) {
         vis = Math.floor(v.r.resetPenaltyTimer * 8) % 2 === 0;

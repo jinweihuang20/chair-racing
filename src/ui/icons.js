@@ -32,6 +32,8 @@ export const ICONS = {
   arrowR: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.5 5l8 7-8 7z"/></svg>',
   brake: svg('<circle cx="12" cy="12" r="7.5"/><path d="M12 8.5v7M8.5 12h7" stroke-width="0"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>'),
   drift: svg('<path d="M4 16c4 0 4-8 8-8s4 8 8 8"/><path d="M17 13l3 3-3 3"/>'),
+  calendar: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3v4M16 3v4M3.5 9.5h17"/><path d="M8.5 14h2M13.5 14h2M8.5 17h2"/>'),
+  elim: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2L5 13h6l-1.5 9L19 10.5h-6L13.5 2z"/></svg>',
   // 椅型剪影
   chairOffice: svg('<rect x="8.5" y="4" width="7" height="7" rx="1.8"/><path d="M6.5 12.5h11"/><path d="M12 12.5v5.5"/><path d="M7.5 19.5h9"/><circle cx="8" cy="20.5" r="1"/><circle cx="16" cy="20.5" r="1"/>'),
   chairGaming: svg('<path d="M9 3h6l1.2 9.5H7.8z"/><path d="M6.5 12.5h11"/><path d="M6.5 9.5v3M17.5 9.5v3"/><path d="M12 12.5v5.5"/><path d="M7 19.5h10"/><circle cx="7.5" cy="20.5" r="1"/><circle cx="16.5" cy="20.5" r="1"/>'),
