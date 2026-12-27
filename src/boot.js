@@ -4,6 +4,7 @@ import { detectInAppBrowser, showInAppBrowserGate } from './ui/inAppBrowser.js';
 
 const inApp = detectInAppBrowser();
 if (inApp) {
+  document.getElementById('bootShell')?.remove();
   showInAppBrowserGate(inApp);
 } else {
   import('./main.js');

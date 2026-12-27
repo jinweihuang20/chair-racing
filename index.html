@@ -10,9 +10,26 @@
     <meta name="format-detection" content="telephone=no" />
     <title>椅上拉力賽</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0d10'/%3E%3Cpath d='M16 48L24 14h16l-5 19h14l-7 15H16z' fill='%23f3f5f8'/%3E%3C/svg%3E" />
+    <!-- 首次載入：在遊戲程式與樣式下載完成前，先直接顯示載入畫面（樣式與 src/ui/style.css 的載入畫面一致） -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #090b0f; color: #f3f5f8; font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", system-ui, -apple-system, sans-serif; }
+      #app { position: fixed; inset: 0; }
+      #bootShell { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: repeating-linear-gradient(-45deg, rgba(255,255,255,0.018) 0 2px, transparent 2px 10px), radial-gradient(circle at 50% 42%, #151b26 0%, #080a0f 70%); }
+      #bootShell * { box-sizing: border-box; }
+      #bootShell .loading-card { width: min(380px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
+      #bootShell .loading-emblem { width: 58px; height: 58px; color: #f3f5f8; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.36); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); filter: drop-shadow(0 8px 18px rgba(0,0,0,0.45)); }
+      #bootShell .loading-emblem svg { width: 34px; height: 34px; display: block; }
+      #bootShell .loading-title { margin: 0; font-size: 30px; font-weight: 900; letter-spacing: 0.14em; }
+      #bootShell .loading-title span { color: #e53935; }
+      #bootShell .loading-progress-head { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+      #bootShell .loading-status { font-size: 13px; color: #9aa3b2; letter-spacing: 0.08em; font-weight: 600; text-align: left; }
+      #bootShell .loading-pct { font-size: 14px; font-weight: 800; color: #f3f5f8; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+      #bootShell .loading-bar { width: 100%; height: 6px; background: rgba(255,255,255,0.12); position: relative; overflow: hidden; border-radius: 99px; }
+      #bootShell .loading-bar i { position: absolute; top: 0; left: 0; bottom: 0; width: 0%; border-radius: 99px; background: linear-gradient(90deg, #9aa3b2, #c9d1dc, #ffffff); }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app"><div id="bootShell" aria-hidden="true"><div class="loading-card"><div class="loading-emblem"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M6 28L13 8h10l-3 11h8l-4 9H6z" fill="currentColor" opacity="0.95"/><path d="M12 24h9l1.2-3H13.1z" fill="#0b0d10"/><circle cx="12" cy="30.5" r="2.2" fill="currentColor"/><circle cx="22.5" cy="30.5" r="2.2" fill="currentColor"/></svg></div><h1 class="loading-title">椅上<span>拉力賽</span></h1><div class="loading-progress-head"><div class="loading-status">準備載入遊戲資源…</div><div class="loading-pct">0%</div></div><div class="loading-bar"><i></i></div></div></div></div>
     <script type="module" src="/src/boot.js"></script>
   </body>
 </html>
