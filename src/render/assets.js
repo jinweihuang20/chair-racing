@@ -15,22 +15,71 @@ const texPromises = new Map();
 // 之前的版本檢查 texture.image，當下它還是 undefined，結果完全沒有等到貼圖：
 // 載入畫面提早收起，貼圖還沒下載完就被上傳成黑的，之後也不會重新上傳，場景就破圖、貼圖變黑。
 const pendingTex = new Set();
-function trackPending() {
+// 每張貼圖（以其共用的 Source 為鍵，複本 clone 也共用同一個 Source）對應的載入完成 Promise
+const pendingBySource = new WeakMap();
+function trackPending(texture) {
   let resolve;
   const p = new Promise((r) => { resolve = r; });
   pendingTex.add(p);
-  return { promise: p, done: () => { if (pendingTex.delete(p)) resolve(); } };
+  if (texture && texture.source) pendingBySource.set(texture.source, p);
+  return { promise: p, done: () => {
+    if (pendingTex.delete(p)) resolve();
+    if (texture && texture.source && pendingBySource.get(texture.source) === p) pendingBySource.delete(texture.source);
+  } };
 }
-export async function waitForTextures() {
+
+const SCENE_TEX_KEYS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'displacementMap', 'envMap', 'lightMap', 'specularMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'sheenColorMap', 'sheenRoughnessMap', 'transmissionMap', 'thicknessMap', 'iridescenceMap'];
+function collectSceneTextures(scene, out) {
+  const addValue = (v) => {
+    if (!v) return;
+    if (v.isTexture) out.add(v);
+    else if (Array.isArray(v)) for (const x of v) if (x && x.isTexture) out.add(x);
+  };
+  const addMat = (m) => {
+    if (!m) return;
+    for (const k of SCENE_TEX_KEYS) addValue(m[k]);
+    for (const key in (m.uniforms || {})) addValue(m.uniforms[key] && m.uniforms[key].value);
+  };
+  scene.traverse((o) => {
+    if (o.material) [].concat(o.material).forEach(addMat);
+    if (o.customDepthMaterial) addMat(o.customDepthMaterial);
+    if (o.customDistanceMaterial) addMat(o.customDistanceMaterial);
+  });
+  for (const t of [scene.environment, scene.background]) if (t && t.isTexture) out.add(t);
+}
+
+// 等待貼圖下載完成。
+// 傳入 scene 時，只等待「這個場景實際用到」且尚未完成的貼圖：其他賽道在背景下載的貼圖不會擋住進入所選賽道。
+// 沒傳 scene 時維持原本行為，等待所有尚未完成的貼圖。
+export async function waitForTextures(scene = null) {
   // 迴圈：等待期間若又有新貼圖開始載入，也一起等
-  while (pendingTex.size) await Promise.all([...pendingTex]);
+  if (!scene) {
+    while (pendingTex.size) await Promise.all([...pendingTex]);
+    return;
+  }
+  for (;;) {
+    const textures = new Set();
+    collectSceneTextures(scene, textures);
+    const waits = new Set();
+    for (const t of textures) {
+      const p = t.source && pendingBySource.get(t.source);
+      if (p) waits.add(p);
+    }
+    if (!waits.size) return;
+    await Promise.all([...waits]);
+  }
 }
 
 export function loadTex(path, { srgb = false, repeat = 1, clamp = false } = {}) {
   const key = path + srgb + repeat + clamp;
   if (cache.has(key)) return cache.get(key);
-  const { promise, done } = trackPending();
+  let done = () => { finishedEarly = true; };
+  let finishedEarly = false;
   const t = texLoader.load(assetUrl(path), () => done(), undefined, () => done());
+  const tracked = trackPending(t);
+  done = tracked.done;
+  if (finishedEarly) done();
+  const promise = tracked.promise;
   t.wrapS = t.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   t.repeat.set(repeat, repeat);
   t.anisotropy = 8;

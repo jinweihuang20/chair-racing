@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
 // 依離線產生的區域遮罩，分別替換騎士的上衣、褲子與鞋子顏色，保留布料皺褶、條紋與鞋帶細節：
-//   rider_{i}_mask.png      : R = 上衣區域, G = 上衣亮度細節
-//   rider_{i}_gear_mask.png : R = 褲子/短褲區域, G = 鞋子區域, B = 正規化亮度細節
+//   rider_{i}_mask.webp      : R = 上衣區域, G = 上衣亮度細節
+//   rider_{i}_gear_mask.webp : R = 褲子/短褲區域, G = 鞋子區域, B = 正規化亮度細節
 
 const base = import.meta.env.BASE_URL;
 const maskCache = new Map();
@@ -25,7 +25,7 @@ export function loadTintMask(index) {
   if (maskCache.has(index)) return maskCache.get(index);
   const p = new Promise((resolve) => {
     loader.load(
-      base + `models/rider_${index}_mask.png`,
+      base + `models/rider_${index}_mask.webp`,
       (t) => { t.flipY = false; t.colorSpace = THREE.NoColorSpace; resolve(t); },
       undefined,
       () => resolve(null)
@@ -39,7 +39,7 @@ export function loadGearMask(index) {
   if (gearCache.has(index)) return gearCache.get(index);
   const p = new Promise((resolve) => {
     loader.load(
-      base + `models/rider_${index}_gear_mask.png`,
+      base + `models/rider_${index}_gear_mask.webp`,
       (t) => { t.flipY = false; t.colorSpace = THREE.NoColorSpace; resolve(t); },
       undefined,
       () => resolve(null)

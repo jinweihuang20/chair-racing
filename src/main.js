@@ -2392,7 +2392,7 @@ async function bgPrepareTrack(trackId, track) {
   showTrack = track;
   placeShowChair();
   poseShowScene();
-  await waitForTextures();
+  await waitForTextures(scene);
   if (fgBusy()) return false;
   await later();
   if (fgBusy()) return false;
