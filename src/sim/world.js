@@ -234,6 +234,7 @@ export class RaceWorld {
       kickSide: 0, kickAge: 99, // 最近一次踩地的方向與經過時間（起漂判定用）
       // 氮氣：nitroCharge 集氣條 0..1、nitroCount 已存瓶數 0..2、nitroTimer 加速剩餘秒數、prevNitro 上一步是否按住氮氣
       nitroCharge: 0, nitroCount: 0, nitroTimer: 0, prevNitro: 0,
+      nitroOver: 0, // 用過氮氣且速度仍高於目前上限：期間把側向分量裡的超速收回
       // 完美起步：startPrevL/R 起跑判定用的上一步左右腳、startEdgeL/R 距離該腳最近一次按下的秒數
       perfectStartTimer: 0, perfectStarted: 0, perfectLaunchPending: 0, startPrevL: 0, startPrevR: 0, startEdgeL: 99, startEdgeR: 99,
       footTurn: 0, // 最近一次踩地加的角速度方向：1 左腳（畫面往左）、-1 右腳（畫面往右）、0 無
@@ -636,6 +637,23 @@ export class RaceWorld {
       maxS *= START_BOOST.capMul;
     }
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
+    // 超速原本只收回前進分量 vf。漂移時氮氣速度有很大一部分在側向 vl，
+    // 氮氣結束後總速度會比直線駕駛更久停在上限之上。
+    // 只在用過氮氣、且總速度仍高於目前上限時，縮小側向分量，讓總速度以同樣速率回到上限。
+    if ((r.nitroTimer || 0) > 0) r.nitroOver = 1;
+    if (r.nitroOver) {
+      const spTot = Math.hypot(vf, vl);
+      if (spTot > maxS && Math.abs(vl) > 1e-6) {
+        const floor = Math.max(maxS, Math.abs(vf));
+        if (spTot > floor) {
+          const next = spTot - (spTot - floor) * Math.min(1, 2.5 * dt);
+          const vl2 = next * next - vf * vf;
+          vl = Math.sign(vl) * Math.sqrt(Math.max(0, vl2));
+        }
+      } else if ((r.nitroTimer || 0) <= 0 && spTot <= maxS + 1e-4) {
+        r.nitroOver = 0;
+      }
+    }
     // 漂移保留速度用：在一般風阻／滾阻與氮氣套用「之後」記錄總速度，
     // 讓漂移只補償側滑抓地造成的額外掉速，保留正常滑行阻力，避免不踩腳就能靠漂移永久維持滿速。
     const spKeep = Math.hypot(vf, vl);
@@ -1263,6 +1281,7 @@ export class RaceWorld {
         // 漂移中交替踩地判定（向下相容擴充欄位 79..80，客戶端預測重播需要）
         r.lastPushDrift ? 1 : 0,
         r.altDriftChain || 0,
+        r.nitroOver ? 1 : 0,
       ]),
     };
   }
@@ -1328,6 +1347,7 @@ export class RaceWorld {
     }
     if (a.length > 79) r.lastPushDrift = a[79] ? 1 : 0;
     if (a.length > 80) r.altDriftChain = a[80] || 0;
+    if (a.length > 81) r.nitroOver = a[81] ? 1 : 0;
   }
 
   applyNetState(s) {
