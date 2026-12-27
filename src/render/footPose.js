@@ -60,7 +60,7 @@ export function footWeights(side, anim, speed, brake, out) {
 // vis：updatePushVis 更新後的左右腳視覺狀態
 export function legPoseFor(r, vis) {
   const speed = Math.hypot(r.vx, r.vz);
-  const brake = r.input ? r.input.brake || 0 : 0;
+  const brake = r.input ? (r.input.brake || (r.input.reverse ? 1 : 0)) : 0;
   const out = {};
   if (!vis) {
     idleWeights('L', speed, brake, out);

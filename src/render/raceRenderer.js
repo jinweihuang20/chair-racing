@@ -1010,6 +1010,10 @@ export class RaceRenderer {
         vis = wasHidden ? d > 2.3 : d > 1.9;
         v.hiddenNear = !vis;
       } else v.hiddenNear = false;
+      // 自動復位懲罰期間：椅子輕微閃爍，提示暫時無法推進
+      if (vis && mode === 'race' && v.r && (v.r.resetPenaltyTimer || 0) > 0) {
+        vis = Math.floor(v.r.resetPenaltyTimer * 8) % 2 === 0;
+      }
       v.model.visible = vis;
       v.blob.visible = vis;
       if (v.nameplate) v.nameplate.visible = mode === 'race' && vis;

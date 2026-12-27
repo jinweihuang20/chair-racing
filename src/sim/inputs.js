@@ -6,11 +6,12 @@
 // brake: 0..1（雙腳踩住地面煞車；靜止時慢慢倒退）
 // drift: 0 或 1
 // nitro: 0 或 1（氮氣；模擬只在按下的瞬間使用一瓶）
+// reverse: 0 或 1（倒車：前進中先煞車，停下後沿椅背反方向慢慢倒退；按住期間阿殘不自動推進）
 
 export const INPUT_VERSION = 3;
 
 export function emptyInput() {
-  return { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0 };
+  return { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0, reverse: 0 };
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -24,16 +25,17 @@ export function sanitizeInput(inp) {
     brake: clamp(+inp.brake || 0, 0, 1),
     drift: inp.drift ? 1 : 0,
     nitro: inp.nitro ? 1 : 0,
+    reverse: inp.reverse ? 1 : 0,
   };
 }
 
 // 量化成小整數，便於網路封包：[flags, brake*255]
-// flags bit0 = leftFoot, bit1 = rightFoot, bit2 = drift, bit3 = nitro
+// flags bit0 = leftFoot, bit1 = rightFoot, bit2 = drift, bit3 = nitro, bit4 = reverse
 export function encodeInput(inp) {
   const s = sanitizeInput(inp);
-  return [s.leftFoot | (s.rightFoot << 1) | (s.drift << 2) | (s.nitro << 3), Math.round(s.brake * 255)];
+  return [s.leftFoot | (s.rightFoot << 1) | (s.drift << 2) | (s.nitro << 3) | (s.reverse << 4), Math.round(s.brake * 255)];
 }
 export function decodeInput(arr) {
   const f = arr[0] | 0;
-  return sanitizeInput({ leftFoot: f & 1, rightFoot: (f >> 1) & 1, drift: (f >> 2) & 1, nitro: (f >> 3) & 1, brake: arr[1] / 255 });
+  return sanitizeInput({ leftFoot: f & 1, rightFoot: (f >> 1) & 1, drift: (f >> 2) & 1, nitro: (f >> 3) & 1, reverse: (f >> 4) & 1, brake: arr[1] / 255 });
 }

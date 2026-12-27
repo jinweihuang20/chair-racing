@@ -25,3 +25,13 @@
     right: calc(max(16px, env(safe-area-inset-right)) + 84px + 14px);
   }
 }
+
+/* 橫向：倒車放在左側、漂移鍵上方，不佔左右腳與煞車／漂移的拇指位置 */
+@media (max-height: 520px) and (orientation: landscape) {
+  #touch .reverse {
+    width: 48px; height: 48px;
+    left: calc(max(16px, env(safe-area-inset-left)) + 84px + 14px + 4px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 84px + 10px);
+    font-size: 12px;
+  }
+}

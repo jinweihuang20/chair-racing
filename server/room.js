@@ -25,7 +25,7 @@ const MAX_INPUT_QUEUE = 16;
 
 function decodeInput(raw) {
   if (Array.isArray(raw)) {
-    return sanitizeInput({ leftFoot: raw[0], rightFoot: raw[1], brake: raw[2], drift: raw[3], nitro: raw[4] });
+    return sanitizeInput({ leftFoot: raw[0], rightFoot: raw[1], brake: raw[2], drift: raw[3], nitro: raw[4], reverse: raw[5] });
   }
   return sanitizeInput(raw);
 }

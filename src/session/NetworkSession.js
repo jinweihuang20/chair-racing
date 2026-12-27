@@ -45,6 +45,7 @@ function encodeInput(inp) {
     Math.round((inp.brake || 0) * 100) / 100,
     inp.drift ? 1 : 0,
     inp.nitro ? 1 : 0,
+    inp.reverse ? 1 : 0,
   ];
 }
 
@@ -93,6 +94,7 @@ function parseSnapshot(s) {
       nitroCount: a.length > 61 ? (a[61] || 0) : 0,
       nitroTimer: a.length > 62 ? (a[62] || 0) : 0,
       perfectStartTimer: a.length > 64 ? (a[64] || 0) : 0,
+      resetPenaltyTimer: a.length > 73 ? (a[73] || 0) : 0,
     });
   }
   return {
@@ -218,7 +220,10 @@ export class NetworkSession {
     w.integrate(r, FIXED_DT);
     // 本地預測也計算與其他椅子的碰撞（只移動本地椅子，其他椅子維持伺服器快照內插的位置）
     this.resolveLocalChairCollisions(r);
+    if ((r.resetPenaltyTimer || 0) > 0 && w.phase === 'racing') w.holdResetPenalty(r);
     w.resolveTrackBounds(r);
+    if ((r.resetPenaltyTimer || 0) > 0 && w.phase === 'racing') w.holdResetPenalty(r);
+    w.updateAutoReset(r, FIXED_DT);
     if (!r.isAI) w.updateNitroCharge(r, FIXED_DT);
 
     // 同步更新進度與逆向提示（不提前觸發跨圈／完賽）
@@ -250,6 +255,8 @@ export class NetworkSession {
       const minD = r.stats.radius + o.stats.radius;
       const d2 = dx * dx + dz * dz;
       if (d2 >= minD * minD) continue;
+      // 剛自動復位的椅子短暫不參與互撞（與伺服器 resolveChairCollisions 一致）
+      if ((r.resetPenaltyTimer || 0) > 0 || (o.resetPenaltyTimer || 0) > 0) continue;
       let nx, nz, d;
       if (d2 === 0) { nx = Math.sin(r.heading); nz = Math.cos(r.heading); d = 0; }
       else { d = Math.sqrt(d2); nx = dx / d; nz = dz / d; }
@@ -461,6 +468,7 @@ export class NetworkSession {
       r.nitroCount = a.nitroCount || 0;
       r.nitroTimer = a.nitroTimer || 0;
       r.perfectStartTimer = a.perfectStartTimer || 0;
+      r.resetPenaltyTimer = a.resetPenaltyTimer || 0;
       return;
     }
 
@@ -499,6 +507,7 @@ export class NetworkSession {
     r.nitroCount = src.nitroCount || 0;
     r.nitroTimer = src.nitroTimer || 0;
     r.perfectStartTimer = src.perfectStartTimer || 0;
+    r.resetPenaltyTimer = src.resetPenaltyTimer || 0;
   }
 
   updateInterpolatedRacers(frameDt) {

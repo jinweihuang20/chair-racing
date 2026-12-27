@@ -269,6 +269,7 @@ app.innerHTML = `
       <div class="lap-banner-sub"><span class="lap-banner-time" id="lapBannerTime"></span><span class="lap-banner-best hidden" id="lapBannerBest">最佳單圈</span></div>
     </div>
     <div class="warn-msg hidden" id="wrongWay">${ICONS.alert}<span>逆向行駛！</span></div>
+    <div class="reset-pill hidden" id="resetPill" aria-live="polite"></div>
   </div>
 
   <div class="push-hint hidden" id="pushHint"></div>
@@ -282,6 +283,7 @@ app.innerHTML = `
     <div class="tbtn brake" data-touch="brake">${ICONS.brake}<span>煞車</span></div>
     <div class="tbtn drift" data-touch="drift">${ICONS.drift}<span>漂移</span></div>
     <div class="tbtn nitro" data-touch="nitro"><span>氮氣</span><small id="nitroTouchCount">0</small></div>
+    <div class="tbtn reverse" data-touch="reverse"><span>倒車</span></div>
   </div>
 
   <div id="pause" class="screen hidden">
@@ -402,6 +404,35 @@ const $ = (id) => document.getElementById(id);
 })();
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
+// 卡住／逆向自動復位提示：復位前顯示倒數，復位後顯示懲罰倒數
+let resetPillKey = '';
+function updateResetPill(p) {
+  const el = $('resetPill');
+  if (!el) return;
+  const w = session && session.world;
+  const active = !!w && state === 'race' && w.phase === 'racing' && !paused && p && !p.finished;
+  let text = '', mode = '';
+  if (active && (p.resetPenaltyTimer || 0) > 0) {
+    mode = 'penalty';
+    text = `自動復位懲罰 ${Math.max(0, p.resetPenaltyTimer).toFixed(1)}s`;
+  } else if (active && (p.stuckTimer || 0) > 1.2) {
+    const ai = !!p.isAI;
+    let threshold = ai ? 3.5 : 2.8;
+    // 與模擬一致：按住倒車且確實往後倒時放寬到 4 秒
+    if (p.reversing && (p.vf || 0) < -0.15) threshold = Math.max(threshold, 4.0);
+    const remain = Math.max(0, threshold - p.stuckTimer);
+    mode = 'warn';
+    text = `逆向／卡住 — ${remain.toFixed(1)}s 後自動復位`;
+  }
+  const key = mode + '|' + text;
+  if (key === resetPillKey) return;
+  resetPillKey = key;
+  el.textContent = text;
+  el.classList.toggle('hidden', !mode);
+  el.classList.toggle('penalty', mode === 'penalty');
+  el.classList.toggle('warn', mode === 'warn');
+}
+
 // 暫停面板操作提示（區分觸控與鍵盤）
 $('pauseControls').innerHTML = isTouch
   ? `
@@ -409,12 +440,13 @@ $('pauseControls').innerHTML = isTouch
     <div class="key-item"><span class="key-cap">右腳</span><span>往前踩並往右轉</span></div>
     <div class="key-item"><span class="key-cap">交替</span><span>直線加速衝刺</span></div>
     <div class="key-item"><span class="key-cap">煞車 / 漂移</span><span>減速與甩尾</span></div>
+    <div class="key-item"><span class="key-cap">倒車</span><span>停下後慢慢倒退，左右腳可轉向</span></div>
     <div class="key-item"><span class="key-cap">氮氣</span><span>甩尾集氣，集滿後使用</span></div>
   `
   : `
     <div class="key-item"><span class="key-cap">Q / Z</span><span>左腳（左轉）</span></div>
     <div class="key-item"><span class="key-cap">E / X</span><span>右腳（右轉）</span></div>
-    <div class="key-item"><span class="key-cap">↓ / S</span><span>煞車減速</span></div>
+    <div class="key-item"><span class="key-cap">↓ / S</span><span>倒車（先煞車再倒退）</span></div>
     <div class="key-item"><span class="key-cap">空白鍵</span><span>漂移甩尾</span></div>
     <div class="key-item"><span class="key-cap">W / ↑ / F</span><span>氮氣加速</span></div>
   `;
@@ -1732,7 +1764,7 @@ function renderGarage() {
 
     const hint = document.createElement('div');
     hint.className = 'info-strip muted';
-    hint.textContent = '阿翰、大偉、小琳操控能力完全一致；阿殘內建自動油門，只需控制方向、煞車與漂移，極速上限為一般 4 成。切換到「外觀」分頁可調整頭盔與服裝配色。';
+    hint.textContent = '阿翰、大偉、小琳操控能力完全一致；阿殘內建自動油門，只需控制方向、煞車、倒車與漂移，極速上限為一般 4 成。切換到「外觀」分頁可調整頭盔與服裝配色。';
     body.appendChild(hint);
   } else if (garageTab === 'look') {
     const secH = makeSection('頭盔款式', '純外觀');
@@ -3157,6 +3189,7 @@ function updateHUD(world) {
   }
 
   $('wrongWay').classList.toggle('hidden', !p.wrongWay);
+  updateResetPill(p);
   // 即時幽靈車秒差 Pill（僅單機 racing 期間顯示）
   const dEl = $('ghostDelta');
   if (dEl) {

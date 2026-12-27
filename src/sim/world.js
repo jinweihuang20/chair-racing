@@ -103,6 +103,31 @@ export const START_BOOST = {
   refSpeed: 24,
 };
 
+// ---- 倒車（後退鍵）----
+// 按住倒車（鍵盤 ↓ / S、手機「倒車」鍵）：前進中先平順煞車到接近停止，停下後沿椅背反方向（-heading）慢慢倒退，
+// 上限 REVERSE.cap；倒退中按左右腳只轉向、不往前推進，方便從牆邊或髮夾彎倒出來。
+export const REVERSE = {
+  brakeDecel: 14,      // 前進中按住倒車的減速度（m/s²）
+  switchSpeed: 0.6,    // 前進速度低於此值（m/s）後開始往後倒
+  accel: 3.2,          // 倒退加速度（m/s²），像用腳往後蹬，溫和可控
+  cap: 3.8,            // 倒退速度上限（m/s）
+  turnKick: 1.1,       // 倒退中每踩一次左右腳的轉向衝量（rad/s）
+};
+
+// ---- 卡住／逆向自動復位（帶懲罰）----
+// 比賽中若長時間沒有沿賽道前進（卡住、貼牆、逆向），自動把椅子放回賽道中線並朝正前方，
+// 速度歸零並鎖定 RESET.penalty 秒不能推進，作為公平的時間懲罰。復位不會讓進度前進。
+export const RESET = {
+  stuckTime: 2.8,        // 玩家卡住／逆向多久後自動復位（秒）
+  aiStuckTime: 3.5,      // AI 卡住多久後自動復位（秒）
+  reverseGraceTime: 4.0, // 按住倒車、面向前方且確實在往後倒時，放寬到這麼久才復位（秒）
+  warnAfter: 1.2,        // 卡住計時超過此秒數後，HUD 顯示自動復位倒數
+  penalty: 1.2,          // 復位後鎖定推進的秒數
+  toast: 1.6,            // 復位提示持續秒數
+  nitroPenalty: 0.25,    // 復位時扣除目前氮氣集氣條的比例
+  backOffset: 2.0,       // 單程賽道復位時往後退的距離（公尺），絕不往前
+};
+
 const AI_NAMES = ['阿強', '小美', '課長', '總務阿姨', '工讀生'];
 const AI_PRESETS = [
   { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', backStyle: 'number', seatPad: 'racingTrim', riderColor: '#222226', pantsColor: '#1f2328', shoesColor: '#8a2c2c', helmet: 'fullFace', helmetColor: '#8f2424', victoryPose: 'driftShow' },
@@ -197,6 +222,9 @@ export class RaceWorld {
       aiFoot: 0, aiHold: 0, aiTimer: 0.1 + this.rng() * 0.2,
       aiSkill: 0.97 + this.rng() * 0.03, aiLane: (this.rng() - 0.5) * this.track.halfWidth * 0.9,
       aiLatAccel: 20 + this.rng() * 4, stuckTime: 0, wrongWay: false,
+      // 倒車與自動復位：stuckTimer 卡住／逆向累計秒數、resetPenaltyTimer 復位後鎖定剩餘秒數、
+      // justResetTimer 復位提示剩餘秒數、resetCount 本場自動復位次數
+      stuckTimer: 0, resetPenaltyTimer: 0, justResetTimer: 0, resetCount: 0, reversing: 0,
     };
   }
 
@@ -255,7 +283,10 @@ export class RaceWorld {
 
     this.resolveChairCollisions();
     for (const r of this.racers) {
+      if ((r.resetPenaltyTimer || 0) > 0 && this.phase === 'racing') this.holdResetPenalty(r);
       this.resolveTrackBounds(r, dt);
+      if ((r.resetPenaltyTimer || 0) > 0 && this.phase === 'racing') this.holdResetPenalty(r);
+      this.updateAutoReset(r, dt);
       this.updateProgress(r, dt);
       this.updateVisualDynamics(r, dt);
     }
@@ -293,7 +324,7 @@ export class RaceWorld {
       { key: 'R', held: inp.rightFoot, prev: r.prevRightFoot },
     ];
     // 煞車時腳踩住地面，不能推進
-    const canStart = inp.brake <= 0 && vf >= -0.5;
+    const canStart = inp.brake <= 0 && !inp.reverse && vf >= -0.5;
     for (const f of feet) {
       const pk = 'push' + f.key, ck = 'push' + f.key + 'Cd';
       if (r[ck] > 0) r[ck] -= dt;
@@ -305,6 +336,13 @@ export class RaceWorld {
         const a = clamp(before, s0, s1), b = clamp(r[pk], s0, s1);
         if (b > a) dv += r['pushPow' + f.key] * ((b - a) / PUSH.stroke);
         if (r[pk] >= PUSH.duration) { r[pk] = -1; r[ck] = PUSH.cooldown; }
+      } else if (f.held && !f.prev && inp.reverse && this.phase === 'racing' && !r.finished && !(r.resetPenaltyTimer > 0)) {
+        // 倒車中踩左右腳：只轉向、不推進（倒退時 integrate 會把轉向左右反轉，和倒車直覺一致）
+        const side = f.key === 'L' ? 1 : -1;
+        const turnScale = clamp(r.stats.turnRate / 2.3, 0.7, 1.3);
+        r.yawRate = (r.yawRate || 0) + side * REVERSE.turnKick * (r.isAI ? 1 : PUSH.playerTurnMul) * turnScale;
+        r.footTurn = side;
+        r.lastFoot = f.key === 'L' ? 1 : 2;
       } else if (f.held && !f.prev && r[ck] <= 0 && canStart) {
         r[pk] = 0;
         const footId = f.key === 'L' ? 1 : 2;
@@ -354,6 +392,10 @@ export class RaceWorld {
   resolveFootInput(r, inp, dt, vf) {
     if (!r.stats.autoThrottle || r.isAI || this.phase !== 'racing' || r.finished) return inp;
     if (inp.drift) return inp;
+    if (inp.reverse) {
+      // 倒車中：不自動推進，左右腳交回玩家，只用來轉向
+      return { leftFoot: inp.leftFoot ? 1 : 0, rightFoot: inp.rightFoot ? 1 : 0, brake: inp.brake, drift: inp.drift, nitro: inp.nitro, reverse: 1 };
+    }
     if (inp.brake > 0 || vf < -0.5) {
       return { leftFoot: 0, rightFoot: 0, brake: inp.brake, drift: inp.drift };
     }
@@ -457,16 +499,34 @@ export class RaceWorld {
     const surfaceGrip = r.offTrack ? 0.55 : 1;
 
     // 雙腳踩地推進：一般角色只有「按下的那一刻」才踩一次；自動油門角色由 resolveFootInput 自動產生踩地脈衝
-    const footInp = this.resolveFootInput(r, inp, dt, vf);
-    const pushPower = this.updateFeet(r, footInp, dt, vf, surfaceGrip);
+    const penaltyLocked = (r.resetPenaltyTimer || 0) > 0 && this.phase === 'racing' && !r.finished;
+    const reversing = !!inp.reverse && this.phase === 'racing' && !r.finished && !penaltyLocked;
+    r.reversing = reversing ? 1 : 0;
+    let footInp = this.resolveFootInput(r, inp, dt, vf);
+    if (penaltyLocked) {
+      // 復位懲罰期間：腳不會踩地推進，但仍記錄按鍵狀態，解除後不會把一直按住的腳當成新的一下
+      footInp = { leftFoot: inp.leftFoot ? 1 : 0, rightFoot: inp.rightFoot ? 1 : 0, brake: 1, drift: 0 };
+    }
+    const pushPower = penaltyLocked ? (this.updateFeet(r, footInp, dt, vf, surfaceGrip), 0) : this.updateFeet(r, footInp, dt, vf, surfaceGrip);
     vf += pushPower;
+
+    // 倒車
+    if (reversing) {
+      if (vf > REVERSE.switchSpeed) {
+        vf = Math.max(REVERSE.switchSpeed, vf - REVERSE.brakeDecel * dt);
+      } else {
+        vf -= REVERSE.accel * dt;
+        if (vf < -REVERSE.cap) vf = Math.min(-REVERSE.cap + REVERSE.accel * dt, vf + 3.0 * dt); // 超過上限時溫和收回
+        vf = Math.max(vf, -REVERSE.cap);
+      }
+    }
 
     // 煞車：雙腳踩住地面摩擦減速；靜止時用腳慢慢往後挪（倒退）
     if (inp.brake > 0) {
       if (vf > 0.3) vf -= inp.brake * st.brake * 0.8 * dt;
       else vf -= inp.brake * 2.2 * dt;
     }
-    vf = Math.max(vf, -3);
+    vf = Math.max(vf, reversing ? -REVERSE.cap : -3);
 
     // 坡度：重力沿坡面的分量。沿速度方向的坡度上坡減速、下坡加速；
     // 靜止時也會被重力往下坡拉（倒數期間除外，起跑格上的椅子不會滑走）。
@@ -505,7 +565,7 @@ export class RaceWorld {
     const nitroHeld = inp.nitro ? 1 : 0;
     const nitroPressed = nitroHeld && !r.prevNitro;
     r.prevNitro = nitroHeld;
-    if (!r.isAI && nitroPressed && this.phase === 'racing' && !r.finished && (r.nitroCount || 0) > 0 && (r.nitroTimer || 0) <= 0) {
+    if (!r.isAI && nitroPressed && this.phase === 'racing' && !r.finished && !reversing && !penaltyLocked && (r.nitroCount || 0) > 0 && (r.nitroTimer || 0) <= 0) {
       r.nitroCount -= 1;
       r.nitroTimer = NITRO.duration;
       const scale = st.maxSpeed / NITRO.refSpeed;
@@ -566,6 +626,7 @@ export class RaceWorld {
       r.ax = (vf - (r.prevVf || 0)) / dt;
       r.prevVf = vf;
       r.stepKick = 0;
+      if (penaltyLocked) this.holdResetPenalty(r);
       return;
     }
     const driftHeld = !!inp.drift;
@@ -731,6 +792,12 @@ export class RaceWorld {
     r.wheelSpin += vf * dt * 8;
     r.ax = (vf - (r.prevVf || 0)) / dt;
     r.prevVf = vf;
+    if (penaltyLocked) this.holdResetPenalty(r);
+  }
+
+  // 復位懲罰期間固定在原地：速度與角速度歸零
+  holdResetPenalty(r) {
+    r.vx = 0; r.vz = 0; r.vf = 0; r.vl = 0; r.yawRate = 0;
   }
 
   resolveChairCollisions() {
@@ -742,6 +809,8 @@ export class RaceWorld {
         const minD = a.stats.radius + b.stats.radius;
         const d2 = dx * dx + dz * dz;
         if (d2 >= minD * minD || d2 === 0) continue;
+        // 剛自動復位的椅子短暫不參與互撞，避免重生後立刻又被卡住
+        if ((a.resetPenaltyTimer || 0) > 0 || (b.resetPenaltyTimer || 0) > 0) continue;
         const d = Math.sqrt(d2);
         const nx = dx / d, nz = dz / d;
         const overlap = minD - d;
@@ -838,6 +907,75 @@ export class RaceWorld {
         if (vt < 0) { r.vx -= 1.2 * vt * p.tx; r.vz -= 1.2 * vt * p.tz; }
       }
     }
+  }
+
+  // 卡住／逆向偵測與自動復位。在 resolveTrackBounds 之後呼叫（此時 s、trackLateral 已更新）。
+  updateAutoReset(r, dt) {
+    if ((r.justResetTimer || 0) > 0) r.justResetTimer = Math.max(0, r.justResetTimer - dt);
+    if (this.phase !== 'racing' || r.finished) {
+      r.stuckTimer = 0;
+      if ((r.resetPenaltyTimer || 0) > 0) r.resetPenaltyTimer = 0;
+      return;
+    }
+    if ((r.resetPenaltyTimer || 0) > 0) {
+      r.resetPenaltyTimer = Math.max(0, r.resetPenaltyTimer - dt);
+      this.holdResetPenalty(r);
+      r.stuckTimer = 0;
+      return;
+    }
+    const t = this.track;
+    const p = t.pointAtS(r.s);
+    const vFwd = r.vx * p.tx + r.vz * p.tz;
+    const speed = Math.hypot(r.vx, r.vz);
+    const cosA = Math.sin(r.heading) * p.tx + Math.cos(r.heading) * p.tz;
+    const limit = t.halfWidth + 0.9 - r.stats.radius * 0.3;
+    const againstWall = Math.abs(r.trackLateral) > limit - 0.55;
+    const inp = r.input || {};
+    const stuck = vFwd < 0.8 && (speed < 1.2 || againstWall || cosA < -0.35);
+    // 按住倒車、面向前方且確實往後倒：視為正常倒車操作，放寬復位時間
+    const cleanReverse = !!inp.reverse && cosA > 0.2 && vFwd < -0.15;
+    if (stuck) {
+      r.stuckTimer = (r.stuckTimer || 0) + dt;
+    } else if (vFwd >= 1.5 && cosA > 0.2) {
+      r.stuckTimer = Math.max(0, (r.stuckTimer || 0) - dt * 2.5);
+    }
+    let threshold = r.isAI ? RESET.aiStuckTime : RESET.stuckTime;
+    if (cleanReverse) threshold = Math.max(threshold, RESET.reverseGraceTime);
+    if ((r.stuckTimer || 0) >= threshold - 1e-9) this.applyAutoReset(r);
+  }
+
+  applyAutoReset(r) {
+    const t = this.track;
+    let s = r.s;
+    if (this.open) {
+      // 單程賽道：往後退一點，絕不往前；並避開兩端的無形牆
+      s = Math.max(0, s - RESET.backOffset);
+      const margin = r.stats.radius + 0.6;
+      s = clamp(s, margin, t.length - margin);
+    } else {
+      s = ((s % t.length) + t.length) % t.length;
+    }
+    const p = t.pointAtS(s, 0);
+    r.x = p.x; r.z = p.z;
+    r.heading = p.heading;
+    const n = t.nearest(r.x, r.z, r.trackIndex);
+    r.s = n.s; r.trackIndex = n.index; r.trackLateral = n.lateral;
+    this.holdResetPenalty(r);
+    r.angVel = 0;
+    // 取消漂移、氮氣加速與完美起步加速，並扣一部分集氣
+    r.driftActive = 0; r.driftSide = 0; r.driftTarget = 0; r.driftRecover = 0;
+    r.driftEntry = 0; r.driftYaw = 0; r.kickSide = 0;
+    r.nitroTimer = 0;
+    r.perfectStartTimer = 0;
+    r.nitroCharge = Math.max(0, (r.nitroCharge || 0) * (1 - RESET.nitroPenalty));
+    r.pushL = -1; r.pushR = -1;
+    r.stuckTimer = 0;
+    r.stuckTime = 0;
+    r.resetPenaltyTimer = RESET.penalty;
+    r.justResetTimer = RESET.toast;
+    r.resetCount = (r.resetCount || 0) + 1;
+    r.hitWall = 0;
+    this.events.push({ type: 'autoReset', id: r.id, count: r.resetCount });
   }
 
   updateProgress(r, dt) {
@@ -1008,6 +1146,8 @@ export class RaceWorld {
         r3(Math.min(r.startEdgeL ?? 99, 99)), r3(Math.min(r.startEdgeR ?? 99, 99)),
         r.input.nitro ? 1 : 0,
         r.perfectLaunchPending ? 1 : 0,
+        // 倒車與自動復位（向下相容擴充欄位 72..76，客戶端預測重播需要）
+        r3(r.stuckTimer), r3(r.resetPenaltyTimer), r3(r.justResetTimer), r.resetCount || 0, r.input.reverse ? 1 : 0,
       ]),
     };
   }
@@ -1059,6 +1199,13 @@ export class RaceWorld {
       r.startEdgeR = a[69] ?? 99;
       r.input = { ...r.input, nitro: a[70] ? 1 : 0 };
       r.perfectLaunchPending = a.length > 71 && a[71] ? 1 : 0;
+    }
+    if (a.length > 72) {
+      r.stuckTimer = a[72] || 0;
+      r.resetPenaltyTimer = a[73] || 0;
+      r.justResetTimer = a[74] || 0;
+      r.resetCount = a[75] || 0;
+      r.input = { ...r.input, reverse: a[76] ? 1 : 0 };
     }
   }
 

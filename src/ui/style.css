@@ -2941,3 +2941,30 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   .pet-card-top { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 7px; }
   .pet-card-ico { width: 32px; height: 32px; }
 }
+
+/* 倒車鍵：次要位置，不影響左腳／右腳／煞車／漂移／氮氣 */
+#touch .reverse {
+  width: 54px; height: 54px;
+  left: calc(50% - 27px);
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 76px);
+  border: 2px solid rgba(255, 196, 92, 0.62);
+  background: radial-gradient(circle at 35% 30%, rgba(245, 166, 35, 0.42), rgba(72, 42, 8, 0.74));
+  font-size: 13px;
+}
+#touch .tbtn.reverse.active { background: #ffc45c; color: #2b1802; border-color: #fff; }
+@media (max-width: 760px) and (orientation: portrait) {
+  #touch .reverse { width: 50px; height: 50px; left: calc(50% - 25px); bottom: calc(max(20px, env(safe-area-inset-bottom)) + 72px); font-size: 12px; }
+}
+@media (max-width: 360px) {
+  #touch .reverse { width: 46px; height: 46px; left: calc(50% - 23px); bottom: calc(max(30px, env(safe-area-inset-bottom)) + 64px); }
+}
+
+/* 自動復位提示 */
+.reset-pill {
+  position: absolute; left: 50%; top: calc(var(--safe-t) + 92px); transform: translateX(-50%);
+  padding: 5px 14px; white-space: nowrap;
+  font-size: 14px; font-weight: 900; letter-spacing: 0.06em;
+  clip-path: var(--chamfer-sm); pointer-events: none; z-index: 5;
+}
+.reset-pill.warn { background: rgba(120, 72, 8, 0.9); border: 1px solid #ffc45c; color: #fff4dc; }
+.reset-pill.penalty { background: rgba(176, 32, 38, 0.92); border: 1px solid #ff9b9b; color: #fff; }
