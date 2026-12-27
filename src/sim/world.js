@@ -60,7 +60,7 @@ export const DRIFT = {
   grip: 3.6,           // 漂移中未壓腳時的側向抓地
   gripTight: 5.4,      // 漂移中長按內側腳時的側向抓地（髮夾彎可大幅收緊轉彎半徑、拉回內線）
   gripWide: 2.3,       // 漂移中按住外側（反打）腳時的側向抓地（適度放寬弧線，方便調整車線與銜接反彎）
-  drag: 0.0,           // 漂移中額外的速度損耗
+  drag: 0.08,           // 漂移中額外的速度損耗
   slideKeep: 1.0,      // 漂移中側向滑動被抓地消耗掉的速度，按此比例補回總速度（0 = 不補，1 = 完全保留）
   exitTime: 0.45,      // 放開漂移後，抓地逐漸恢復的時間（秒）
   exitGrip: 4.5,
@@ -654,9 +654,6 @@ export class RaceWorld {
         r.nitroOver = 0;
       }
     }
-    // 漂移保留速度用：在一般風阻／滾阻與氮氣套用「之後」記錄總速度，
-    // 讓漂移只補償側滑抓地造成的額外掉速，保留正常滑行阻力，避免不踩腳就能靠漂移永久維持滿速。
-    const spKeep = Math.hypot(vf, vl);
 
     // 轉向：只由雙腳踩地決定（見 updateFeet 的轉向衝量），沒有另外的方向鍵。
     // 角速度隨時間衰減。倒退時左右相反（像倒車）。
@@ -794,7 +791,21 @@ export class RaceWorld {
         r.driftTarget = Math.abs(slipAfter);
       }
       r.yawRate = 0;
-      vf -= vf * DRIFT.drag * dt;
+      // 漂移中的阻力作用在整個速度向量上：原本空氣阻力與滑行滾動阻力只扣前進分量 vf，
+      // 側滑時速度有一部分在側向 vl，等於少扣了阻力，側滑越大扣得越少。
+      // 這裡把同樣的阻力補扣在側向分量上（滾動阻力依側向所占比例分攤，總減速量與直線相同）。
+      {
+        const kDrag = Math.max(0, 1 - drag * dt);
+        vl *= kDrag;
+        if (DRIFT.drag > 0) { vf -= vf * DRIFT.drag * dt; vl *= Math.max(0, 1 - DRIFT.drag * dt); }
+        if (coasting || inp.brake > 0) {
+          const sp = Math.hypot(vf, vl);
+          if (sp > 1e-6) {
+            const kRoll = Math.max(0, 1 - (roll * dt * Math.abs(vl) / sp) / sp);
+            vf *= kRoll; vl *= kRoll;
+          }
+        }
+      }
     } else {
       r.yawRate = (r.yawRate || 0) * Math.exp(-PUSH.turnDamp * dt);
       r.yawRate = clamp(r.yawRate, -PUSH.playerTurnMax, PUSH.playerTurnMax);
@@ -838,16 +849,8 @@ export class RaceWorld {
       vl *= 1 - k;
     }
 
-    // 側滑中（未踩煞車、未離開賽道）：只補回這一步被側向抓地與漂移額外阻力消耗的速度，
-    // 正常空氣阻力與滾動阻力依然生效，過彎流暢但無法靠漂移當永動機。
-    if (drifting && inp.brake <= 0 && !r.offTrack && spKeep > 0.05) {
-      const spNow = Math.hypot(vf, vl);
-      const target = Math.min(spKeep, Math.max(maxS, 0));
-      if (spNow > 0.05 && spNow < target) {
-        const k = target / spNow;
-        vf *= k; vl *= k;
-      }
-    }
+    // 漂移中不再補回阻力與側滑消耗的速度：先前這段補回會把漂移中扣掉的速度補回去，
+    // 造成按住漂移左右移動時速度幾乎不掉，氮氣後能長時間維持高速。
     r.vx = nfx * vf + nrx * vl;
     r.vz = nfz * vf + nrz * vl;
     r.x += r.vx * dt;
