@@ -1,9 +1,9 @@
 import '../ui/touchLandscape.css';
 import { emptyInput } from '../sim/inputs.js';
 
-// 鍵盤：Q / Z = 左腳踩地（往左轉），E / X / C = 右腳踩地（往右轉）
+// 鍵盤：A = 左腳踩地（往左轉），D = 右腳踩地（往右轉）
 //       一下踩一次，左右交替踩大致直走並加速；重複同一隻腳就往那邊轉。
-//       ↓ / S 倒車（前進中先煞車，停下後慢慢倒退；倒退中可用左右腳轉向），空白鍵 / Shift 漂移，W / ↑ / F 氮氣加速。方向鍵與 A/D 不再轉向。
+//       ↓ / S 倒車（前進中先煞車，停下後慢慢倒退；倒退中可用左右腳轉向），空白鍵 / Shift 漂移，W / ↑ / F 氮氣加速。左右方向鍵不再轉向。
 // 觸控：左下「左腳」、右下「右腳」，另有「煞車」「漂移」「氮氣」「倒車」「復位」。
 //       R 手動復位（回到賽道中線朝正前方，帶 1.2 秒懲罰）。
 function isTypingTarget(el) {
@@ -133,8 +133,8 @@ export class Controls {
     if (isTypingTarget(document.activeElement)) return emptyInput();
     const k = this.keys, t = this.touch;
     const inp = emptyInput();
-    inp.leftFoot = (k.has('KeyQ') || k.has('KeyZ') || t.leftFoot) ? 1 : 0;
-    inp.rightFoot = (k.has('KeyE') || k.has('KeyX') || k.has('KeyC') || t.rightFoot) ? 1 : 0;
+    inp.leftFoot = (k.has('KeyA') || t.leftFoot) ? 1 : 0;
+    inp.rightFoot = (k.has('KeyD') || t.rightFoot) ? 1 : 0;
     inp.brake = t.brake ? 1 : 0;
     inp.drift = (k.has('Space') || k.has('ShiftLeft') || k.has('ShiftRight') || t.drift) ? 1 : 0;
     inp.nitro = (k.has('KeyW') || k.has('ArrowUp') || k.has('KeyF') || t.nitro) ? 1 : 0;

@@ -461,8 +461,8 @@ $('pauseControls').innerHTML = isTouch
     <div class="key-item"><span class="key-cap">氮氣</span><span>甩尾集氣，集滿後使用</span></div>
   `
   : `
-    <div class="key-item"><span class="key-cap">Q / Z</span><span>左腳（左轉）</span></div>
-    <div class="key-item"><span class="key-cap">E / X</span><span>右腳（右轉）</span></div>
+    <div class="key-item"><span class="key-cap">A</span><span>左腳（左轉）</span></div>
+    <div class="key-item"><span class="key-cap">D</span><span>右腳（右轉）</span></div>
     <div class="key-item"><span class="key-cap">↓ / S</span><span>倒車（先煞車再倒退）</span></div>
     <div class="key-item"><span class="key-cap">R</span><span>手動復位（懲罰 1.2 秒）</span></div>
     <div class="key-item"><span class="key-cap">空白鍵</span><span>漂移甩尾</span></div>
@@ -3205,8 +3205,8 @@ function updatePushHint(world, p) {
   el.classList.toggle('hidden', !racing);
   if (!racing) return;
   const txt = p.stats?.autoThrottle
-    ? (isTouch ? '自動油門・按住左/右轉向' : '自動油門・按住 Q/Z 左轉・E/X 右轉')
-    : (isTouch ? '左右交替踩地直走' : 'Q 左腳・E 右腳 交替踩地');
+    ? (isTouch ? '自動油門・按住左/右轉向' : '自動油門・按住 A 左轉・D 右轉')
+    : (isTouch ? '左右交替踩地直走' : 'A 左腳・D 右腳 交替踩地');
   const html = `<span>${txt}</span><span class="feet"><i class="${p.pushL >= 0 ? 'on' : ''}">左</i><i class="${p.pushR >= 0 ? 'on' : ''}">右</i></span>`;
   if (html !== hintHtml) { hintHtml = html; el.innerHTML = html; }
 }
