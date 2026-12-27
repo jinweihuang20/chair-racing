@@ -5,8 +5,11 @@ import * as THREE from 'three';
 // 2. 主畫面畫完後，用正交貼圖四邊形把 RenderTarget 水平鏡像貼到 DOM 鏡框 #rearviewMirror 的玻璃範圍內。
 // 全程 WebGL2，不使用後製處理；關閉設定時完全不執行，零 GPU 成本。
 
-const RT_MAX_W = 384;
-const RT_MAX_H = 112;
+const IS_COARSE_PTR = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+const RT_MAX_W = IS_COARSE_PTR ? 224 : 288;
+const RT_MAX_H = IS_COARSE_PTR ? 66 : 84;
+const MIRROR_UPDATE_INTERVAL = IS_COARSE_PTR ? 3 : 2;
+const MIRROR_MAX_FAR = 135;
 
 const VERT = /* glsl */`
   varying vec2 vUv;
@@ -73,10 +76,20 @@ export class RearviewMirror {
     this._hidden = [];
     this._lastAspect = 0;
     this._rect = { x: 0, y: 0, w: 0, h: 0 };
+    this._glassEl = null;
+    this._lastFrameEl = null;
+    this._rectValid = false;
+    this._measureTick = 0;
+    this._onResize = () => { this._rectValid = false; };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this._onResize, { passive: true });
+      window.addEventListener('orientationchange', this._onResize, { passive: true });
+    }
   }
 
   setEnabled(on) {
     this.enabled = !!on;
+    this._rectValid = false;
     if (!this.enabled) this.hasImage = false;
   }
 
@@ -118,6 +131,12 @@ export class RearviewMirror {
     const fleet = raceRenderer.petFleet;
     const pf = fleet && fleet.map ? fleet.map.get(v.r.id) : null;
     if (pf) { hide(pf.group); if (pf.built) hide(pf.built.group); }
+    // 後視鏡不需要繪製透明粒子特效，省去大量 overdraw
+    if (raceRenderer.footPushFx) hide(raceRenderer.footPushFx.group);
+    if (raceRenderer.driftFx) hide(raceRenderer.driftFx.group);
+    if (raceRenderer.wallHitFx) hide(raceRenderer.wallHitFx.group);
+    if (raceRenderer.slipstreamFx) hide(raceRenderer.slipstreamFx.group);
+    if (raceRenderer.startBurstFx) hide(raceRenderer.startBurstFx.group);
     return v;
   }
 
@@ -148,21 +167,34 @@ export class RearviewMirror {
       cam.aspect = aspect;
       cam.updateProjectionMatrix();
     }
-    if (farHint && Math.abs(cam.far - farHint) > 1) { cam.far = farHint; cam.updateProjectionMatrix(); }
+    const wantFar = farHint ? Math.min(farHint, MIRROR_MAX_FAR) : MIRROR_MAX_FAR;
+    if (Math.abs(cam.far - wantFar) > 1) { cam.far = wantFar; cam.updateProjectionMatrix(); }
   }
 
   // 回傳鏡框玻璃在畫布上的 CSS 像素矩形（WebGL 座標，原點左下）
   measure(frameEl) {
-    const glass = frameEl.querySelector('.rv-glass') || frameEl;
+    if (this._lastFrameEl !== frameEl) {
+      this._lastFrameEl = frameEl;
+      this._glassEl = frameEl.querySelector('.rv-glass') || frameEl;
+      this._rectValid = false;
+    }
+    this._measureTick++;
+    if (this._rectValid && (this._measureTick % 60 !== 0)) {
+      return this._rect;
+    }
     const canvas = this.renderer.domElement;
     const cr = canvas.getBoundingClientRect();
-    const gr = glass.getBoundingClientRect();
-    if (gr.width < 4 || gr.height < 4 || cr.width < 4 || cr.height < 4) return null;
+    const gr = this._glassEl.getBoundingClientRect();
+    if (gr.width < 4 || gr.height < 4 || cr.width < 4 || cr.height < 4) {
+      this._rectValid = false;
+      return null;
+    }
     const r = this._rect;
     r.x = gr.left - cr.left;
     r.y = cr.bottom - gr.bottom;
     r.w = gr.width;
     r.h = gr.height;
+    this._rectValid = true;
     return r;
   }
 
@@ -178,7 +210,7 @@ export class RearviewMirror {
 
     const renderer = this.renderer;
     this.frame++;
-    if (!this.hasImage || this.frame % 2 === 0) {
+    if (!this.hasImage || this.frame % MIRROR_UPDATE_INTERVAL === 0) {
       this.placeCamera(v, raceRenderer.world && raceRenderer.world.track, aspect, raceRenderer.camera.far);
       this.hideForPass(raceRenderer);
       const prevTarget = renderer.getRenderTarget();

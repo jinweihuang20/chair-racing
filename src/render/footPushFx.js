@@ -13,9 +13,9 @@ const RING_POOL = 28;
 const DUST_POOL = 96;
 const SPARK_POOL = 48;
 
-const RING_LIFE = 0.38;
-const RING_R0 = 0.18;   // 起始半徑
-const RING_R1 = 0.62;   // 結束半徑
+const RING_LIFE = 0.15;
+const RING_R0 = 0.14;   // 起始半徑
+const RING_R1 = 0.28;   // 結束半徑（小幅張開即消散，避免像水面漣漪）
 const SPARK_SPEED = 9.5;
 
 const PALETTES = {
@@ -325,7 +325,7 @@ export class FootPushFx {
       it.life = 0;
       it.maxLife = RING_LIFE;
       it.grow = s;
-      it.peak = pal.ringOpacity * (isLocal ? 1 : 0.7);
+      it.peak = pal.ringOpacity * (isLocal ? 0.68 : 0.45);
       it.mat.color.setHex(pal.ring);
       it.mat.blending = pal.wet ? THREE.AdditiveBlending : THREE.NormalBlending;
       it.mat.opacity = it.peak;
@@ -353,7 +353,7 @@ export class FootPushFx {
       it.vz = dz * vmag;
       it.floorY = c.y;
       it.life = 0;
-      it.maxLife = (isLocal ? 0.42 : 0.34) + Math.random() * 0.16;
+      it.maxLife = (isLocal ? 0.24 : 0.20) + Math.random() * 0.10;
       it.size0 = (isLocal ? 0.24 : 0.16) * (0.85 + Math.random() * 0.3);
       it.size1 = it.size0 * (pal.wet ? 2.4 : 2.2) * k;
       it.peak = pal.dustOpacity * (isLocal ? 1 : 0.65) * (isBoost ? 1.15 : 1);
@@ -390,7 +390,7 @@ export class FootPushFx {
         it.vz = dz * vmag;
         it.floorY = c.y;
         it.life = 0;
-        it.maxLife = 0.22 + Math.random() * 0.12;
+        it.maxLife = 0.16 + Math.random() * 0.08;
         it.len = (isLocal ? 0.38 : 0.22) * (0.85 + Math.random() * 0.45) * boostK;
         it.mat.color.setHex(i % 2 === 0 ? 0xffe066 : 0xff6b1a);
         it.baseOpacity = isLocal ? 1 : 0.75;
@@ -416,7 +416,7 @@ export class FootPushFx {
       const e = 1 - Math.pow(1 - u, 3); // ease-out：一開始快速張開
       const r = (RING_R0 + (RING_R1 - RING_R0) * e) * it.grow;
       it.mesh.scale.set(r, r * 1.25, 1);
-      it.mat.opacity = it.peak * (u < 0.15 ? 0.55 + 0.45 * (u / 0.15) : Math.pow(1 - (u - 0.15) / 0.85, 1.3));
+      it.mat.opacity = it.peak * Math.pow(1 - u, 1.8);
       ar++;
     }
     this.activeRings = ar;
