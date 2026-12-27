@@ -7,11 +7,12 @@
 // drift: 0 或 1
 // nitro: 0 或 1（氮氣；模擬只在按下的瞬間使用一瓶）
 // reverse: 0 或 1（倒車：前進中先煞車，停下後沿椅背反方向慢慢倒退；按住期間阿殘不自動推進）
+// reset: 0 或 1（手動復位；模擬只在按下的瞬間觸發一次帶懲罰的復位，一直按住不會重複）
 
 export const INPUT_VERSION = 3;
 
 export function emptyInput() {
-  return { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0, reverse: 0 };
+  return { leftFoot: 0, rightFoot: 0, brake: 0, drift: 0, nitro: 0, reverse: 0, reset: 0 };
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -26,16 +27,17 @@ export function sanitizeInput(inp) {
     drift: inp.drift ? 1 : 0,
     nitro: inp.nitro ? 1 : 0,
     reverse: inp.reverse ? 1 : 0,
+    reset: inp.reset ? 1 : 0,
   };
 }
 
 // 量化成小整數，便於網路封包：[flags, brake*255]
-// flags bit0 = leftFoot, bit1 = rightFoot, bit2 = drift, bit3 = nitro, bit4 = reverse
+// flags bit0 = leftFoot, bit1 = rightFoot, bit2 = drift, bit3 = nitro, bit4 = reverse, bit5 = reset
 export function encodeInput(inp) {
   const s = sanitizeInput(inp);
-  return [s.leftFoot | (s.rightFoot << 1) | (s.drift << 2) | (s.nitro << 3) | (s.reverse << 4), Math.round(s.brake * 255)];
+  return [s.leftFoot | (s.rightFoot << 1) | (s.drift << 2) | (s.nitro << 3) | (s.reverse << 4) | (s.reset << 5), Math.round(s.brake * 255)];
 }
 export function decodeInput(arr) {
   const f = arr[0] | 0;
-  return sanitizeInput({ leftFoot: f & 1, rightFoot: (f >> 1) & 1, drift: (f >> 2) & 1, nitro: (f >> 3) & 1, reverse: (f >> 4) & 1, brake: arr[1] / 255 });
+  return sanitizeInput({ leftFoot: f & 1, rightFoot: (f >> 1) & 1, drift: (f >> 2) & 1, nitro: (f >> 3) & 1, reverse: (f >> 4) & 1, reset: (f >> 5) & 1, brake: arr[1] / 255 });
 }

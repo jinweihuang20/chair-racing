@@ -2945,7 +2945,7 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
 /* 倒車鍵：次要位置，不影響左腳／右腳／煞車／漂移／氮氣 */
 #touch .reverse {
   width: 54px; height: 54px;
-  left: calc(50% - 27px);
+  left: calc(50% - 60px);
   bottom: calc(max(24px, env(safe-area-inset-bottom)) + 76px);
   border: 2px solid rgba(255, 196, 92, 0.62);
   background: radial-gradient(circle at 35% 30%, rgba(245, 166, 35, 0.42), rgba(72, 42, 8, 0.74));
@@ -2953,10 +2953,10 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
 }
 #touch .tbtn.reverse.active { background: #ffc45c; color: #2b1802; border-color: #fff; }
 @media (max-width: 760px) and (orientation: portrait) {
-  #touch .reverse { width: 50px; height: 50px; left: calc(50% - 25px); bottom: calc(max(20px, env(safe-area-inset-bottom)) + 72px); font-size: 12px; }
+  #touch .reverse { width: 50px; height: 50px; left: calc(50% - 56px); bottom: calc(max(20px, env(safe-area-inset-bottom)) + 72px); font-size: 12px; }
 }
 @media (max-width: 360px) {
-  #touch .reverse { width: 46px; height: 46px; left: calc(50% - 23px); bottom: calc(max(30px, env(safe-area-inset-bottom)) + 64px); }
+  #touch .reverse { width: 46px; height: 46px; left: calc(50% - 52px); bottom: calc(max(30px, env(safe-area-inset-bottom)) + 64px); }
 }
 
 /* 自動復位提示 */
@@ -2968,3 +2968,20 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
 }
 .reset-pill.warn { background: rgba(120, 72, 8, 0.9); border: 1px solid #ffc45c; color: #fff4dc; }
 .reset-pill.penalty { background: rgba(176, 32, 38, 0.92); border: 1px solid #ff9b9b; color: #fff; }
+
+/* 復位鍵：與倒車並排，用珊瑚紅區分，避免和琥珀色的倒車按錯 */
+#touch .reset {
+  width: 54px; height: 54px;
+  left: calc(50% + 6px);
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 76px);
+  border: 2px solid rgba(255, 122, 122, 0.66);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 99, 110, 0.44), rgba(84, 16, 26, 0.76));
+  font-size: 13px;
+}
+#touch .tbtn.reset.active { background: #ff7a7a; color: #2b0606; border-color: #fff; }
+@media (max-width: 760px) and (orientation: portrait) {
+  #touch .reset { width: 50px; height: 50px; left: calc(50% + 6px); bottom: calc(max(20px, env(safe-area-inset-bottom)) + 72px); font-size: 12px; }
+}
+@media (max-width: 360px) {
+  #touch .reset { width: 46px; height: 46px; left: calc(50% + 6px); bottom: calc(max(30px, env(safe-area-inset-bottom)) + 64px); }
+}

@@ -4,7 +4,8 @@ import { emptyInput } from '../sim/inputs.js';
 // 鍵盤：Q / Z = 左腳踩地（往左轉），E / X / C = 右腳踩地（往右轉）
 //       一下踩一次，左右交替踩大致直走並加速；重複同一隻腳就往那邊轉。
 //       ↓ / S 倒車（前進中先煞車，停下後慢慢倒退；倒退中可用左右腳轉向），空白鍵 / Shift 漂移，W / ↑ / F 氮氣加速。方向鍵與 A/D 不再轉向。
-// 觸控：左下「左腳」、右下「右腳」，另有「煞車」「漂移」「氮氣」「倒車」。
+// 觸控：左下「左腳」、右下「右腳」，另有「煞車」「漂移」「氮氣」「倒車」「復位」。
+//       R 手動復位（回到賽道中線朝正前方，帶 1.2 秒懲罰）。
 function isTypingTarget(el) {
   if (!el) return false;
   const tag = el.tagName;
@@ -14,7 +15,7 @@ function isTypingTarget(el) {
 export class Controls {
   constructor(touchRoot) {
     this.keys = new Set();
-    this.touch = { leftFoot: false, rightFoot: false, brake: false, drift: false, nitro: false, reverse: false };
+    this.touch = { leftFoot: false, rightFoot: false, brake: false, drift: false, nitro: false, reverse: false, reset: false };
     this.touchRoot = touchRoot;
     this.enabled = true;
     this.onAnyKey = null;
@@ -41,7 +42,7 @@ export class Controls {
     // 手機橫向會在左右兩側各放一組「煞車／漂移」，直向則用 CSS 隱藏這組複製按鈕。
     this.ensureLandscapeDuplicates(root);
     // 同一個動作可能同時被多個按鈕／手指按住：只要還有任何一個指標按著，該動作就維持 true。
-    this.touchPointers = { leftFoot: new Set(), rightFoot: new Set(), brake: new Set(), drift: new Set(), nitro: new Set(), reverse: new Set() };
+    this.touchPointers = { leftFoot: new Set(), rightFoot: new Set(), brake: new Set(), drift: new Set(), nitro: new Set(), reverse: new Set(), reset: new Set() };
     const heldOn = new Map();      // el -> Set<pointerId>
     const ptrOwner = new Map();    // pointerId -> { el, name }
 
@@ -138,6 +139,7 @@ export class Controls {
     inp.drift = (k.has('Space') || k.has('ShiftLeft') || k.has('ShiftRight') || t.drift) ? 1 : 0;
     inp.nitro = (k.has('KeyW') || k.has('ArrowUp') || k.has('KeyF') || t.nitro) ? 1 : 0;
     inp.reverse = (k.has('ArrowDown') || k.has('KeyS') || t.reverse) ? 1 : 0;
+    inp.reset = (k.has('KeyR') || t.reset) ? 1 : 0;
     return inp;
   }
 }

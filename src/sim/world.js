@@ -224,7 +224,7 @@ export class RaceWorld {
       aiLatAccel: 20 + this.rng() * 4, stuckTime: 0, wrongWay: false,
       // 倒車與自動復位：stuckTimer 卡住／逆向累計秒數、resetPenaltyTimer 復位後鎖定剩餘秒數、
       // justResetTimer 復位提示剩餘秒數、resetCount 本場自動復位次數
-      stuckTimer: 0, resetPenaltyTimer: 0, justResetTimer: 0, resetCount: 0, reversing: 0,
+      stuckTimer: 0, resetPenaltyTimer: 0, justResetTimer: 0, resetCount: 0, reversing: 0, prevReset: 0,
     };
   }
 
@@ -277,6 +277,8 @@ export class RaceWorld {
       r.input = sanitizeInput(inp);
       // 倒數期間椅子不會移動，但完美起步要看玩家實際的左右腳（含 GO 前的按下瞬間）
       if (!r.isAI) this.updatePerfectStart(r, locked ? sanitizeInput(inputsById[r.id]) : r.input, dt);
+      // 倒數期間輸入會被清空，另外記下實際是否按住復位，避免倒數時按住的復位在 GO 後被當成新的按下
+      if (locked && !r.isAI) r.countdownResetHeld = sanitizeInput(inputsById[r.id]).reset;
       this.integrate(r, dt);
       if (!r.isAI) this.updateNitroCharge(r, dt);
     }
@@ -913,6 +915,8 @@ export class RaceWorld {
   updateAutoReset(r, dt) {
     if ((r.justResetTimer || 0) > 0) r.justResetTimer = Math.max(0, r.justResetTimer - dt);
     if (this.phase !== 'racing' || r.finished) {
+      // 倒數或完賽期間按下的復位不算：記錄按住狀態，開跑後要放開再按才會觸發
+      r.prevReset = this.phase === 'countdown' ? (r.countdownResetHeld ? 1 : 0) : (r.input && r.input.reset ? 1 : 0);
       r.stuckTimer = 0;
       if ((r.resetPenaltyTimer || 0) > 0) r.resetPenaltyTimer = 0;
       return;
@@ -921,6 +925,8 @@ export class RaceWorld {
       r.resetPenaltyTimer = Math.max(0, r.resetPenaltyTimer - dt);
       this.holdResetPenalty(r);
       r.stuckTimer = 0;
+      // 懲罰期間按下的復位忽略，且不會在懲罰結束後補觸發
+      r.prevReset = r.input && r.input.reset ? 1 : 0;
       return;
     }
     const t = this.track;
@@ -938,6 +944,14 @@ export class RaceWorld {
       r.stuckTimer = (r.stuckTimer || 0) + dt;
     } else if (vFwd >= 1.5 && cosA > 0.2) {
       r.stuckTimer = Math.max(0, (r.stuckTimer || 0) - dt * 2.5);
+    }
+    // 手動復位：只在按下的瞬間觸發一次，懲罰期間、倒數或完賽時忽略；一直按住不會重複觸發
+    const resetHeld = inp.reset ? 1 : 0;
+    const resetPressed = resetHeld && !r.prevReset;
+    r.prevReset = resetHeld;
+    if (resetPressed && !r.isAI) {
+      this.applyAutoReset(r);
+      return;
     }
     let threshold = r.isAI ? RESET.aiStuckTime : RESET.stuckTime;
     if (cleanReverse) threshold = Math.max(threshold, RESET.reverseGraceTime);
@@ -1148,6 +1162,7 @@ export class RaceWorld {
         r.perfectLaunchPending ? 1 : 0,
         // 倒車與自動復位（向下相容擴充欄位 72..76，客戶端預測重播需要）
         r3(r.stuckTimer), r3(r.resetPenaltyTimer), r3(r.justResetTimer), r.resetCount || 0, r.input.reverse ? 1 : 0,
+        r.prevReset ? 1 : 0, r.input.reset ? 1 : 0,
       ]),
     };
   }
@@ -1206,6 +1221,10 @@ export class RaceWorld {
       r.justResetTimer = a[74] || 0;
       r.resetCount = a[75] || 0;
       r.input = { ...r.input, reverse: a[76] ? 1 : 0 };
+    }
+    if (a.length > 77) {
+      r.prevReset = a[77] ? 1 : 0;
+      r.input = { ...r.input, reset: a[78] ? 1 : 0 };
     }
   }
 

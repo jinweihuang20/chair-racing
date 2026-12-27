@@ -284,6 +284,7 @@ app.innerHTML = `
     <div class="tbtn drift" data-touch="drift">${ICONS.drift}<span>漂移</span></div>
     <div class="tbtn nitro" data-touch="nitro"><span>氮氣</span><small id="nitroTouchCount">0</small></div>
     <div class="tbtn reverse" data-touch="reverse"><span>倒車</span></div>
+    <div class="tbtn reset" data-touch="reset"><span>復位</span></div>
   </div>
 
   <div id="pause" class="screen hidden">
@@ -414,7 +415,7 @@ function updateResetPill(p) {
   let text = '', mode = '';
   if (active && (p.resetPenaltyTimer || 0) > 0) {
     mode = 'penalty';
-    text = `自動復位懲罰 ${Math.max(0, p.resetPenaltyTimer).toFixed(1)}s`;
+    text = `復位懲罰 ${Math.max(0, p.resetPenaltyTimer).toFixed(1)}s`;
   } else if (active && (p.stuckTimer || 0) > 1.2) {
     const ai = !!p.isAI;
     let threshold = ai ? 3.5 : 2.8;
@@ -441,12 +442,14 @@ $('pauseControls').innerHTML = isTouch
     <div class="key-item"><span class="key-cap">交替</span><span>直線加速衝刺</span></div>
     <div class="key-item"><span class="key-cap">煞車 / 漂移</span><span>減速與甩尾</span></div>
     <div class="key-item"><span class="key-cap">倒車</span><span>停下後慢慢倒退，左右腳可轉向</span></div>
+    <div class="key-item"><span class="key-cap">復位</span><span>回到賽道中線，懲罰 1.2 秒</span></div>
     <div class="key-item"><span class="key-cap">氮氣</span><span>甩尾集氣，集滿後使用</span></div>
   `
   : `
     <div class="key-item"><span class="key-cap">Q / Z</span><span>左腳（左轉）</span></div>
     <div class="key-item"><span class="key-cap">E / X</span><span>右腳（右轉）</span></div>
     <div class="key-item"><span class="key-cap">↓ / S</span><span>倒車（先煞車再倒退）</span></div>
+    <div class="key-item"><span class="key-cap">R</span><span>手動復位（懲罰 1.2 秒）</span></div>
     <div class="key-item"><span class="key-cap">空白鍵</span><span>漂移甩尾</span></div>
     <div class="key-item"><span class="key-cap">W / ↑ / F</span><span>氮氣加速</span></div>
   `;

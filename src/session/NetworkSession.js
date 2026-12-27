@@ -46,6 +46,7 @@ function encodeInput(inp) {
     inp.drift ? 1 : 0,
     inp.nitro ? 1 : 0,
     inp.reverse ? 1 : 0,
+    inp.reset ? 1 : 0,
   ];
 }
 
