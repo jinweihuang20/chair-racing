@@ -3562,6 +3562,7 @@ function showResults(world) {
   const p = world.racers.find((r) => r.id === activeLocalPlayerId) || world.racers[0];
   const isDailyResults = isDailyChallenge && !isMultiplayerRace && !!activeDailyChallenge;
   const isElimResults = !!world.isElimination && !isMultiplayerRace;
+  const completed = !!p.finished && p.finishTime > 0;
   if (isElimResults) {
     $('resultsTitle').textContent = p.position === 1 ? '生存冠軍！' : `第 ${p.position} 名 遭到淘汰`;
   } else if (isDailyResults) {
@@ -3580,7 +3581,6 @@ function showResults(world) {
   const open = isOpenTrack(trackKey);
   const laps = open ? 1 : world.laps;
   const lapsKey = String(laps);
-  const completed = !!p.finished && p.finishTime > 0;
 
   const entry = (save.best[recKey] && typeof save.best[recKey] === 'object') ? save.best[recKey] : { lap: null, finish: {} };
   if (!entry.finish || typeof entry.finish !== 'object') entry.finish = {};
