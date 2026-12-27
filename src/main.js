@@ -154,7 +154,7 @@ app.innerHTML = `
           <button class="btn daily-mode-cta" id="btnDailyMode" type="button">${ICONS.calendar}<span>每日挑戰</span></button>
           <button class="btn elim-mode-cta" id="btnElimMode" type="button">${ICONS.elim}<span>淘汰生存賽</span></button>
           <button class="btn ghost-mode-cta" id="btnGhostMode" type="button">${ICONS.ghost}<span>紀錄挑戰</span></button>
-          <button class="btn mp-cta hidden" id="btnMpOpen" type="button" hidden>${ICONS.users}<span>多人連線</span></button>
+          <button class="btn mp-cta is-soon" id="btnMpOpen" type="button" disabled aria-disabled="true">${ICONS.users}<span>多人連線</span><span class="mp-soon-tag">即將開放</span></button>
           <button class="btn garage-cta" id="btnGarage" type="button">${ICONS.gear}<span>椅子與改裝</span></button>
         </div>
       </div>
@@ -3081,7 +3081,7 @@ if ($('dailyModal')) $('dailyModal').onclick = (e) => { if (e.target.id === 'dai
 $('btnTrackBack').onclick = closeTrackSelect;
 $('btnTrackStart').onclick = () => startRace({ ghostChallenge: trackSelectMode === 'ghost', elimination: trackSelectMode === 'elim' });
 $('btnTrackRecords').onclick = () => openRecordsModal(save.trackId, localDirection());
-$('btnMpOpen').onclick = () => mpUI.requirePlayerId(() => goMpHub());
+$('btnMpOpen').onclick = () => { if ($('btnMpOpen').disabled) return; mpUI.requirePlayerId(() => goMpHub()); };
 $('btnMpHubBack').onclick = goMenu;
 $('btnGarage').onclick = () => { garageReturnTo = 'menu'; goGarage(); };
 // 合併後的玩家名牌：點擊開啟遊戲 ID 設定（改裝請用「椅子與改裝」）
