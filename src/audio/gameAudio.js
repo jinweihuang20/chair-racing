@@ -451,10 +451,7 @@ export function createGameAudio() {
     prevPerfect = perfect;
   }
 
-  // 音效合成（離線渲染 11 段聲音）與外部音效下載不擋首次載入：等瀏覽器空閒時再準備。
-  // 若在準備完成前就開始比賽，播放時 buffers 尚未就緒只是暫時沒有聲音，不會出錯。
-  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => prepare(), { timeout: 3000 });
-  else setTimeout(() => prepare(), 1200);
+  prepare();
 
   // 設定音效音量（0～1），平滑過渡。分頁隱藏時是暫停整個 AudioContext，回來後仍維持使用者設定的音量。
   function setVolume(v) {

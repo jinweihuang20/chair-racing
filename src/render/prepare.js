@@ -23,7 +23,7 @@ function collectTextures(scene, out) {
 }
 
 export async function prepareSceneForRender(renderer, scene, camera, { offscreen = null, skipRender = false } = {}) {
-  await waitForTextures(scene);
+  await waitForTextures();
 
   // 暫時顯示所有物件（例如比賽中離鏡頭太近而被隱藏的對手），確保它們的資料也先準備好
   const hidden = [];
@@ -52,7 +52,7 @@ export async function prepareSceneForRender(renderer, scene, camera, { offscreen
     } else {
       renderer.render(scene, camera);
     }
-    await waitForTextures(scene);
+    await waitForTextures();
   } finally {
     for (const o of hidden) o.visible = false;
     for (const o of culled) o.frustumCulled = true;

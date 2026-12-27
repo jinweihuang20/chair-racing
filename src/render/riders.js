@@ -25,54 +25,6 @@ const masks = [];
 const gearMasks = [];
 let counter = 0;
 
-function prepareRiderRoot(root) {
-  root.traverse((o) => {
-    if (!o.isMesh) return;
-    o.castShadow = true;
-    o.receiveShadow = true;
-    for (const m of [].concat(o.material)) {
-      m.roughness = /head/.test(m.name) ? 0.62 : 0.85;
-      m.metalness = 0;
-      m.envMapIntensity = 0.8;
-      if (/opacity/.test(m.name)) {
-        // 頭髮卡片：用 alpha test，避免透明排序問題
-        m.transparent = false;
-        m.alphaTest = 0.45;
-        m.depthWrite = true;
-        m.side = THREE.DoubleSide;
-        m.roughness = 0.7;
-      }
-      if (m.normalMap) m.normalScale.set(0.8, 0.8);
-    }
-  });
-}
-
-let fwdPromise = null;
-// 正向坐姿（椅背在後）模型：主畫面預設不需要，改在主畫面出現後於背景下載；
-// 進入比賽或在車庫切換成正向坐姿前會等待它完成。失敗時下次呼叫會重試。
-export function preloadForwardRiders() {
-  if (fwdPromise) return fwdPromise;
-  const loader = new GLTFLoader();
-  fwdPromise = Promise.all(VARIANTS.map(async (v, i) => {
-    if (loadedFwd[i]) return;
-    try {
-      const gf = await loader.loadAsync(base + v.file.replace('.glb', '_fwd.glb'));
-      prepareRiderRoot(gf.scene);
-      loadedFwd[i] = gf.scene;
-    } catch (e) {
-      console.warn('正向騎士模型載入失敗', v.file, e);
-    }
-  })).then(() => {
-    if (VARIANTS.some((_, i) => !loadedFwd[i])) fwdPromise = null;
-  });
-  return fwdPromise;
-}
-
-export function forwardRidersReady() {
-  return VARIANTS.every((_, i) => !!loadedFwd[i]);
-}
-
-// 主畫面只需要一般坐姿模型與遮罩；正向坐姿模型（約 5.5 MB）延後到背景載入
 export async function preloadRiders(onProgress) {
   const loader = new GLTFLoader();
   // 上衣遮罩、褲鞋遮罩與模型同時下載，不再等模型下載完才開始下載遮罩
@@ -83,8 +35,53 @@ export async function preloadRiders(onProgress) {
   await Promise.all(VARIANTS.map(async (v, i) => {
     try {
       const gltf = await loader.loadAsync(base + v.file);
-      prepareRiderRoot(gltf.scene);
-      loaded[i] = gltf.scene;
+      const root = gltf.scene;
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+        const mats = [].concat(o.material);
+        for (const m of mats) {
+          m.roughness = /head/.test(m.name) ? 0.62 : 0.85;
+          m.metalness = 0;
+          m.envMapIntensity = 0.8;
+          if (/opacity/.test(m.name)) {
+            // 頭髮卡片：用 alpha test，避免透明排序問題
+            m.transparent = false;
+            m.alphaTest = 0.45;
+            m.depthWrite = true;
+            m.side = THREE.DoubleSide;
+            m.roughness = 0.7;
+          }
+          if (m.normalMap) m.normalScale.set(0.8, 0.8);
+        }
+      });
+      loaded[i] = root;
+      try {
+        const gf = await loader.loadAsync(base + v.file.replace('.glb', '_fwd.glb'));
+        const rf = gf.scene;
+        rf.traverse((o) => {
+          if (!o.isMesh) return;
+          o.castShadow = true;
+          o.receiveShadow = true;
+          for (const m of [].concat(o.material)) {
+            m.roughness = /head/.test(m.name) ? 0.62 : 0.85;
+            m.metalness = 0;
+            m.envMapIntensity = 0.8;
+            if (/opacity/.test(m.name)) {
+              m.transparent = false;
+              m.alphaTest = 0.45;
+              m.depthWrite = true;
+              m.side = THREE.DoubleSide;
+              m.roughness = 0.7;
+            }
+            if (m.normalMap) m.normalScale.set(0.8, 0.8);
+          }
+        });
+        loadedFwd[i] = rf;
+      } catch (e) {
+        console.warn('正向騎士模型載入失敗', v.file, e);
+      }
       const [sm, gm] = await Promise.all([maskPromises[i], gearPromises[i]]);
       masks[i] = sm;
       gearMasks[i] = gm;

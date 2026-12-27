@@ -15,12 +15,12 @@ import {
 } from './sim/chairs.js';
 import { createSession } from './session/index.js';
 import { Controls } from './input/controls.js';
-// RaceRenderer（含各賽道場景、特效、幽靈車渲染）改為動態載入：主畫面出現後於背景下載，進入比賽前確保完成
+import { RaceRenderer } from './render/raceRenderer.js';
 import { StudioShowroom } from './render/studioShowroom.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { ShowroomPet } from './render/petFollower.js';
 import { getPetMilestone, checkPetMilestoneUnlocks, isPetUnlocked, UNLOCKABLE_PETS } from './sim/pets.js';
-import { preloadRiders, preloadForwardRiders, forwardRidersReady } from './render/riders.js';
+import { preloadRiders } from './render/riders.js';
 import { prepareSceneForRender } from './render/prepare.js';
 import { preloadAllAssets, ALL_TRACK_IDS } from './render/assets.js';
 import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
@@ -492,58 +492,7 @@ async function ensureRendererReady() {
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
-// 比賽渲染器的延遲載入：主畫面（攝影棚展示）只會讀取下列屬性，先用空殼代替，真正的 RaceRenderer 在背景下載完成後換上。
-let raceRenderer = {
-  __stub: true,
-  views: [],
-  envGroup: null,
-  sun: null,
-  cfg: null,
-  speedFxEl: null,
-  envTrackId: null,
-  envStats: null,
-  blurActive: 0,
-  ghostRenderer: null,
-  baseFov: 62,
-  portrait: false,
-  cameraDist: undefined,
-  updateAtmosphereAndCull() {},
-  clearGhosts() {},
-  setGhosts() {},
-  clear() {},
-  parkEnv() {},
-  restoreEnv() { return false; },
-  hasEnv() { return false; },
-  cachedEnvIds() { return []; },
-  setCameraDist(v) { this.cameraDist = v; },
-};
-let raceRendererPromise = null;
-function ensureRaceRenderer() {
-  if (!raceRenderer.__stub) return Promise.resolve(raceRenderer);
-  if (!raceRendererPromise) {
-    raceRendererPromise = import('./render/raceRenderer.js').then(({ RaceRenderer }) => {
-      const stub = raceRenderer;
-      const real = new RaceRenderer(renderer, scene, camera);
-      real.baseFov = stub.baseFov;
-      real.portrait = stub.portrait;
-      if (stub.cameraDist !== undefined) real.setCameraDist(stub.cameraDist);
-      raceRenderer = real;
-      return real;
-    }).catch((e) => {
-      raceRendererPromise = null;
-      throw e;
-    });
-  }
-  return raceRendererPromise;
-}
-// 進入比賽／需要賽道場景前，確保比賽渲染器與正向坐姿騎士模型都已載入
-async function ensureRaceAssets() {
-  await Promise.all([ensureRaceRenderer(), preloadForwardRiders()]);
-}
-function scheduleIdle(fn, timeout = 2000) {
-  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fn, { timeout });
-  else setTimeout(fn, 300);
-}
+const raceRenderer = new RaceRenderer(renderer, scene, camera);
 const studio = new StudioShowroom(scene, renderer, camera);
 const showroomPet = new ShowroomPet(scene);
 let studioEnvRT = null;
@@ -2283,15 +2232,6 @@ function onCustomChanged(resetPose = false) {
 function rebuildShowChair() {
   if (showChair) { scene.remove(showChair); disposeObject(showChair); }
   const ec = effectiveCustom();
-  if (ec && ec.backrestFront === false && !forwardRidersReady()) {
-    // 正向坐姿模型尚未下載完成：先用一般坐姿顯示，下載完成後若仍是正向坐姿再重建
-    preloadForwardRiders().then(() => {
-      if (forwardRidersReady() && showChair && (state === 'menu' || state === 'garage' || state === 'mpHub')) {
-        rebuildShowChair();
-        poseShowScene();
-      }
-    });
-  }
   showChair = buildChair(ec);
   scene.add(showChair);
   placeShowChair();
@@ -2392,7 +2332,7 @@ async function bgPrepareTrack(trackId, track) {
   showTrack = track;
   placeShowChair();
   poseShowScene();
-  await waitForTextures(scene);
+  await waitForTextures();
   if (fgBusy()) return false;
   await later();
   if (fgBusy()) return false;
@@ -2729,8 +2669,6 @@ async function goMpHub() {
 
 async function goMpLobby(room) {
   if (!room) return;
-  // 等候室排隊展示可能包含正向坐姿的椅子
-  try { await preloadForwardRiders(); } catch (e) { /* 忽略 */ }
   mpUI.exitHub();
   previewLock = null;
   manualOrbitActive = false;
@@ -2791,7 +2729,6 @@ async function startMultiplayerRace(msg) {
   foregroundTrack = config.trackId;
   const targetEid = envIdFor(config.trackId, config.direction);
   beginRaceEntry('mp');
-  try { await ensureRaceAssets(); } catch (e) { console.warn('比賽渲染資源載入失敗', e); }
   const entry = raceEntry;
   mpGateRaceActive = true;
   if (msg.gate) mpGate = { ...msg.gate, recvAt: performance.now() };
@@ -2984,7 +2921,6 @@ async function startRace({ ghostChallenge = false, dailyChallenge = null, elimin
   const entry = raceEntry;
   const token = loadingToken;
   await paintLoadingScreen();
-  try { await ensureRaceAssets(); } catch (e) { console.warn('比賽渲染資源載入失敗', e); }
   try { await withEnvLock(() => startRaceLocked(token, { entry, ghostChallenge: isGhostChallenge, dailyChallenge: daily, elimination: isEliminationRace })); }
   catch (e) { console.warn(e); preparing = false; if (raceEntry === entry) cancelRaceEntry(); }
   finally { foregroundWaiting--; }
@@ -4107,13 +4043,12 @@ function buildPreloadEnvList(initialEid) {
       doneRiders = (done / Math.max(1, total)) * W_RIDERS;
       pushProgress(`下載騎士模型與動作… (${done}/${total})`);
     });
-    // 主畫面是輕量的極簡攝影棚，只需要騎士模型、遮罩與椅子皮革貼圖（建立展示椅時就會開始下載，finishShowScreen 會等貼圖完成）。
-    // 各賽道的 HDR 與材質貼圖（約十餘 MB）不再擋住主畫面，改在主畫面出現後於背景下載。
-    const assetsReadyP = Promise.resolve().then(() => { doneAssets = W_ASSETS; });
-    // 存檔中的椅子是正向坐姿（椅背在後）時，主畫面展示就需要正向騎士模型
-    const fwdReadyP = (save.custom && save.custom.backrestFront === false) ? preloadForwardRiders() : Promise.resolve();
+    const assetsReadyP = preloadAllAssets((done, total, label) => {
+      doneAssets = (done / Math.max(1, total)) * W_ASSETS;
+      pushProgress(`${label} (${done}/${total})`);
+    });
 
-    await Promise.all([rendererReadyP, ridersReadyP, assetsReadyP, fwdReadyP]);
+    await Promise.all([rendererReadyP, ridersReadyP, assetsReadyP]);
     doneSys = W_SYS;
     doneRiders = W_RIDERS;
     doneAssets = W_ASSETS;
@@ -4141,15 +4076,6 @@ function buildPreloadEnvList(initialEid) {
     mpUI.requirePlayerId(() => goMpHub());
   }
   syncGhostToggleButtons();
-
-  // 主畫面出現後，背景依序準備：比賽渲染器程式碼 → 正向坐姿騎士模型 → 全部賽道的 HDR 與貼圖
-  scheduleIdle(() => {
-    ensureRaceRenderer().catch((e) => console.warn('比賽渲染器背景載入失敗', e))
-      .then(() => preloadForwardRiders())
-      .then(() => preloadAllAssets(undefined, { concurrency: 4 }))
-      .catch((e) => console.warn('背景預載資源失敗', e));
-  });
-
   window.__chairRacing = {
     get state() { return state; },
     get world() { return session ? session.world : null; },
