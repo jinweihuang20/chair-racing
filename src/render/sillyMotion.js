@@ -33,7 +33,7 @@ export function newSillyState() {
     inited: false,
     prevHit: 0, prevCol: 0, prevSpeed: 0,
     impactT: 99, impactK: 0, impactSide: 1,
-    nitro: 0, drift: 0, cruise: 0,
+    nitro: 0, drift: 0, cruise: 0, driftTilt: 0,
   };
 }
 
@@ -118,13 +118,18 @@ export function applySillyMotion(model, st, s, dt) {
   const drift = st.drift;
   const cruise = st.cruise;
   const push = clamp(s.push || 0, 0, 1);
-  const dirAmt = Math.min(1, Math.abs(lean) / 0.12 + 0.35);
-  const outSign = lean >= 0 ? -1 : 1; // 既有側傾寫法 rotation.z = -lean * k，沿用同方向
+  // 飄移側傾方向只看不含晃動的側傾，並平滑通過 0，避免左右瞬間翻面
+  const steerLean = s.baseLean !== undefined ? s.baseLean : lean;
+  const tiltWant = -clamp(steerLean / 0.1, -1, 1) * drift; // 既有側傾寫法 rotation.z = -lean * k，沿用同方向
+  st.driftTilt += (tiltWant - st.driftTilt) * (1 - Math.exp(-dt * 6));
+  const tilt = st.driftTilt;
 
   // ---- 整張椅子（含輪子與騎士）----
   // 側傾：把既有的上半部側傾搬過來，飄移時再加大，撞擊後左右搖晃，氮氣時輕微發抖
   let roll = sway.rotation.z;
-  roll += outSign * SILLY.driftRoll * drift * dirAmt;
+  // 飄移時的彈簧晃動原本只動椅面，搬到整張椅子後會顯得亂晃，飄移中大幅減弱
+  if (s.wobbleRoll) roll -= s.wobbleRoll * 0.8 * drift;
+  roll += SILLY.driftRoll * tilt;
   roll += st.impactSide * SILLY.impactRoll * imp * Math.cos(tImp * 15);
   roll += nitro * Math.sin(time * 43 + seed) * 0.018;
   roll = clamp(roll, -SILLY.maxRoll, SILLY.maxRoll);
@@ -142,7 +147,7 @@ export function applySillyMotion(model, st, s, dt) {
   }
 
   // 彈跳：巡航時隨踩地輕輕彈起，氮氣時上下抖
-  const hop = cruise * push * SILLY.cruiseBounce * (0.55 + 0.45 * Math.sin(time * 12 + seed))
+  const hop = cruise * (1 - 0.7 * drift) * push * SILLY.cruiseBounce * (0.55 + 0.45 * Math.sin(time * 12 + seed))
     + nitro * 0.012 * (0.5 + 0.5 * Math.sin(time * 47 + seed));
 
   // 壓扁／拉長：撞擊壓扁變寬，回彈時稍微拉高，氮氣沿前後拉長
@@ -153,17 +158,24 @@ export function applySillyMotion(model, st, s, dt) {
   grp.scale.set(1 + sq * 0.55 - str * 0.3, 1 - sq, 1 + sq * 0.55 + str);
   grp.position.set(0, hop, 0);
 
-  // 以最低的輪子接觸點為支點：讓它留在原本的地面位置（加上彈跳高度），另一側輪子翹起
+  // 以貼地的輪子為支點：讓最低點留在地面（加上彈跳高度），另一側輪子翹起。
+  // 水平位移用各輪子的加權平均，換支點時不會突然跳位
   grp.updateMatrix();
   const pts = contacts(ud);
-  let lowX = 0, lowZ = 0, lowY = Infinity, origX = 0, origZ = 0;
+  let lowY = Infinity;
   for (const c of pts) {
     _p.copy(c).applyMatrix4(grp.matrix);
-    if (_p.y < lowY) { lowY = _p.y; lowX = _p.x; lowZ = _p.z; origX = c.x; origZ = c.z; }
+    if (_p.y < lowY) lowY = _p.y;
   }
-  if (lowY < Infinity) {
-    grp.position.x += origX - lowX;
-    grp.position.z += origZ - lowZ;
+  let wSum = 0, dx = 0, dz = 0;
+  for (const c of pts) {
+    _p.copy(c).applyMatrix4(grp.matrix);
+    const w = Math.exp(-(_p.y - lowY) / 0.04);
+    wSum += w; dx += w * (c.x - _p.x); dz += w * (c.z - _p.z);
+  }
+  if (wSum > 0) {
+    grp.position.x += dx / wSum;
+    grp.position.z += dz / wSum;
     grp.position.y += hop - lowY;
   }
 
@@ -186,7 +198,7 @@ export function applySillyMotion(model, st, s, dt) {
     // 氮氣：縮小原本繞臀部的後仰，避免上身穿過椅背
     np.rotation.x *= 1 - (1 - SILLY.nitroRiderKeep) * nitro;
     // 飄移：繞臀部往彎外傾一點點
-    np.rotation.z = outSign * SILLY.driftRider * drift * dirAmt;
+    np.rotation.z = SILLY.driftRider * tilt;
     // 撞擊：繞臀部輕輕往前點一下（椅背在前方時改為往後，不會撞進椅背）
     // 椅背永遠在模型 -Z，正角度讓頭往 +Z（離開椅背）倒
     np.rotation.x += 0.07 * Math.max(0, imp);

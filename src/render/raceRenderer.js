@@ -638,6 +638,8 @@ export class RaceRenderer {
             nitro: ((r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0.55) ? 1 : 0,
             driftAmount: r.driftAmount || 0,
             lean: lean + wobble,
+            baseLean: lean,
+            wobbleRoll: -wobble * swayK,
             speed,
             push: v.pushVis ? Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) : 0,
             backFront,
