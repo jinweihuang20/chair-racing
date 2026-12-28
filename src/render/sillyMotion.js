@@ -1,29 +1,31 @@
 // 誇張卡通反應（純視覺，不影響模擬、物理與操作）。
-// 依現有狀態驅動角色與椅子的誇張動作：
-//   1. 撞牆／撞車：r.hitWall、r.collisionImpulse 變大＝新的一次撞擊。騎士往行進方向撲出去再彈回，
-//      椅子被壓扁後回彈、左右搖晃並扭一下，最後回到原狀。
-//   2. 氮氣：騎士更用力往椅背甩（加大既有的氮氣後仰），身體發抖；椅子沿行進方向拉長、上下抖動。
-//   3. 飄移／急彎：椅子往彎外側傾（像翹起一側輪子），騎士往外探得更誇張。
-//   4. 巡航：踩地時椅子跟著彈跳，身體左右輕晃。
-// 騎士模型沒有骨架，只有腳部形態鍵，所以手臂無法單獨揮舞；改用整個身體的甩動、抖動與扭轉表現。
-// 所有位移都只加在 sway（椅面以上）與騎士身上，輪子保持貼地；角度都有上限，避免擋住賽道視線。
+// 大動作一律讓「整張椅子＋騎士」當成一個整體：傾斜、搖晃、彈跳、壓扁／拉長都套在 lean 群組
+// （包含椅腳與輪子），並以地面接觸點為支點，所以椅子不會在氣壓棒處折斷。
+//   1. 撞牆／撞車：整張椅子往前一頓、壓扁、左右搖晃，並短暫原地轉一下再很快回到原本朝向。
+//   2. 氮氣：整張椅子往後仰並發抖，騎士留在座位上（原本的氮氣後仰縮小，避免穿過椅背）。
+//   3. 飄移／急彎：整張椅子翹起一側輪子往彎外側傾。
+//   4. 巡航：踩地時整張椅子輕輕彈跳。
+// 騎士本身只保留很小的附加動作，而且只繞臀部（nitroPivot，椅面高度）旋轉，不會離開椅面或穿過椅背。
+// 既有的上半部側傾（sway，只轉椅面以上）會被搬到整張椅子上，椅面與椅腳保持一直線。
+
+import * as THREE from 'three';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export const SILLY = {
-  impactDur: 0.95,      // 撞擊反應總長（秒）
-  lurchAngle: 0.72,      // 騎士往前撲的最大角度（弧度，約 29 度）
-  squash: 0.24,         // 撞擊壓扁量
-  impactRoll: 0.16,     // 撞擊後左右搖晃
-  impactTwist: 0.2,     // 撞擊後椅面扭動
-  nitroExtra: 0.2,      // 氮氣時額外後仰（加上原本 0.28，共約 27 度）
-  nitroStretch: 0.07,   // 氮氣時椅子拉長
-  driftRoll: 0.2,       // 飄移時椅子額外側傾（弧度）
-  driftRider: 0.26,     // 飄移時騎士額外往外探
-  maxChairRoll: 0.36,   // 椅子側傾上限（約 21 度）
-  maxRiderRoll: 0.55,   // 騎士側傾上限（約 31 度）
-  cruiseBounce: 0.045,  // 巡航彈跳高度（公尺）
-  cruiseSway: 0.07,    // 巡航身體左右晃
+  impactDur: 0.9,       // 撞擊反應總長（秒）
+  impactPitch: 0.36,    // 撞擊時整張椅子往前頓的角度（弧度）
+  squash: 0.26,          // 撞擊壓扁量
+  impactRoll: 0.26,      // 撞擊後左右搖晃
+  impactSpin: 0.62,     // 撞擊後整張椅子短暫轉一下（弧度，約 24 度）
+  nitroPitch: 0.30,     // 氮氣時整張椅子往後仰（弧度，約 14 度）
+  nitroRiderKeep: 0.3,  // 氮氣時保留多少原本的騎士後仰（其餘改由整張椅子後仰）
+  nitroStretch: 0.05,   // 氮氣時沿行進方向拉長
+  driftRoll: 0.30,      // 飄移時整張椅子額外側傾（弧度）
+  driftRider: 0.06,     // 飄移時騎士繞臀部往外傾一點點
+  maxRoll: 0.5,        // 整張椅子側傾上限（約 24 度）
+  maxPitch: 0.48,       // 整張椅子前後傾上限（約 21 度）
+  cruiseBounce: 0.09,   // 巡航踩地彈跳高度（公尺）
 };
 
 export function newSillyState() {
@@ -32,16 +34,28 @@ export function newSillyState() {
     prevHit: 0, prevCol: 0, prevSpeed: 0,
     impactT: 99, impactK: 0, impactSide: 1,
     nitro: 0, drift: 0, cruise: 0,
-    pushSeen: 0,
   };
 }
 
-// 撞擊包絡：0 → 1（約 0.08 秒）→ 帶一點回彈的衰減
+// 撞擊包絡：0 → 1（約 0.07 秒）→ 帶一點回彈的衰減
 function impactEnv(t) {
   if (t >= SILLY.impactDur) return 0;
-  const rise = clamp(t / 0.08, 0, 1);
   const fade = clamp((SILLY.impactDur - t) / 0.15, 0, 1);
-  return rise * fade * Math.exp(-t * 3.2) * Math.cos(t * 9.5);
+  return fade * Math.exp(-t * 3.0) * Math.cos(t * 9.0);
+}
+
+const _p = new THREE.Vector3();
+
+// 輪子接地面的接觸點（lean 群組座標）
+function contacts(ud) {
+  if (ud.sillyContacts) return ud.sillyContacts;
+  const pts = [];
+  for (const c of ud.casters || []) pts.push(new THREE.Vector3(c.position.x, 0, c.position.z));
+  if (!pts.length) {
+    for (const x of [-0.3, 0.3]) for (const z of [-0.3, 0.3]) pts.push(new THREE.Vector3(x, 0, z));
+  }
+  ud.sillyContacts = pts;
+  return pts;
 }
 
 /**
@@ -52,7 +66,7 @@ function impactEnv(t) {
  */
 export function applySillyMotion(model, st, s, dt) {
   const ud = model.userData;
-  if (!ud || !ud.sway) return;
+  if (!ud || !ud.sway || !ud.lean) return;
   dt = Math.max(0, Math.min(dt || 0, 0.1));
   const hit = s.hitWall || 0, col = s.collisionImpulse || 0;
   if (!st.inited) {
@@ -69,12 +83,13 @@ export function applySillyMotion(model, st, s, dt) {
     if (drop > 2.2 && dt > 0 && drop / Math.max(dt, 1 / 120) > 25) impulse = Math.max(impulse, drop * 1.2);
   }
   st.prevHit = hit; st.prevCol = col; st.prevSpeed = s.speed || 0;
+  const lean = s.lean || 0;
   if (impulse > 0) {
     const k = clamp(impulse / 5, 0.35, 1);
     if (st.impactT >= SILLY.impactDur || k >= st.impactK * 0.8) {
       st.impactT = 0;
       st.impactK = k;
-      st.impactSide = (s.lean || 0) >= 0 ? 1 : -1;
+      st.impactSide = lean >= 0 ? 1 : -1;
     }
   } else {
     st.impactT += dt;
@@ -94,81 +109,103 @@ export function applySillyMotion(model, st, s, dt) {
   const time = s.time || 0;
   const seed = s.seed || 0;
   const travel = s.backFront ? -1 : 1; // 模型座標中行進方向的 Z 正負
-  const swayK = ud.swayFactor ?? 1;
-  const flexK = swayK > 0 ? 0.55 + 0.45 * swayK : 0.35; // 摺疊椅骨架硬，動作縮小但仍看得出來
-  const lean = s.lean || 0;
+  const sway = ud.sway;
+  const grp = ud.lean;
 
   const imp = impactEnv(st.impactT) * st.impactK;
-  const impAbs = Math.abs(imp);
+  const tImp = st.impactT;
   const nitro = st.nitro;
   const drift = st.drift;
   const cruise = st.cruise;
   const push = clamp(s.push || 0, 0, 1);
+  const dirAmt = Math.min(1, Math.abs(lean) / 0.12 + 0.35);
+  const outSign = lean >= 0 ? -1 : 1; // 既有側傾寫法 rotation.z = -lean * k，沿用同方向
 
-  // ---- 椅子上半部 ----
-  const sway = ud.sway;
-  if (ud.swayBaseY === undefined) ud.swayBaseY = sway.position.y;
-  // 側傾：飄移／急彎往彎外（沿用既有 lean 的方向），加上撞擊後搖晃
-  let roll = sway.rotation.z * (1 + 0.35 * drift); // 既有側傾再依飄移程度放大
-  const leanSign = lean >= 0 ? -1 : 1; // 既有寫法 rotation.z = -lean * k
-  roll += leanSign * SILLY.driftRoll * drift * Math.min(1, Math.abs(lean) / 0.12 + 0.35) * flexK;
-  roll += st.impactSide * SILLY.impactRoll * imp * Math.cos(st.impactT * 16) * flexK;
-  roll += nitro * Math.sin(time * 43 + seed) * 0.012;
-  sway.rotation.z = clamp(roll, -SILLY.maxChairRoll, SILLY.maxChairRoll);
+  // ---- 整張椅子（含輪子與騎士）----
+  // 側傾：把既有的上半部側傾搬過來，飄移時再加大，撞擊後左右搖晃，氮氣時輕微發抖
+  let roll = sway.rotation.z;
+  roll += outSign * SILLY.driftRoll * drift * dirAmt;
+  roll += st.impactSide * SILLY.impactRoll * imp * Math.cos(tImp * 15);
+  roll += nitro * Math.sin(time * 43 + seed) * 0.018;
+  roll = clamp(roll, -SILLY.maxRoll, SILLY.maxRoll);
 
-  // 前後：撞擊時椅面往前栽一下，氮氣時往後仰一點並抖動，巡航時隨踩地點頭
+  // 前後：撞擊往行進方向頓一下，氮氣往後仰並發抖
   let pitch = sway.rotation.x;
-  pitch += travel * 0.14 * imp;
-  pitch += -travel * 0.05 * nitro + nitro * Math.sin(time * 51 + seed) * 0.014;
-  pitch += travel * push * 0.025 * cruise;
-  sway.rotation.x = pitch;
+  pitch += travel * SILLY.impactPitch * imp;
+  pitch += -travel * SILLY.nitroPitch * nitro + nitro * Math.sin(time * 51 + seed) * 0.022;
+  pitch = clamp(pitch, -SILLY.maxPitch, SILLY.maxPitch);
 
-  // 上下彈跳與壓扁：彈跳只往上，輪子不會離地以外的部分穿地
-  const bounce = cruise * (SILLY.cruiseBounce * (0.5 + 0.5 * Math.sin(time * 11 + seed)) + push * 0.022);
-  const nitroBob = nitro * (0.008 + 0.006 * Math.sin(time * 47 + seed));
-  sway.position.y = ud.swayBaseY + bounce + nitroBob - 0.05 * Math.max(0, imp);
-
-  // 壓扁／拉長：撞擊壓扁變寬，氮氣沿前後拉長
-  const sq = SILLY.squash * Math.max(0, imp) * flexK;
-  const st2 = SILLY.nitroStretch * nitro;
-  sway.scale.set(1 + sq * 0.7 - st2 * 0.35, 1 - sq + nitro * 0.015 * Math.sin(time * 47 + seed), 1 + sq * 0.7 + st2);
-
-  // 撞擊後椅面扭一下（只轉椅面，不轉整台椅子，方向仍清楚）
-  if (ud.swivel) {
-    ud.swivel.rotation.y += st.impactSide * SILLY.impactTwist * imp * Math.sin(st.impactT * 13 + 0.6) * flexK;
+  // 撞擊後整張椅子（含騎士）短暫轉一下，很快回到原本朝向
+  let spin = 0;
+  if (tImp < SILLY.impactDur) {
+    spin = st.impactSide * SILLY.impactSpin * st.impactK * Math.sin(tImp * 7.5) * Math.exp(-tImp * 3.6);
   }
 
-  // ---- 騎士 ----
+  // 彈跳：巡航時隨踩地輕輕彈起，氮氣時上下抖
+  const hop = cruise * push * SILLY.cruiseBounce * (0.55 + 0.45 * Math.sin(time * 12 + seed))
+    + nitro * 0.012 * (0.5 + 0.5 * Math.sin(time * 47 + seed));
+
+  // 壓扁／拉長：撞擊壓扁變寬，回彈時稍微拉高，氮氣沿前後拉長
+  const sq = SILLY.squash * imp;
+  const str = SILLY.nitroStretch * nitro;
+  grp.rotation.order = 'YXZ';
+  grp.rotation.set(pitch, spin, roll);
+  grp.scale.set(1 + sq * 0.55 - str * 0.3, 1 - sq, 1 + sq * 0.55 + str);
+  grp.position.set(0, hop, 0);
+
+  // 以最低的輪子接觸點為支點：讓它留在原本的地面位置（加上彈跳高度），另一側輪子翹起
+  grp.updateMatrix();
+  const pts = contacts(ud);
+  let lowX = 0, lowZ = 0, lowY = Infinity, origX = 0, origZ = 0;
+  for (const c of pts) {
+    _p.copy(c).applyMatrix4(grp.matrix);
+    if (_p.y < lowY) { lowY = _p.y; lowX = _p.x; lowZ = _p.z; origX = c.x; origZ = c.z; }
+  }
+  if (lowY < Infinity) {
+    grp.position.x += origX - lowX;
+    grp.position.z += origZ - lowZ;
+    grp.position.y += hop - lowY;
+  }
+
+  // 椅面以上不再相對椅腳傾斜，避免看起來像從氣壓棒折斷
+  sway.rotation.x = 0;
+  sway.rotation.z = 0;
+  sway.scale.set(1, 1, 1);
+  if (ud.swayBaseY !== undefined) sway.position.y = ud.swayBaseY;
+
+  // ---- 騎士：只保留繞臀部的小動作 ----
   const rider = ud.rider;
   if (!rider) return;
   const upper = rider.userData.upper;
-  const np = rider.userData.nitroPivot || upper;
+  const np = rider.userData.nitroPivot;
   if (upper) {
-    // 側傾：飄移時往外探更多，巡航時左右輕晃，撞擊時跟著晃
-    let rz = upper.rotation.z;
-    rz += leanSign * SILLY.driftRider * drift * Math.min(1, Math.abs(lean) / 0.12 + 0.35);
-    rz += cruise * SILLY.cruiseSway * Math.sin(time * 3.1 + seed) * (1 - drift);
-    rz += st.impactSide * 0.1 * imp * Math.cos(st.impactT * 16);
-    upper.rotation.z = clamp(rz, -SILLY.maxRiderRoll, SILLY.maxRiderRoll);
-    // 撞擊時身體扭動（像被撞得東倒西歪）
-    upper.rotation.y += st.impactSide * 0.22 * imp;
-    // 氮氣時上身發抖
-    upper.rotation.y += nitro * Math.sin(time * 39 + seed) * 0.035;
+    // 既有的騎士側傾繞地面原點旋轉，會把人帶離椅面；整張椅子已經一起側傾，這裡拿掉
+    upper.rotation.z = 0;
   }
   if (np) {
-    // 撞擊：往行進方向撲出去，再彈回來（正 rotation.x 讓頭頂往模型 +Z 倒）
-    np.rotation.x += travel * SILLY.lurchAngle * imp;
-    // 氮氣：更用力甩向椅背（椅背方向＝ -Z 模型座標，與既有氮氣後仰同方向）
-    np.rotation.x += -SILLY.nitroExtra * nitro + nitro * Math.sin(time * 45 + seed) * 0.02;
-    // 巡航：隨踩地輕輕前後點
-    np.rotation.x += travel * push * 0.03 * cruise;
+    // 氮氣：縮小原本繞臀部的後仰，避免上身穿過椅背
+    np.rotation.x *= 1 - (1 - SILLY.nitroRiderKeep) * nitro;
+    // 飄移：繞臀部往彎外傾一點點
+    np.rotation.z = outSign * SILLY.driftRider * drift * dirAmt;
+    // 撞擊：繞臀部輕輕往前點一下（椅背在前方時改為往後，不會撞進椅背）
+    // 椅背永遠在模型 -Z，正角度讓頭往 +Z（離開椅背）倒
+    np.rotation.x += 0.07 * Math.max(0, imp);
+  } else if (upper) {
+    upper.rotation.x *= 1 - (1 - SILLY.nitroRiderKeep) * nitro;
   }
 }
 
-// 回到比賽以外（例如結算）時還原被改過的縮放與高度
+// 回到比賽以外（例如結算）時還原被改過的整張椅子變換
 export function resetSillyMotion(model) {
   const ud = model && model.userData;
   if (!ud || !ud.sway) return;
   ud.sway.scale.set(1, 1, 1);
   if (ud.swayBaseY !== undefined) ud.sway.position.y = ud.swayBaseY;
+  if (ud.lean) {
+    ud.lean.position.set(0, 0, 0);
+    ud.lean.rotation.set(0, 0, 0);
+    ud.lean.scale.set(1, 1, 1);
+  }
+  const rider = ud.rider;
+  if (rider && rider.userData.nitroPivot) rider.userData.nitroPivot.rotation.z = 0;
 }
