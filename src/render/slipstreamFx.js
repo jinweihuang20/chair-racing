@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-// 尾流氣流線（Slipstream，純視覺，不影響模擬）。
-// 模擬本身沒有尾流欄位，所以用純視覺的距離判定：
+// 尾流氣流線（Slipstream）。
+// 是否在尾流中由模擬決定（world.js 的 slipDraft / slipBoost），這裡只負責顯示，並沿用同樣的距離範圍找前方目標：
 //   另一位選手在本地選手前方 2.2–14.0 m（沿行進方向）、橫向偏移 < 1.4 m，且本地速度 > 8.5 m/s。
 // 跟車時 draftIntensity 平滑 0 → 1，椅子左右兩側各 3 條白青色半透明氣流線由前往後高速流過，越貼近越明顯。
 // 超車風壓：draftIntensity > 0.45 時，若本地選手與目標並排／超越，或橫向拉開，觸發 0.35 秒往兩側外擴的速度線。
@@ -167,7 +167,10 @@ export class SlipstreamFx {
       const fx = Math.sin(h), fz = Math.cos(h);
       const rx = Math.cos(h), rz = -Math.sin(h);
       const speed = Math.hypot(r.vx || 0, r.vz || 0);
-      if (speed > MIN_SPEED && !r.finished) {
+      // 與模擬的尾流狀態對齊：slipDraft > 0 表示模擬判定目前跟在別人後方
+      if ((r.slipDraft || 0) > 0 && !r.finished) {
+        want = r.slipDraft;
+        // 只為了超車風壓記住前方目標
         let bestAlong = Infinity;
         for (let i = 0; i < views.length; i++) {
           if (i === localIdx) continue;
@@ -181,11 +184,8 @@ export class SlipstreamFx {
           bestAlong = along;
           target = i;
         }
-        if (target >= 0) {
-          // 越貼近越強：14 m → 0.35，2.2 m → 1
-          const close = 1 - (bestAlong - MIN_AHEAD) / (MAX_AHEAD - MIN_AHEAD);
-          want = 0.35 + 0.65 * close;
-        }
+        // 尾流加速生效後氣流線更明顯
+        if (r.slipBoost) want = Math.min(1, want + 0.25);
       }
 
       // 超車判定：上一幀有鎖定目標且強度足夠，這一幀不再跟在它後面，但它仍在附近且已並排／在後方或橫向拉開

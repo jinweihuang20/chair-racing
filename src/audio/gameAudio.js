@@ -413,6 +413,8 @@ export function createGameAudio() {
 
   let prevNitroOn = false;
   let prevPerfect = false;
+  let prevExitBoost = false;
+  let prevSlip = false;
   function whoosh(kind) {
     if (!ready()) return;
     const dur = kind === 'start' ? 0.38 : 0.55;
@@ -441,14 +443,20 @@ export function createGameAudio() {
   const baseUpdate = update;
   function updateWithBoost(world, localId, opts) {
     baseUpdate(world, localId, opts);
-    if (!world) { prevNitroOn = false; prevPerfect = false; return; }
+    if (!world) { prevNitroOn = false; prevPerfect = false; prevExitBoost = false; prevSlip = false; return; }
     const me = world.racers.find((r) => r.id === localId);
     const nitroOn = !!(me && (me.nitroTimer || 0) > 0);
     const perfect = !!(me && me.perfectStarted && ((me.perfectStartTimer || 0) > 0 || world.phase === 'countdown'));
     if (nitroOn && !prevNitroOn) whoosh('nitro');
     if (perfect && !prevPerfect) whoosh('start');
+    const exitOn = !!(me && (me.exitBoostTimer || 0) > 0);
+    if (exitOn && !prevExitBoost) whoosh('start');
+    const slipOn = !!(me && me.slipBoost);
+    if (slipOn && !prevSlip) whoosh('start');
     prevNitroOn = nitroOn;
     prevPerfect = perfect;
+    prevExitBoost = exitOn;
+    prevSlip = slipOn;
   }
 
   prepare();

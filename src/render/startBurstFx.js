@@ -227,7 +227,7 @@ export class StartBurstFx {
   // 追蹤選手狀態：於完美起步真正起步衝刺的那一幀觸發一次爆氣波。
   track(v, r, st, track, isLocal, racing) {
     if (!r || !st) return;
-    const curTimer = r.perfectStartTimer || 0;
+    const curTimer = Math.max(r.perfectStartTimer || 0, r.exitBoostTimer || 0);
     const prevTimer = v.sbPrevTimer ?? 0;
     v.sbPrevTimer = curTimer;
 

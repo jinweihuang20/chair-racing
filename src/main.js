@@ -179,6 +179,14 @@ app.innerHTML = `
       </div>
       <div class="ts-actions">
         <div class="ghost-target-bar hidden" id="ghostTargetBar" role="group" aria-label="選擇挑戰目標"></div>
+        <div class="ai-difficulty" id="aiDifficulty" role="radiogroup" aria-label="AI 難度">
+          <span class="ai-difficulty-label">AI 難度</span>
+          <div class="ai-difficulty-options">
+            <button type="button" class="ai-diff-btn" role="radio" data-difficulty="easy" aria-checked="false">簡單</button>
+            <button type="button" class="ai-diff-btn" role="radio" data-difficulty="normal" aria-checked="true">普通</button>
+            <button type="button" class="ai-diff-btn" role="radio" data-difficulty="hard" aria-checked="false">困難</button>
+          </div>
+        </div>
         <div class="ts-selected" id="trackSelectedSummary"></div>
         <button class="btn primary cta-lg" id="btnTrackStart" type="button">${ICONS.play}<span id="btnTrackStartLabel">開始比賽</span></button>
       </div>
@@ -1326,6 +1334,7 @@ function syncTrackSelectModeUI() {
       : (isElim ? '每輪最後一名出局，僅限封閉繞圈賽道' : '點選賽道預覽，再按「開始比賽」');
   }
   renderGhostTargetBar();
+  syncAiDifficultyUI();
 }
 
 function renderResultsRecords(info) {
@@ -2960,7 +2969,7 @@ async function startRaceLocked(token = loadingToken, { entry = null, ghostChalle
   if (!reuse) raceRenderer.clear();
   envKey = null;
   const opponents = (isGhostChallenge || isDailyChallenge) ? 0 : 5;
-  const config = RaceWorld.singlePlayerConfig({ trackId: raceTrackId, custom: raceCustom, opponents, seed: (Math.random() * 1e9) | 0 });
+  const config = RaceWorld.singlePlayerConfig({ trackId: raceTrackId, custom: raceCustom, opponents, seed: (Math.random() * 1e9) | 0, difficulty: aiDifficulty });
   config.direction = raceDir;
   if (isEliminationRace) config.mode = 'elimination';
   session = createSession(config);
@@ -3052,6 +3061,35 @@ function handleResultsGarage() {
 }
 
 // ---------- 大廳 → 選賽道（本地遊玩） ----------
+// AI 難度（單機比賽）：簡單 / 普通 / 困難，存在本機，預設普通。
+const AI_DIFFICULTY_KEY = 'chair-racing:ai-difficulty';
+function loadAiDifficulty() {
+  try {
+    const v = localStorage.getItem(AI_DIFFICULTY_KEY);
+    return v === 'easy' || v === 'hard' ? v : 'normal';
+  } catch (e) { return 'normal'; }
+}
+let aiDifficulty = loadAiDifficulty();
+function syncAiDifficultyUI() {
+  const box = $('aiDifficulty');
+  if (!box) return;
+  // 紀錄挑戰沒有 AI 對手，不顯示難度
+  box.classList.toggle('hidden', trackSelectMode === 'ghost');
+  for (const b of box.querySelectorAll('.ai-diff-btn')) {
+    const on = b.dataset.difficulty === aiDifficulty;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.ai-diff-btn');
+  if (!b) return;
+  const v = b.dataset.difficulty;
+  aiDifficulty = v === 'easy' || v === 'hard' ? v : 'normal';
+  try { localStorage.setItem(AI_DIFFICULTY_KEY, aiDifficulty); } catch (err) { /* 無痕模式等 */ }
+  syncAiDifficultyUI();
+});
+
 let trackSelectOpen = false;
 let lastTrackTap = { id: null, at: 0 };
 function setTrackSelectOpen(open, mode = trackSelectMode) {

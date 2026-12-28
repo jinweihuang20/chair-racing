@@ -101,6 +101,48 @@ export const NITRO = {
   refSpeed: 24,
 };
 
+// ---- AI 難度（只影響單機比賽的 AI 對手；多人補位 AI 固定使用「普通」）----
+// skill：AI 目標速度 = 自身上限 × skill；corner：過彎目標速度倍率；pace：踩地節奏快慢（越大越慢）；
+// driftCurv：前方彎道曲率達到此值才飄移集氣（越小越常飄移）；drift：是否會飄移集氣；nitroDelay：直線上拿到氮氣後多久放出（秒，Infinity = 不用氮氣）。
+export const AI_DIFFICULTY = {
+  easy:   { label: '簡單', skill: 0.88, corner: 0.92, pace: 0.10, drift: false, driftCurv: 0.05,  nitroDelay: Infinity },
+  normal: { label: '普通', skill: 1.00, corner: 1.00, pace: 0.00, drift: true,  driftCurv: 0.035, nitroDelay: 0.7 },
+  hard:   { label: '困難', skill: 1.05, corner: 1.08, pace: 0.00, drift: true,  driftCurv: 0.022, nitroDelay: 0.12 },
+};
+export const DEFAULT_AI_DIFFICULTY = 'normal';
+export function normalizeDifficulty(d) {
+  return d === 'easy' || d === 'hard' || d === 'normal' ? d : DEFAULT_AI_DIFFICULTY;
+}
+
+// ---- 尾流（Slipstream）----
+// 跟在另一位選手正後方一段時間後，得到小幅加速。判定範圍與畫面尾流氣流線一致：
+// 對方在前方 2.2～14 m、橫向偏移 < 1.4 m、自身速度 > 8.5 m/s。
+export const SLIPSTREAM = {
+  minAhead: 2.2,
+  maxAhead: 14.0,
+  maxLat: 1.4,
+  minSpeed: 8.5,
+  chargeTime: 1.0,     // 持續跟在後方這麼久（秒）才開始加速
+  decay: 2.0,          // 離開尾流後，累積時間每秒倒退的倍率
+  accel: 2.6,          // 尾流中的額外加速度（m/s²，以一般速度上限 24 m/s 為基準，依角色上限等比縮放）
+  capMul: 1.06,        // 尾流中的速度上限倍率（+6%），以該角色自己的上限為基準
+  refSpeed: 24,
+};
+
+// ---- 飄移出彎加速 ----
+// 玩家放開飄移時，若這次飄移中「真正側滑」（滑移角夠大）的時間夠長，給一段短暫加速。
+// 按住飄移左右腳交替狂按時滑移角很小，不會累積；連續小飄移也不會觸發，且有冷卻時間。
+export const EXIT_BOOST = {
+  minSlip: 0.24,       // 滑移角至少這麼大（rad，約 14°，再乘上速度比例 speed/fullSpeed）才算真正側滑
+  minTime: 0.9,        // 這次飄移中真正側滑累積至少這麼久（秒）
+  duration: 0.8,       // 出彎加速時間（秒）
+  kick: 0.9,           // 放開瞬間的前衝速度（m/s，依角色上限等比縮放）
+  accel: 4.5,          // 加速期間的額外加速度（m/s²，依角色上限等比縮放）
+  capMul: 1.10,        // 加速期間速度上限倍率（+10%）
+  cooldown: 1.5,       // 兩次出彎加速之間至少間隔（秒）
+  refSpeed: 24,
+};
+
 // ---- 完美起步 ----
 // 起跑前後的判定時間：GO 前 before 秒內，或 GO 後 after 秒內。
 // 左右腳都要在這段時間附近「按下」（按下的瞬間），而且兩腳按下的時間差不超過 together 秒。
@@ -199,15 +241,28 @@ export class RaceWorld {
     this.finishTimer = 0;
     this.events = [];        // 本步產生的事件（碰撞、過檢查點…），渲染層可拿來播音效/特效
     this.racers = config.racers.map((rc, i) => this.makeRacer(rc, i));
+    // AI 難度：單機依設定；多人補位 AI 固定「普通」。在所有選手建立後才套用，不影響原本的隨機序列（車道、起步節奏）。
+    this.difficulty = this.multiplayer ? DEFAULT_AI_DIFFICULTY : normalizeDifficulty(config.difficulty);
+    for (const r of this.racers) {
+      if (!r.isAI) continue;
+      const d = AI_DIFFICULTY[this.difficulty];
+      // 保留原本 0.97～1.00 的個體差異；「普通」的 skill 1.0 時與原本完全相同
+      r.aiSkill = r.aiSkill * d.skill;
+      r.aiLatAccel *= d.corner;
+      r.aiPace = d.pace;
+      r.aiDrift = d.drift;
+      r.aiDriftCurv = d.driftCurv;
+      r.aiNitroDelay = d.nitroDelay;
+    }
     this.placeOnGrid();
   }
 
-  static singlePlayerConfig({ trackId, custom, opponents = 5, seed }) {
+  static singlePlayerConfig({ trackId, custom, opponents = 5, seed, difficulty }) {
     const racers = [{ id: 'player', name: '你', isAI: false, custom: sanitizeCustom(custom || DEFAULT_CUSTOM) }];
     for (let i = 0; i < opponents; i++) {
       racers.push({ id: 'ai' + i, name: AI_NAMES[i % AI_NAMES.length], isAI: true, custom: sanitizeCustom(AI_PRESETS[i % AI_PRESETS.length]) });
     }
-    return { trackId, racers, seed };
+    return { trackId, racers, seed, difficulty: normalizeDifficulty(difficulty) };
   }
 
   makeRacer(rc, i) {
@@ -246,6 +301,12 @@ export class RaceWorld {
       stuckTimer: 0, resetPenaltyTimer: 0, justResetTimer: 0, resetCount: 0, reversing: 0, prevReset: 0,
       // 淘汰生存賽狀態
       eliminated: false, elimRank: 0,
+      // 尾流：slipTime 持續跟在後方的累積秒數、slipDraft 目前是否在別人後方（0..1 強度）、slipBoost 尾流加速是否生效
+      slipTime: 0, slipDraft: 0, slipBoost: 0,
+      // 飄移出彎加速：driftGoodTime 本次飄移真正側滑的累積秒數、driftPeakSlip 本次飄移最大滑移角、
+      // exitBoostTimer 出彎加速剩餘秒數、exitBoostCd 冷卻剩餘秒數
+      driftGoodTime: 0, driftPeakSlip: 0, exitBoostTimer: 0, exitBoostCd: 0,
+      aiNitroWait: 0, // AI 在直線上準備放氮氣的等待時間
     };
   }
 
@@ -302,8 +363,9 @@ export class RaceWorld {
       // 倒數期間輸入會被清空，另外記下實際是否按住復位，避免倒數時按住的復位在 GO 後被當成新的按下
       if (locked && !r.isAI) r.countdownResetHeld = sanitizeInput(inputsById[r.id]).reset;
       this.integrate(r, dt);
-      if (!r.isAI) this.updateNitroCharge(r, dt);
+      this.updateNitroCharge(r, dt);
     }
+    this.updateSlipstream(dt);
 
     this.resolveChairCollisions();
     for (const r of this.racers) {
@@ -615,7 +677,7 @@ export class RaceWorld {
     const nitroHeld = inp.nitro ? 1 : 0;
     const nitroPressed = nitroHeld && !r.prevNitro;
     r.prevNitro = nitroHeld;
-    if (!r.isAI && nitroPressed && this.phase === 'racing' && !r.finished && !reversing && !penaltyLocked && (r.nitroCount || 0) > 0 && (r.nitroTimer || 0) <= 0) {
+    if (nitroPressed && this.phase === 'racing' && !r.finished && !reversing && !penaltyLocked && (r.nitroCount || 0) > 0 && (r.nitroTimer || 0) <= 0) {
       r.nitroCount -= 1;
       r.nitroTimer = NITRO.duration;
       const scale = st.maxSpeed / NITRO.refSpeed;
@@ -635,6 +697,22 @@ export class RaceWorld {
       const scale = st.maxSpeed / START_BOOST.refSpeed;
       vf += START_BOOST.accel * scale * dt;
       maxS *= START_BOOST.capMul;
+    }
+    // 飄移出彎加速
+    if ((r.exitBoostCd || 0) > 0) r.exitBoostCd = Math.max(0, r.exitBoostCd - dt);
+    if ((r.exitBoostTimer || 0) > 0) {
+      r.exitBoostTimer = Math.max(0, r.exitBoostTimer - dt);
+      if (inp.brake <= 0 && !r.finished && !reversing) {
+        const scale = st.maxSpeed / EXIT_BOOST.refSpeed;
+        vf += EXIT_BOOST.accel * scale * dt;
+        maxS = Math.max(maxS, st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1) * downhillBoost * EXIT_BOOST.capMul);
+      }
+    }
+    // 尾流加速（上一步結束時判定）
+    if (r.slipBoost && inp.brake <= 0 && !r.finished && !reversing && this.phase === 'racing') {
+      const scale = st.maxSpeed / SLIPSTREAM.refSpeed;
+      vf += SLIPSTREAM.accel * scale * dt;
+      maxS = Math.max(maxS, st.maxSpeed * (r.offTrack ? 0.6 : 1) * (r.finished ? 0.55 : 1) * downhillBoost * SLIPSTREAM.capMul);
     }
     if (vf > maxS) vf -= (vf - maxS) * Math.min(1, 2.5 * dt);
     // 超速原本只收回前進分量 vf。漂移時氮氣速度有很大一部分在側向 vl，
@@ -659,8 +737,8 @@ export class RaceWorld {
     // 角速度隨時間衰減。倒退時左右相反（像倒車）。
     const dir = vf >= -0.2 ? 1 : -1;
     // 漂移：按住漂移且往前移動就能側滑，沒有最低速度限制。
-    // AI 不使用新的甩尾模型，維持原本的漂移判定（速度 > 6 m/s 時降低側向抓地、轉向倍率 1.3），AI 行為不變。
-    if (r.isAI) {
+    // AI 沒有飄移時維持原本的操控（轉向倍率、角速度上限 turnMax）。AI 按住飄移時改用和玩家相同的甩尾模型，才能真正側滑並集氮氣。
+    if (r.isAI && !(inp.drift || r.driftActive || (r.driftRecover || 0) > 0)) {
       const drifting = inp.drift && speed > 6;
       const turnMul = drifting ? 1.3 : 1;
       r.yawRate = (r.yawRate || 0) * Math.exp(-(drifting ? PUSH.turnDriftDamp : PUSH.turnDamp) * dt);
@@ -718,6 +796,8 @@ export class RaceWorld {
         r.driftSide = 0;
         r.driftTarget = 0;
         r.driftRecover = 0;
+        r.driftGoodTime = 0;
+        r.driftPeakSlip = 0;
       }
       if (!r.driftSide) {
         // 還沒有方向：等腳給方向，期間椅子照一般方式行駛
@@ -732,6 +812,7 @@ export class RaceWorld {
       }
     } else if (r.driftActive) {
       // 放開漂移：結束側滑，抓地在 exitTime 內逐漸恢復
+      this.tryExitBoost(r, !!r.driftSide);
       const hadSlide = !!r.driftSide;
       r.driftActive = 0;
       r.driftSide = 0;
@@ -790,6 +871,12 @@ export class RaceWorld {
       } else {
         r.driftTarget = Math.abs(slipAfter);
       }
+      // 出彎加速判定：只累積真正側滑的時間
+      if (r.driftSide) {
+        const aSlip = Math.abs(slipAfter);
+        r.driftPeakSlip = Math.max(r.driftPeakSlip || 0, aSlip);
+        if (aSlip >= EXIT_BOOST.minSlip * scale) r.driftGoodTime = (r.driftGoodTime || 0) + dt;
+      }
       r.yawRate = 0;
       // 漂移中的阻力作用在整個速度向量上：原本空氣阻力與滑行滾動阻力只扣前進分量 vf，
       // 側滑時速度有一部分在側向 vl，等於少扣了阻力，側滑越大扣得越少。
@@ -808,7 +895,9 @@ export class RaceWorld {
       }
     } else {
       r.yawRate = (r.yawRate || 0) * Math.exp(-PUSH.turnDamp * dt);
-      r.yawRate = clamp(r.yawRate, -PUSH.playerTurnMax, PUSH.playerTurnMax);
+      // AI 飄移期間沿用 AI 原本的角速度上限，避免等待起漂時轉向突然變弱
+      const yawCap = r.isAI ? PUSH.turnMax : PUSH.playerTurnMax;
+      r.yawRate = clamp(r.yawRate, -yawCap, yawCap);
       if (Math.abs(r.yawRate) < 0.01) r.yawRate = 0;
       r.heading += r.yawRate * dir * dt;
     }
@@ -863,6 +952,62 @@ export class RaceWorld {
     r.ax = (vf - (r.prevVf || 0)) / dt;
     r.prevVf = vf;
     if (penaltyLocked) this.holdResetPenalty(r);
+  }
+
+  // 放開飄移時：這次飄移真正側滑夠久、滑移角夠大、且不在冷卻中，給短暫出彎加速。
+  tryExitBoost(r, hadSlide) {
+    const good = r.driftGoodTime || 0;
+    const peak = r.driftPeakSlip || 0;
+    r.driftGoodTime = 0;
+    r.driftPeakSlip = 0;
+    if (!hadSlide || r.isAI || this.phase !== 'racing' || r.finished) return;
+    if ((r.exitBoostCd || 0) > 0) return;
+    if (good < EXIT_BOOST.minTime) return;
+    if (peak < EXIT_BOOST.minSlip * 1.15) return;
+    if (r.input && r.input.brake > 0) return;
+    r.exitBoostTimer = EXIT_BOOST.duration;
+    r.exitBoostCd = EXIT_BOOST.cooldown + EXIT_BOOST.duration;
+    const scale = r.stats.maxSpeed / EXIT_BOOST.refSpeed;
+    const fx = Math.sin(r.heading), fz = Math.cos(r.heading);
+    // 沿行進方向前衝，避免側滑中往椅背方向推造成橫向跳動
+    const sp = Math.hypot(r.vx, r.vz);
+    if (sp > 0.5) { r.vx += (r.vx / sp) * EXIT_BOOST.kick * scale; r.vz += (r.vz / sp) * EXIT_BOOST.kick * scale; }
+    else { r.vx += fx * EXIT_BOOST.kick * scale; r.vz += fz * EXIT_BOOST.kick * scale; }
+    this.events.push({ type: 'exitBoost', id: r.id });
+  }
+
+  // 尾流：跟在另一位選手正後方累積時間，滿 chargeTime 後加速；離開後累積時間逐漸倒退。
+  updateSlipstream(dt) {
+    const S = SLIPSTREAM;
+    const racing = this.phase === 'racing';
+    for (const r of this.racers) {
+      let draft = 0;
+      const speed = Math.hypot(r.vx, r.vz);
+      if (racing && !r.finished && !r.eliminated && speed > S.minSpeed * Math.min(1, r.stats.maxSpeed / S.refSpeed) && this.racers.length > 1) {
+        const fx = Math.sin(r.heading), fz = Math.cos(r.heading);
+        const rx = fz, rz = -fx;
+        let bestAlong = Infinity;
+        for (const o of this.racers) {
+          if (o === r || o.eliminated) continue;
+          const dx = o.x - r.x, dz = o.z - r.z;
+          const along = dx * fx + dz * fz;
+          if (along < S.minAhead || along > S.maxAhead || along >= bestAlong) continue;
+          const lat = Math.abs(dx * rx + dz * rz);
+          if (lat >= S.maxLat) continue;
+          bestAlong = along;
+        }
+        if (bestAlong < Infinity) {
+          const close = 1 - (bestAlong - S.minAhead) / (S.maxAhead - S.minAhead);
+          draft = 0.35 + 0.65 * close;
+        }
+      }
+      r.slipDraft = draft;
+      if (draft > 0) r.slipTime = Math.min(S.chargeTime, (r.slipTime || 0) + dt);
+      else r.slipTime = Math.max(0, (r.slipTime || 0) - dt * S.decay);
+      const was = r.slipBoost ? 1 : 0;
+      r.slipBoost = draft > 0 && r.slipTime >= S.chargeTime - 1e-9 ? 1 : 0;
+      if (r.slipBoost && !was) this.events.push({ type: 'slipstream', id: r.id });
+    }
   }
 
   // 復位懲罰期間固定在原地：速度與角速度歸零
@@ -1285,6 +1430,10 @@ export class RaceWorld {
         r.lastPushDrift ? 1 : 0,
         r.altDriftChain || 0,
         r.nitroOver ? 1 : 0,
+        // 尾流與飄移出彎加速（向下相容擴充欄位 82..89，客戶端預測重播與尾流特效需要）
+        r3(r.slipTime), r3(r.slipDraft), r.slipBoost ? 1 : 0,
+        r3(r.exitBoostTimer), r3(r.exitBoostCd), r3(r.driftGoodTime), r3(r.driftPeakSlip),
+        r3(r.aiNitroWait),
       ]),
     };
   }
@@ -1351,6 +1500,16 @@ export class RaceWorld {
     if (a.length > 79) r.lastPushDrift = a[79] ? 1 : 0;
     if (a.length > 80) r.altDriftChain = a[80] || 0;
     if (a.length > 81) r.nitroOver = a[81] ? 1 : 0;
+    if (a.length > 82) {
+      r.slipTime = a[82] || 0;
+      r.slipDraft = a[83] || 0;
+      r.slipBoost = a[84] ? 1 : 0;
+      r.exitBoostTimer = a[85] || 0;
+      r.exitBoostCd = a[86] || 0;
+      r.driftGoodTime = a[87] || 0;
+      r.driftPeakSlip = a[88] || 0;
+      r.aiNitroWait = a[89] || 0;
+    }
   }
 
   applyNetState(s) {

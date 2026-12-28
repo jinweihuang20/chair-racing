@@ -3011,3 +3011,15 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
 @media (max-width: 360px) {
   #touch .reset { width: 46px; height: 46px; left: calc(50% + 6px); bottom: calc(max(30px, env(safe-area-inset-bottom)) + 64px); }
 }
+
+/* AI 難度選擇（選擇賽道畫面） */
+.ai-difficulty { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; }
+.ai-difficulty.hidden { display: none; }
+.ai-difficulty-label { color: var(--muted); font-weight: 700; font-size: 12px; white-space: nowrap; letter-spacing: 0.08em; }
+.ai-difficulty-options { display: flex; flex: 1 1 auto; gap: 4px; }
+.ai-diff-btn {
+  flex: 1 1 0; min-height: 40px; padding: 6px 4px; border-radius: 3px; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: #d7dbe2;
+  font: inherit; font-weight: 800; font-size: 14px; touch-action: manipulation;
+}
+.ai-diff-btn.active { background: var(--accent, #e53935); border-color: var(--accent, #e53935); color: #fff; }
