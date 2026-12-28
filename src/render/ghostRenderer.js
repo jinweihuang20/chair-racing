@@ -2,7 +2,7 @@
 // 純渲染層：零物理碰撞、零陰影投射、獨立材質與完整資源釋放。
 import * as THREE from 'three';
 import { buildChair, disposeObject } from './chairModel.js';
-import { newPushVis, updatePushVis } from './pushVisual.js';
+import { newPushVis, updatePushVis, leanAmount } from './pushVisual.js';
 import { newSillyState, applySillyMotion } from './sillyMotion.js';
 import { legPoseFor } from './footPose.js';
 import { sampleGhostAtTime, formatGhostTimeShort } from '../sim/ghost.js';
@@ -269,10 +269,7 @@ class GhostVisual {
     const speed = Math.hypot(s.vx, s.vz);
     const swayK = ud.swayFactor ?? 1;
     if (ud.sway) {
-      // 幽靈紀錄沒有飄移旗標：只在側傾持續偏大時才顯示側傾，一般踩踏不晃
-      this.ghostLean = (this.ghostLean || 0) + ((s.drift || 0) - (this.ghostLean || 0)) * (1 - Math.exp(-Math.max(dt, 0) * 4));
-      this.ghostDrift = Math.min(1, Math.max(0, (Math.abs(this.ghostLean) - 0.1) / 0.08));
-      ud.sway.rotation.z = -this.ghostLean * swayK * this.ghostDrift;
+      ud.sway.rotation.z = -s.drift * swayK;
       ud.sway.rotation.x = 0;
     }
     if (ud.swivel) ud.swivel.rotation.y = 0;
@@ -307,8 +304,8 @@ class GhostVisual {
     if (ud.rider) {
       const upper = ud.rider.userData.upper;
       if (upper) {
-        upper.rotation.z = 0;
-        upper.rotation.x = 0;
+        upper.rotation.z = -s.drift * 0.8 * swayK;
+        upper.rotation.x = Math.max(leanAmount(this.pushVis.L), leanAmount(this.pushVis.R)) * 0.14;
       }
       const np = ud.rider.userData.nitroPivot || upper;
       const wantNitro = s.nitro ? 1 : 0;
@@ -319,9 +316,10 @@ class GhostVisual {
       if (!this.silly) this.silly = newSillyState();
       applySillyMotion(m, this.silly, {
         nitro: s.nitro ? 1 : 0,
-        driftAmount: this.ghostDrift || 0,
-        lean: this.ghostLean || 0,
+        driftAmount: Math.min(1, Math.abs(s.drift || 0) / 0.2),
+        lean: s.drift || 0,
         speed,
+        push: Math.max(leanAmount(this.pushVis.L), leanAmount(this.pushVis.R)),
         backFront,
         time,
         seed: 0.9,

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildChair, disposeObject } from './chairModel.js';
 import { buildEnvironment } from './trackMesh.js';
 import { radialShadowTexture } from './assets.js';
-import { newPushVis, updatePushVis } from './pushVisual.js';
+import { newPushVis, updatePushVis, leanAmount } from './pushVisual.js';
 import { legPoseFor } from './footPose.js';
 import { applyVictoryPose } from './victoryPoses.js';
 import { SkidMarks } from './skidMarks.js';
@@ -600,24 +600,19 @@ export class RaceRenderer {
         const pitch = (interpPrev ? lerp(v.prev.pitch, r.pitch, alpha) : r.pitch) + (off?.pitch || 0);
         const wobble = (interpPrev ? lerp(v.prev.wobble, r.wobble, alpha) : r.wobble) + (off?.wobble || 0);
         const seatSpin = (interpPrev ? lerp(v.prev.seatSpin, r.seatSpin, alpha) : r.seatSpin) + (off?.seatSpin || 0);
-        // 一般踩踏時不讓椅子和人物跟著晃；側傾只在真正飄移時出現
-        const driftOn = (r.driftActive && r.driftSide) || (r.driftRecover || 0) > 0 ? 1 : 0;
-        v.driftVis = (v.driftVis || 0) + (driftOn - (v.driftVis || 0)) * (1 - Math.exp(-Math.max(dt, 0) * 6));
-        const dv = v.driftVis;
         if (ud.sway) {
-          ud.sway.rotation.z = -(lean + wobble) * swayK * dv;
-          ud.sway.rotation.x = 0;
+          ud.sway.rotation.z = -(lean + wobble) * swayK;
+          ud.sway.rotation.x = -(pitch + Math.sin(this.time * 17 + r.index) * 0.004 * Math.min(1, speed / 10)) * (swayK > 0 ? 1 : 0);
         }
-        ud.swivel.rotation.y = seatSpin * dv;
+        ud.swivel.rotation.y = seatSpin;
         if (ud.rider) {
           const upper = ud.rider.userData.upper;
-          upper.rotation.z = -(lean + wobble) * 0.8 * swayK * dv;
-          this.pushLean(v, r, dt);
-          upper.rotation.x = 0;
+          upper.rotation.z = -(lean + wobble) * 0.8 * swayK;
+          upper.rotation.x = -pitch * 1.3 + this.pushLean(v, r, dt);
           if (!backFront) {
             // 正向乘坐：頭部與上身隨轉向／漂移往彎內看
             const sv = (interpPrev && v.prev.steerVis !== undefined ? lerp(v.prev.steerVis, r.steerVis || 0, alpha) : (r.steerVis || 0));
-            upper.rotation.y = sv * 0.32 * dv;
+            upper.rotation.y = sv * 0.32;
             const boost = ((r.nitroTimer || 0) <= 0 && (r.perfectStartTimer || 0) > 0.3) ? 0.08 : 0;
             upper.rotation.x += boost;
           } else if (upper.rotation.y !== 0) {
@@ -641,11 +636,12 @@ export class RaceRenderer {
             hitWall: r.hitWall || 0,
             collisionImpulse: r.collisionImpulse || 0,
             nitro: ((r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0.55) ? 1 : 0,
-            driftAmount: (r.driftAmount || 0) * dv,
+            driftAmount: r.driftAmount || 0,
             lean: lean + wobble,
             baseLean: lean,
-            wobbleRoll: -wobble * swayK * dv,
+            wobbleRoll: -wobble * swayK,
             speed,
+            push: v.pushVis ? Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) : 0,
             backFront,
             time: this.time,
             seed: (r.index || 0) * 1.7,
@@ -886,7 +882,7 @@ export class RaceRenderer {
       updatePushVis(v.pushVis, r, dt);
       v.pushVisUpdatedAt = this.time;
     }
-    return 0;
+    return Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) * 0.16;
   }
 
   // 腳蹬地特效：左右腳真正踩到地面的瞬間，在鞋底落點噴出衝擊圈、往後塵霧與高速火星。

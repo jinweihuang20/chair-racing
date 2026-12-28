@@ -4,7 +4,7 @@
 //   1. 撞牆／撞車：整張椅子往前一頓、壓扁、左右搖晃，並短暫原地轉一下再很快回到原本朝向。
 //   2. 氮氣：整張椅子往後仰並發抖，騎士留在座位上（原本的氮氣後仰縮小，避免穿過椅背）。
 //   3. 飄移／急彎：整張椅子翹起一側輪子往彎外側傾。
-//   一般踩踏時椅子保持穩定，不額外彈跳或晃動。
+//   4. 巡航：踩地時整張椅子輕輕彈跳。
 // 騎士本身只保留很小的附加動作，而且只繞臀部（nitroPivot，椅面高度）旋轉，不會離開椅面或穿過椅背。
 // 既有的上半部側傾（sway，只轉椅面以上）會被搬到整張椅子上，椅面與椅腳保持一直線。
 
@@ -25,6 +25,7 @@ export const SILLY = {
   driftRider: 0.06,     // 飄移時騎士繞臀部往外傾一點點
   maxRoll: 0.5,        // 整張椅子側傾上限（約 24 度）
   maxPitch: 0.48,       // 整張椅子前後傾上限（約 21 度）
+  cruiseBounce: 0.09,   // 巡航踩地彈跳高度（公尺）
 };
 
 export function newSillyState() {
@@ -101,6 +102,9 @@ export function applySillyMotion(model, st, s, dt) {
   if (st.nitro < 0.002) st.nitro = 0;
   const driftWant = clamp(s.driftAmount || 0, 0, 1);
   st.drift += (driftWant - st.drift) * (1 - Math.exp(-dt * 7));
+  const speed = s.speed || 0;
+  const cruiseWant = clamp((speed - 1.5) / 8, 0, 1);
+  st.cruise += (cruiseWant - st.cruise) * (1 - Math.exp(-dt * 4));
 
   const time = s.time || 0;
   const seed = s.seed || 0;
@@ -112,6 +116,8 @@ export function applySillyMotion(model, st, s, dt) {
   const tImp = st.impactT;
   const nitro = st.nitro;
   const drift = st.drift;
+  const cruise = st.cruise;
+  const push = clamp(s.push || 0, 0, 1);
   // 飄移側傾方向只看不含晃動的側傾，並平滑通過 0，避免左右瞬間翻面
   const steerLean = s.baseLean !== undefined ? s.baseLean : lean;
   const tiltWant = -clamp(steerLean / 0.1, -1, 1) * drift; // 既有側傾寫法 rotation.z = -lean * k，沿用同方向
@@ -140,8 +146,9 @@ export function applySillyMotion(model, st, s, dt) {
     spin = st.impactSide * SILLY.impactSpin * st.impactK * Math.sin(tImp * 7.5) * Math.exp(-tImp * 3.6);
   }
 
-  // 氮氣時上下抖
-  const hop = nitro * 0.012 * (0.5 + 0.5 * Math.sin(time * 47 + seed));
+  // 彈跳：巡航時隨踩地輕輕彈起，氮氣時上下抖
+  const hop = cruise * (1 - 0.7 * drift) * push * SILLY.cruiseBounce * (0.55 + 0.45 * Math.sin(time * 12 + seed))
+    + nitro * 0.012 * (0.5 + 0.5 * Math.sin(time * 47 + seed));
 
   // 壓扁／拉長：撞擊壓扁變寬，回彈時稍微拉高，氮氣沿前後拉長
   const sq = SILLY.squash * imp;
