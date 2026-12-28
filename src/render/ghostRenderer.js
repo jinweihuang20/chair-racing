@@ -3,7 +3,6 @@
 import * as THREE from 'three';
 import { buildChair, disposeObject } from './chairModel.js';
 import { newPushVis, updatePushVis, leanAmount } from './pushVisual.js';
-import { newSillyState, applySillyMotion } from './sillyMotion.js';
 import { legPoseFor } from './footPose.js';
 import { sampleGhostAtTime, formatGhostTimeShort } from '../sim/ghost.js';
 import { DEFAULT_CUSTOM, sanitizeCustom } from '../sim/chairs.js';
@@ -312,19 +311,6 @@ class GhostVisual {
       this.nitroLean += (wantNitro - this.nitroLean) * (1 - Math.exp(-Math.max(dt, 0) * (wantNitro ? 10 : 5)));
       if (np) np.rotation.x = -NITRO_LEAN_ANGLE * this.nitroLean;
 
-      // 誇張卡通反應（與正式選手共用同一套視覺動作；幽靈紀錄沒有撞擊欄位，改用瞬間掉速推測）
-      if (!this.silly) this.silly = newSillyState();
-      applySillyMotion(m, this.silly, {
-        nitro: s.nitro ? 1 : 0,
-        driftAmount: Math.min(1, Math.abs(s.drift || 0) / 0.2),
-        lean: s.drift || 0,
-        speed,
-        push: Math.max(leanAmount(this.pushVis.L), leanAmount(this.pushVis.R)),
-        backFront,
-        time,
-        seed: 0.9,
-        detectImpactBySpeed: true,
-      }, dt);
       if (ud.rider.userData.setLegPose) {
         const targetPose = legPoseFor(fakeRacer, this.pushVis);
         if (!this.legShown || dt <= 0) {

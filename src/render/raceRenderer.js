@@ -14,7 +14,6 @@ import { DriftFx } from './driftFx.js';
 import { WallHitFx } from './wallHitFx.js';
 import { SlipstreamFx } from './slipstreamFx.js';
 import { StartBurstFx } from './startBurstFx.js';
-import { newSillyState, applySillyMotion, resetSillyMotion } from './sillyMotion.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const NITRO_LEAN_ANGLE = 0.28; // 氮氣加速時身體傾斜約 16 度
@@ -584,8 +583,6 @@ export class RaceRenderer {
         m.rotation.x = 0;
         ud.lean.rotation.set(0, 0, 0);
         applyVictoryPose(m, r.custom.victoryPose || 'nod', this.victoryTime, r.custom.chairType, baseYaw);
-        resetSillyMotion(m);
-        if (v.silly) v.silly.inited = false;
       } else {
         // 椅背朝前：整個椅子（含騎士）相對行進方向轉 180 度，騎士面向後方
         m.rotation.order = 'YXZ';
@@ -630,22 +627,6 @@ export class RaceRenderer {
             if (want === 0 && v.nitroLean < 0.002) v.nitroLean = 0;
             np.rotation.x = -NITRO_LEAN_ANGLE * v.nitroLean;
           }
-          // 誇張卡通反應（純視覺）：撞牆前撲、氮氣甩向椅背、飄移外傾、巡航彈跳
-          if (!v.silly) v.silly = newSillyState();
-          applySillyMotion(m, v.silly, {
-            hitWall: r.hitWall || 0,
-            collisionImpulse: r.collisionImpulse || 0,
-            nitro: ((r.nitroTimer || 0) > 0 || (r.perfectStartTimer || 0) > 0.55) ? 1 : 0,
-            driftAmount: r.driftAmount || 0,
-            lean: lean + wobble,
-            baseLean: lean,
-            wobbleRoll: -wobble * swayK,
-            speed,
-            push: v.pushVis ? Math.max(leanAmount(v.pushVis.L), leanAmount(v.pushVis.R)) : 0,
-            backFront,
-            time: this.time,
-            seed: (r.index || 0) * 1.7,
-          }, dt);
           if (ud.rider.userData.setLegPose) ud.rider.userData.setLegPose(this.smoothLegPose(v, r, dt));
           if (ud.rider.userData.keepFeetAboveFloor) {
             if (slopePitch !== 0) {
