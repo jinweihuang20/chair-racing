@@ -3023,3 +3023,26 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   font: inherit; font-weight: 800; font-size: 14px; touch-action: manipulation;
 }
 .ai-diff-btn.active { background: var(--accent, #e53935); border-color: var(--accent, #e53935); color: #fff; }
+
+/* 首次進入遊戲：必須設定遊戲 ID */
+#idModal.is-forced {
+  z-index: 1000;
+  overflow-y: auto;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  background: rgba(4, 6, 10, 0.82);
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+#idModal.is-forced .modal-card { flex-shrink: 0; max-width: 100%; margin: auto; }
+#idModal.is-forced .text-input {
+  font-size: 16px;
+  min-height: 44px;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+}
+#idModal.is-forced #btnIdSave { min-height: 44px; }
+@media (max-height: 480px) {
+  #idModal.is-forced { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  #idModal.is-forced .modal-card { gap: 8px; padding: 12px; }
+}

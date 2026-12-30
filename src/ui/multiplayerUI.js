@@ -1,7 +1,8 @@
 // 多人連線介面模組：遊戲 ID 系統、跑跑卡丁車風房間列表、快速進房、建立房間、等候大廳
 import { TRACKS, isOpenTrack } from '../sim/track.js';
 import { CHAIR_TYPES, RIDERS, TITLES } from '../sim/chairs.js';
-import { validatePlayerId, suggestPlayerId, PLAYER_ID_MIN, PLAYER_ID_MAX } from '../sim/playerId.js';
+import { suggestPlayerId, PLAYER_ID_MIN, PLAYER_ID_MAX } from '../sim/playerId.js';
+import { validateChosenPlayerName as validatePlayerId } from './playerName.js';
 import { DEFAULT_SERVER_URL, getServerUrl, setServerUrlOverride } from '../net/serverConfig.js';
 import { ICONS, TRACK_ENV_LABEL } from './icons.js';
 import { LOBBY_CHAT_HTML } from './chatUI.js';
@@ -154,7 +155,7 @@ export const MP_OVERLAY_HTML = `
   </div>
 
   <div id="idModal" class="modal-backdrop hidden">
-    <form class="modal-card" id="idModalForm">
+    <form class="modal-card" id="idModalForm" role="dialog" aria-modal="true" aria-labelledby="idModalTitle">
       <div class="modal-head">
         <div>
           <div class="eyebrow">選手身分</div>
@@ -162,11 +163,11 @@ export const MP_OVERLAY_HTML = `
         </div>
         <button class="modal-close" id="btnIdModalClose" type="button" aria-label="關閉">${ICONS.close}</button>
       </div>
-      <p class="modal-desc">多人連線大廳、比賽排行榜、角色頭上與結算畫面都會顯示你的遊戲 ID。</p>
+      <p class="modal-desc" id="idModalDesc">多人連線大廳、比賽排行榜、角色頭上與結算畫面都會顯示你的遊戲 ID。</p>
       <div class="field-group">
-        <div class="field-label"><span>遊戲 ID</span><span style="color:var(--muted);">${PLAYER_ID_MIN}～${PLAYER_ID_MAX} 字</span></div>
+        <label class="field-label" for="idInput"><span>遊戲 ID</span><span style="color:var(--muted);">${PLAYER_ID_MIN}～${PLAYER_ID_MAX} 字</span></label>
         <div class="field-row">
-          <input class="text-input" id="idInput" type="text" maxlength="${PLAYER_ID_MAX}" placeholder="例如：辦公室椅王" autocomplete="off" />
+          <input class="text-input" id="idInput" type="text" maxlength="${PLAYER_ID_MAX}" placeholder="例如：辦公室椅王" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-describedby="idError" />
           <button class="btn small ghost" id="btnIdSuggest" type="button" title="隨機產生" style="flex:0 0 auto;">${ICONS.dice}</button>
         </div>
         <div class="field-hint">可輸入中文、英文、數字、空白及 _ - .（同一房間不可重複）</div>
@@ -280,16 +281,92 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
     onUpdateMenuId?.(ok ? save.playerName : '');
   }
 
+  let forcedIdModal = false;
+  let inertBackground = [];
+  let idComposing = false;
+  let idConfirmKey = null;
+  const idDefaultDesc = $('idModalDesc').textContent;
+
+  function syncIdViewport() {
+    const modal = $('idModal');
+    const vv = window.visualViewport;
+    if (!forcedIdModal || !vv || vv.scale > 1.01) {
+      for (const prop of ['top', 'bottom', 'height']) modal.style.removeProperty(prop);
+      $('idModalForm').style.removeProperty('max-height');
+      return;
+    }
+    modal.style.top = vv.offsetTop + 'px';
+    modal.style.bottom = 'auto';
+    modal.style.height = vv.height + 'px';
+    $('idModalForm').style.maxHeight = Math.max(120, vv.height - 24) + 'px';
+  }
+
+  function setForcedIdModal(forced) {
+    const modal = $('idModal');
+    modal.classList.toggle('is-forced', forced);
+    $('btnIdModalClose').classList.toggle('hidden', forced);
+    $('btnIdCancel').classList.toggle('hidden', forced);
+    $('idModalDesc').textContent = forced
+      ? '請先設定遊戲 ID 才能開始遊戲。排行榜、角色頭上與結算畫面都會顯示這個名字，之後仍可在主選單變更。'
+      : idDefaultDesc;
+    if (forced === forcedIdModal) return;
+    forcedIdModal = forced;
+    if (forced) {
+      // 背景不可點擊或用 Tab 取得焦點
+      for (let node = modal; node && node !== document.body; node = node.parentElement) {
+        const parent = node.parentElement;
+        if (!parent) break;
+        for (const sibling of parent.children) {
+          if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert) continue;
+          if (sibling.tagName === 'SCRIPT') continue;
+          sibling.inert = true;
+          inertBackground.push(sibling);
+        }
+      }
+      window.visualViewport?.addEventListener('resize', syncIdViewport);
+      window.visualViewport?.addEventListener('scroll', syncIdViewport);
+      syncIdViewport();
+      window.dispatchEvent(new Event('chair-racing:clear-input'));
+    } else {
+      for (const el of inertBackground) el.inert = false;
+      inertBackground = [];
+      idComposing = false;
+      window.visualViewport?.removeEventListener('resize', syncIdViewport);
+      window.visualViewport?.removeEventListener('scroll', syncIdViewport);
+      syncIdViewport();
+    }
+  }
+
   function openIdModal({ title = '設定你的遊戲 ID', onSaved = null } = {}) {
+    const forced = !hasValidPlayerId();
+    // 強制取名視窗已開啟時，保留原本等待中的動作與輸入內容
+    if (forced && forcedIdModal) {
+      if (onSaved) {
+        const prev = idModalCallback;
+        idModalCallback = prev ? (v) => { prev(v); onSaved(v); } : onSaved;
+      }
+      return;
+    }
     idModalCallback = onSaved;
-    $('idModalTitle').textContent = title;
-    $('idInput').value = save.playerName || '';
+    $('idModalTitle').textContent = forced ? '請先設定你的遊戲 ID' : title;
+    $('idInput').value = hasValidPlayerId() ? save.playerName : '';
     $('idError').textContent = '';
     $('idModal').classList.remove('hidden');
-    setTimeout(() => $('idInput').focus(), 40);
+    setForcedIdModal(forced);
+    setTimeout(() => {
+      if ($('idModal').classList.contains('hidden')) return;
+      // 手機上由玩家點擊輸入框開啟鍵盤，避免自動彈出使畫面跳動
+      if (forcedIdModal && matchMedia('(pointer: coarse)').matches) return;
+      $('idInput').focus({ preventScroll: true });
+    }, 40);
   }
 
   function closeIdModal() {
+    if (forcedIdModal && !hasValidPlayerId()) return;
+    if (forcedIdModal && document.activeElement instanceof HTMLElement && $('idModal').contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    setForcedIdModal(false);
     $('idModal').classList.add('hidden');
     idModalCallback = null;
   }
@@ -310,15 +387,18 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
   $('btnIdSuggest').onclick = () => {
     $('idInput').value = suggestPlayerId();
     $('idError').textContent = '';
-    $('idInput').focus();
+    if (!(forcedIdModal && matchMedia('(pointer: coarse)').matches)) $('idInput').focus({ preventScroll: true });
   };
+  $('idInput').addEventListener('compositionstart', () => { idComposing = true; });
+  $('idInput').addEventListener('compositionend', () => { idComposing = false; });
   $('idInput').addEventListener('input', () => {
-    const v = validatePlayerId($('idInput').value);
+    const v = validatePlayerId($('idInput').value.trim());
     $('idError').textContent = $('idInput').value.length === 0 ? '' : (v.ok ? '' : v.error);
   });
   $('idModalForm').onsubmit = (e) => {
     e.preventDefault();
-    const v = validatePlayerId($('idInput').value);
+    if (idComposing) return;
+    const v = validatePlayerId($('idInput').value.trim());
     if (!v.ok) {
       $('idError').textContent = v.error;
       return;
@@ -331,9 +411,58 @@ export function createMultiplayerUI({ $, client, save, persist, showToast, getAp
     }
     const cb = idModalCallback;
     closeIdModal();
-    showToast(`遊戲 ID 已設為「${v.value}」`);
+    showToast('遊戲 ID 已設為「' + v.value + '」');
     if (cb) cb(v.value);
   };
+
+  // 強制取名期間，鍵盤只用於輸入與視窗操作
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    window.addEventListener(type, (e) => {
+      if (!forcedIdModal) {
+        // 以 Enter 確認後，按住不放的重複事件不可觸發遊戲動作
+        if (idConfirmKey && e.code === idConfirmKey) {
+          if (type === 'keyup' || (type === 'keydown' && !e.repeat)) {
+            idConfirmKey = null;
+          } else {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+          }
+        }
+        return;
+      }
+      if (type === 'keyup') return; // 讓放開按鍵的事件清除遊戲按鍵狀態
+      e.stopImmediatePropagation();
+      if (type !== 'keydown') return;
+      const composing = idComposing || e.isComposing || e.keyCode === 229;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Enter' || e.code === 'NumpadEnter') {
+        if (composing) return;
+        if (e.target === $('btnIdSuggest')) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        $('idModalForm').requestSubmit();
+        if (!forcedIdModal) idConfirmKey = e.code;
+        return;
+      }
+      if (e.key === 'Tab') {
+        const items = [...$('idModal').querySelectorAll('input, button')].filter((el) => !el.disabled && el.getClientRects().length > 0);
+        if (!items.length) return;
+        e.preventDefault();
+        const i = items.indexOf(document.activeElement);
+        const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i + 1) % items.length;
+        items[next].focus({ preventScroll: true });
+      }
+    }, true);
+  }
+  document.addEventListener('focusin', (e) => {
+    if (forcedIdModal && !$('idModal').contains(e.target)) {
+      $('idInput').focus({ preventScroll: true });
+    }
+  });
 
   function setSrvStatus(mode, text, detail = '') {
     const pill = $('mpSrvPill');

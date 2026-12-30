@@ -27,6 +27,7 @@ export class Controls {
       if (this.onAnyKey) this.onAnyKey(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('chair-racing:clear-input', () => this.keys.clear());
     // 開始在輸入框打字時清掉已按下的遊戲按鍵
     window.addEventListener('focusin', (e) => { if (isTypingTarget(e.target)) this.keys.clear(); });
     window.addEventListener('blur', () => {

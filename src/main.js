@@ -28,7 +28,7 @@ import { applyVictoryPose, resetVictoryPose } from './render/victoryPoses.js';
 import {
   ICONS, CHAIR_ICON_MAP, PET_ICON_MAP, TRACK_ENV_LABEL, LOADING_TIPS, buildTrackSvg,
 } from './ui/icons.js';
-import { validatePlayerId } from './sim/playerId.js';
+import { validateChosenPlayerName as validatePlayerId } from './ui/playerName.js';
 import { MultiplayerClient } from './net/MultiplayerClient.js';
 import { MP_OVERLAY_HTML, createMultiplayerUI, esc } from './ui/multiplayerUI.js';
 import { RACE_CHAT_HTML, createChatUI, isTypingTarget } from './ui/chatUI.js';
@@ -1126,7 +1126,7 @@ function queuePendingRecord(payload) {
 
 let flushingPending = false;
 async function flushPendingRecords() {
-  if (flushingPending) return;
+  if (flushingPending || !validatePlayerId(save.playerName || '').ok) return;
   const list = loadPendingRecords();
   if (!list.length) return;
   flushingPending = true;
@@ -1390,7 +1390,7 @@ function serverRecordHtml(info) {
 }
 
 async function uploadRaceRecord(info, payload) {
-  if (!payload.name) { info.server = { state: 'noid' }; if (lastResultsRecord === info) renderResultsRecords(info); return; }
+  if (!validatePlayerId(payload.name || '').ok) { info.server = { state: 'noid' }; if (lastResultsRecord === info) renderResultsRecords(info); return; }
   const res = await submitServerRecord(payload);
   if (res.ok) {
     info.server = { state: 'ok', res };
@@ -2731,6 +2731,10 @@ async function goMpLobby(room) {
 }
 
 async function startMultiplayerRace(msg) {
+  if (!validatePlayerId(save.playerName || '').ok) {
+    mpUI.requirePlayerId(() => startMultiplayerRace(msg));
+    return;
+  }
   const { config, yourId, state: initialState } = msg;
   mpUI.exitHub();
   previewLock = null;
@@ -2913,6 +2917,10 @@ function endRace() {
 }
 
 async function startRace({ ghostChallenge = false, dailyChallenge = null, elimination = false } = {}) {
+  if (!validatePlayerId(save.playerName || '').ok) {
+    mpUI.requirePlayerId(() => startRace({ ghostChallenge, dailyChallenge, elimination }));
+    return;
+  }
   const daily = dailyChallenge || null;
   isDailyChallenge = !!daily;
   isGhostChallenge = !!ghostChallenge && !isDailyChallenge;
@@ -4136,9 +4144,13 @@ function buildPreloadEnvList(initialEid) {
 
   requestAnimationFrame(frame);
   // 若頁面重新整理或手機背景被回收前仍在有效房間內，優先自動連回原房間
-  if (!mpUI.tryResumeSavedSession() && mpUI.hasPendingUrlRoom) {
-    mpUI.requirePlayerId(() => goMpHub());
-  }
+  const wasUnnamed = !validatePlayerId(save.playerName || '').ok;
+  mpUI.requirePlayerId(() => {
+    if (wasUnnamed) flushPendingRecords();
+    if (!mpUI.tryResumeSavedSession() && mpUI.hasPendingUrlRoom) {
+      mpUI.requirePlayerId(() => goMpHub());
+    }
+  });
   syncGhostToggleButtons();
   window.__chairRacing = {
     get state() { return state; },
