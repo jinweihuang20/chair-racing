@@ -1700,6 +1700,8 @@ const CHAIR_ARCHETYPE = {
   gaming: '高速型',
   folding: '靈活型',
   sofa: '穩重型',
+  // 電競椅同性能外觀款
+  executive: '同性能', barber: '同性能', ergonomic: '同性能', deskchair: '同性能', massage: '同性能', throne: '同性能',
 };
 
 function wheelTag(w) {
@@ -1957,7 +1959,7 @@ function renderGarage() {
   } else if (garageTab === 'chair') {
     const secC = makeSection('底盤椅型', '影響操控');
     const cGrid = document.createElement('div');
-    cGrid.className = 'rider-grid';
+    cGrid.className = 'rider-grid chair-grid';
     for (const o of Object.values(CHAIR_TYPES)) {
       const active = o.id === c.chairType;
       const b = document.createElement('button');
@@ -3994,6 +3996,7 @@ function frame(now) {
     if (!manualOrbitActive) showAngle += dt * 0.45;
     if (state === 'garage' && garageTab === 'pose') previewPoseTime += dt;
     poseShowScene();
+    if (showChair.userData.animate) showChair.userData.animate(now * 0.001, showChair.userData);
     const acc = showChair.userData.accessory;
     if (acc && acc.userData.spin) acc.userData.spin.rotation.z += dt * 8;
     if (acc && acc.userData.jetGlow) acc.userData.jetGlow.emissiveIntensity = 0.7 + 0.3 * Math.sin(now * 0.005);

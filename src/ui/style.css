@@ -3046,3 +3046,17 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   #idModal.is-forced { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
   #idModal.is-forced .modal-card { gap: 8px; padding: 12px; }
 }
+
+/* 椅子選擇：共 10 款。手機直向 3 欄、手機橫向與桌機側欄較窄時 2 欄，名稱可換行不截斷 */
+.chair-grid .chair-card b { line-height: 1.2; word-break: keep-all; }
+.chair-grid .chair-card { min-height: 64px; justify-content: center; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .chair-grid { grid-template-columns: repeat(2, 1fr); }
+  .chair-grid .chair-card { flex-direction: row; gap: 8px; min-height: 44px; padding: 6px 8px; }
+  .chair-grid .chair-card svg { width: 22px; height: 22px; flex-shrink: 0; }
+}
+@media (min-width: 900px) and (min-height: 521px) {
+  .chair-grid { grid-template-columns: repeat(2, 1fr); }
+  .chair-grid .chair-card { flex-direction: row; gap: 8px; min-height: 48px; }
+}
+.chair-grid .chair-card small { white-space: nowrap; }

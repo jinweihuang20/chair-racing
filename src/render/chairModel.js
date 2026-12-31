@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, meshFabricTexture, clothTexture } from './assets.js';
+import { buildExtraChair } from './extraChairs.js';
 import { createRealisticRider } from './riders.js';
 import { RIDERS } from '../sim/chairs.js';
 
@@ -8,7 +9,11 @@ import { RIDERS } from '../sim/chairs.js';
 // 結構：root > lean（保留，不再傾斜）> [base（椅腳與輪子，永遠貼地）, sway（上半部依椅子類型左右搖）> swivel（椅面，會慣性旋轉）> rider]
 
 // 上半部左右搖的幅度倍率：電競椅椅背高、搖得明顯；辦公椅較硬，只小幅搖；摺疊椅是剛性骨架，不搖。
-export const SWAY_FACTOR = { gaming: 1.0, office: 0.45, folding: 0, sofa: 0.3 };
+export const SWAY_FACTOR = {
+  gaming: 1.0, office: 0.45, folding: 0, sofa: 0.3,
+  // 電競椅同性能外觀款：比電競椅穩，晃動較小；厚重的按摩椅與王座椅更小
+  executive: 0.55, barber: 0.55, ergonomic: 0.6, deskchair: 0.5, massage: 0.35, throne: 0.4,
+};
 
 const matCache = new Map();
 let flagTexShared = null;
@@ -77,7 +82,12 @@ function racePlateTexture(numText = '07') {
 }
 
 // ---------- 椅背改裝（純裝飾） ----------
-function buildBackStyle(kind, chairType, c) {
+// 新外觀款的椅背高度接近電競椅，椅背改裝沿用電競椅的位置
+const EXTRA_CHAIR_IDS = new Set(['executive', 'barber', 'ergonomic', 'deskchair', 'massage', 'throne']);
+const backAnchorType = (t) => (EXTRA_CHAIR_IDS.has(t) ? 'gaming' : t);
+
+function buildBackStyle(kind, chairTypeIn, c) {
+  const chairType = backAnchorType(chairTypeIn);
   if (!kind || kind === 'standard') return null;
   const g = new THREE.Group();
   g.userData.kind = kind;
@@ -179,7 +189,8 @@ function buildBackStyle(kind, chairType, c) {
 }
 
 // ---------- 座墊改裝（純裝飾，薄型設計避免人物懸浮） ----------
-function buildSeatPad(kind, chairType, c, seatTop) {
+function buildSeatPad(kind, chairTypeIn, c, seatTop) {
+  const chairType = backAnchorType(chairTypeIn);
   if (!kind || kind === 'standard') return null;
   const g = new THREE.Group();
   g.userData.kind = kind;
@@ -909,7 +920,7 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
   if (c.chairType === 'gaming') parts = buildGaming(c);
   else if (c.chairType === 'folding') parts = buildFolding(c);
   else if (c.chairType === 'sofa') parts = buildSofa(c);
-  else parts = buildOffice(c);
+  else parts = buildExtraChair(c.chairType, c, { THREE, mesh, shared, cached, fiveStarBase, gasLift, makeCaster, tube, stitchLoop, seamMaterial, upholsteryMaterial, meshFabricTexture }) || buildOffice(c);
 
   const root = new THREE.Group();
   const lean = new THREE.Group();
@@ -940,7 +951,7 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
     accessory.position.set(...m);
     parts.swivel.add(accessory);
   }
-  root.userData = { lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, seatPad, backStyle, casters: parts.base.userData.casters || [], backrestFront: c.backrestFront !== false };
+  root.userData = { animate: parts.animate || null, lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, seatPad, backStyle, casters: parts.base.userData.casters || [], backrestFront: c.backrestFront !== false };
   return root;
 }
 

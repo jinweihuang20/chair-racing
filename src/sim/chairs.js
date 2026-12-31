@@ -66,6 +66,20 @@ export const CHAIR_TYPES = {
   },
 };
 
+// 電競椅同性能外觀款：數值直接由電競椅展開，只有 id、名稱、說明不同，永遠不會和電競椅的性能脫鉤。
+// 全部免費開放；排行榜／紀錄目前不分椅子，幽靈車只記錄椅子外觀。
+function gamingSkin(id, name, desc) {
+  return { ...CHAIR_TYPES.gaming, id, name, desc };
+}
+Object.assign(CHAIR_TYPES, {
+  executive: gamingSkin('executive', '主管皮椅', '高椅背黑色真皮配木質扶手，老闆親自下場飆車。性能同電競椅。'),
+  barber: gamingSkin('barber', '理髮椅', '紅白皮面、鍍鉻腳踏與油壓底座，旁邊還有旋轉燈柱。性能同電競椅。'),
+  ergonomic: gamingSkin('ergonomic', '人體工學網椅', '大頭枕加透氣網布椅背，工程師的加班神椅。性能同電競椅。'),
+  deskchair: gamingSkin('deskchair', '電腦桌附椅', '椅子連著小桌板，螢幕和鍵盤一起上場比賽。性能同電競椅。'),
+  massage: gamingSkin('massage', '按摩椅', '又大又厚的按摩椅，扶手有按鈕，比賽中也在微微震動。性能同電競椅。'),
+  throne: gamingSkin('throne', '王座椅', '金色雕花骨架配紅絨布，全場最浮誇的一把。性能同電競椅。'),
+});
+
 export const WHEEL_OPTIONS = {
   standard: { id: 'standard', name: '標準橡膠輪', speedMul: 1.0, gripMul: 1.0, rollMul: 1.0 },
   racing: { id: 'racing', name: '競速滑輪', speedMul: 1.04, gripMul: 0.95, rollMul: 0.7 },

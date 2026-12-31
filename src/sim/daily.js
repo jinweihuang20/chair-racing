@@ -20,7 +20,8 @@ export const DAILY_COURSES = [
   'warehouse',
 ];
 
-export const DAILY_CHAIRS = Object.keys(CHAIR_TYPES);
+// 固定為原本四款椅子：之後新增的外觀款不加入輪替，避免改變每日挑戰的椅子安排（客戶端與伺服器需一致）。
+export const DAILY_CHAIRS = ['office', 'gaming', 'folding', 'sofa'];
 
 // 排除自動油門選手（例如阿殘，速度上限只有一般 4 成）
 export const DAILY_RIDERS = Object.values(RIDERS)
