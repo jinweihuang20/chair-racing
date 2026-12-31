@@ -3047,7 +3047,7 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   #idModal.is-forced .modal-card { gap: 8px; padding: 12px; }
 }
 
-/* 椅子選擇：共 10 款。手機直向 3 欄、手機橫向與桌機側欄較窄時 2 欄，名稱可換行不截斷 */
+/* 椅子選擇：共 11 款。手機直向 3 欄、手機橫向與桌機側欄較窄時 2 欄，名稱可換行不截斷 */
 .chair-grid .chair-card b { line-height: 1.2; word-break: keep-all; }
 .chair-grid .chair-card { min-height: 64px; justify-content: center; }
 @media (orientation: landscape) and (max-height: 520px) {
@@ -3060,3 +3060,22 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   .chair-grid .chair-card { flex-direction: row; gap: 8px; min-height: 48px; }
 }
 .chair-grid .chair-card small { white-space: nowrap; }
+
+/* 加入技術滑板後共 11 款，略為壓縮卡片高度並避免橫向溢出 */
+.chair-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.chair-grid .chair-card { min-width: 0; }
+.chair-grid .chair-card b { max-width: 100%; overflow-wrap: anywhere; }
+@media (orientation: portrait) and (max-width: 899px) {
+  .chair-grid .chair-card { min-height: 54px; padding: 6px 4px; gap: 2px; }
+  .chair-grid .chair-card svg { width: 23px; height: 23px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .chair-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chair-grid .chair-card { flex-direction: column; gap: 2px; min-height: 42px; padding: 4px; }
+  .chair-grid .chair-card svg { display: none; }
+  .chair-grid .chair-card b { font-size: 12px; }
+}
+@media (min-width: 900px) and (min-height: 521px) {
+  .chair-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chair-grid .chair-card { min-height: 43px; padding-top: 4px; padding-bottom: 4px; }
+}

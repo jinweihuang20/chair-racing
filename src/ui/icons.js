@@ -76,6 +76,7 @@ export const CHAIR_ICON_MAP = {
   gaming: ICONS.chairGaming,
   folding: ICONS.chairFolding,
   sofa: ICONS.chairSofa,
+  skateboard: svg('<path d="M2.5 10.5c1 2 2.2 2.5 4 2.5h11c1.8 0 3-.5 4-2.5"/><path d="M4 14.5c.8.8 1.7 1 3 1h10c1.3 0 2.2-.2 3-1"/><circle cx="7.5" cy="18" r="1.6"/><circle cx="16.5" cy="18" r="1.6"/>'),
 };
 
 export const TRACK_ENV_LABEL = {

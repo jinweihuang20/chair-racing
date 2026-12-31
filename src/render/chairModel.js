@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { pbrSet, meshFabricTexture, clothTexture } from './assets.js';
 import { buildExtraChair } from './extraChairs.js';
+import { SKATE_TOP, skateSurface, skateSlope } from './skateboard.js';
 import { createRealisticRider } from './riders.js';
 import { RIDERS } from '../sim/chairs.js';
 
@@ -13,6 +14,7 @@ export const SWAY_FACTOR = {
   gaming: 1.0, office: 0.45, folding: 0, sofa: 0.3,
   // 電競椅同性能外觀款：比電競椅穩，晃動較小；厚重的按摩椅與王座椅更小
   executive: 0.55, barber: 0.55, ergonomic: 0.6, deskchair: 0.5, massage: 0.35, throne: 0.4,
+  skateboard: 0.7,
 };
 
 const matCache = new Map();
@@ -84,11 +86,13 @@ function racePlateTexture(numText = '07') {
 // ---------- 椅背改裝（純裝飾） ----------
 // 新外觀款的椅背高度接近電競椅，椅背改裝沿用電競椅的位置
 const EXTRA_CHAIR_IDS = new Set(['executive', 'barber', 'ergonomic', 'deskchair', 'massage', 'throne']);
-const backAnchorType = (t) => (EXTRA_CHAIR_IDS.has(t) ? 'gaming' : t);
+const backAnchorType = (t) => (EXTRA_CHAIR_IDS.has(t) || t === 'skateboard' ? 'gaming' : t);
 
 function buildBackStyle(kind, chairTypeIn, c) {
   const chairType = backAnchorType(chairTypeIn);
   if (!kind || kind === 'standard') return null;
+  // 滑板沒有椅背：隱藏頭枕與腰靠；號碼牌改貼在後翹板面上
+  if (chairTypeIn === 'skateboard' && kind !== 'number') return null;
   const g = new THREE.Group();
   g.userData.kind = kind;
   const acc = accentMaterial(c.accent || '#b08d57');
@@ -183,7 +187,23 @@ function buildBackStyle(kind, chairTypeIn, c) {
         plate.add(rivet);
       }
     }
-    g.add(plate);
+    if (chairTypeIn === 'skateboard') {
+      // 平貼後翹板面，號碼朝上
+      const z = -0.555;
+      const mount = new THREE.Group();
+      mount.position.set(0, skateSurface(z) + 0.014, z);
+      mount.rotation.x = -Math.atan(skateSlope(z));
+      plate.position.set(0, 0, 0);
+      plate.rotation.set(0, 0, 0);
+      const flat = new THREE.Group();
+      flat.rotation.x = -Math.PI / 2;
+      flat.add(plate);
+      mount.add(flat);
+      mount.scale.setScalar(0.68);
+      g.add(mount);
+    } else {
+      g.add(plate);
+    }
   }
   return g;
 }
@@ -194,9 +214,10 @@ function buildSeatPad(kind, chairTypeIn, c, seatTop) {
   if (!kind || kind === 'standard') return null;
   const g = new THREE.Group();
   g.userData.kind = kind;
-  const w = chairType === 'folding' ? 0.39 : chairType === 'sofa' ? 0.5 : 0.46;
-  const d = chairType === 'folding' ? 0.37 : chairType === 'sofa' ? 0.42 : 0.44;
-  const z = chairType === 'gaming' ? 0.02 : chairType === 'folding' ? 0.0 : chairType === 'sofa' ? 0.03 : 0.01;
+  const skate = chairTypeIn === 'skateboard';
+  const w = skate ? 0.33 : chairType === 'folding' ? 0.39 : chairType === 'sofa' ? 0.5 : 0.46;
+  const d = skate ? 0.34 : chairType === 'folding' ? 0.37 : chairType === 'sofa' ? 0.42 : 0.44;
+  const z = skate ? -0.02 : chairType === 'gaming' ? 0.02 : chairType === 'folding' ? 0.0 : chairType === 'sofa' ? 0.03 : 0.01;
   const acc = accentMaterial(c.accent || '#b08d57');
 
   if (kind === 'gel') {
@@ -850,6 +871,7 @@ function buildRider(c, seatTop, type, variant) {
     helmet: c.helmet || 'none',
     helmetColor: c.helmetColor || '#24272c',
     autoRider: !!RIDERS[variant]?.autoThrottle,
+    lowSeat: type === 'skateboard',
   }, c.backrestFront === false);
   if (real) return real;
   const M = riderMaterials(c.riderColor || '#3b5b8c');
@@ -887,7 +909,7 @@ function buildRider(c, seatTop, type, variant) {
   // 手臂：往前握住想像中的方向盤/扶手
   const armY = hipY + 0.41;
   const handZ = type === 'folding' ? 0.2 : 0.22;
-  const handY = type === 'folding' ? seatTop + 0.2 : 0.74;
+  const handY = type === 'folding' || type === 'skateboard' ? seatTop + 0.2 : 0.74;
   const handX = type === 'folding' ? 0.2 : 0.27;
   for (const s of [-1, 1]) {
     const shoulder = [s * 0.21, armY, -0.03];
@@ -902,16 +924,35 @@ function buildRider(c, seatTop, type, variant) {
   // 腿
   for (const s of [-1, 1]) {
     const hip = [s * 0.1, hipY - 0.02, 0.02];
-    const knee = [s * 0.13, seatTop - 0.02, 0.36];
-    const ankle = [s * 0.12, 0.12, 0.34];
+    const skate = type === 'skateboard';
+    const fx = skate ? s * 0.30 : s * 0.12;
+    const knee = skate ? [s * 0.28, seatTop + 0.20, 0.30] : [s * 0.13, seatTop - 0.02, 0.36];
+    const ankle = [fx, 0.12, skate ? 0.42 : 0.34];
     rider.add(limb(hip, knee, 0.07, M.pants));
     rider.add(limb(knee, ankle, 0.055, M.pants));
-    const shoe = mesh(new RoundedBoxGeometry(0.1, 0.07, 0.25, 3, 0.03), M.shoes, s * 0.12, 0.065, 0.41);
+    const shoe = mesh(new RoundedBoxGeometry(0.1, 0.07, 0.25, 3, 0.03), M.shoes, fx, 0.065, ankle[2] + 0.07);
     rider.add(shoe);
-    rider.add(mesh(new RoundedBoxGeometry(0.105, 0.025, 0.26, 2, 0.01), M.sole, s * 0.12, 0.02, 0.41));
+    rider.add(mesh(new RoundedBoxGeometry(0.105, 0.025, 0.26, 2, 0.01), M.sole, fx, 0.02, ankle[2] + 0.07));
   }
   rider.userData.upper = upper;
   return rider;
+}
+
+// 滑板配件都固定在騎士身後的板面上
+function adaptSkateAccessory(accessory, c) {
+  if (c.accessory === 'jet') {
+    // 雙鋼瓶縮小後立在騎士身後，噴嘴朝下固定於板面支架
+    accessory.scale.setScalar(0.62);
+    accessory.position.set(0, skateSurface(-0.32) + 0.192 * 0.62, -0.275);
+  } else if (c.accessory === 'umbrella') {
+    // 折傘橫放在後板
+    const umb = accessory.children[0];
+    umb.rotation.set(0, 0, Math.PI / 2);
+    umb.scale.setScalar(0.62);
+    accessory.position.set(0, skateSurface(-0.36) + 0.020, -0.36);
+  } else if (c.accessory === 'horn') {
+    accessory.rotation.y = Math.PI;
+  }
 }
 
 export function buildChair(custom, { withRider = true, riderVariant } = {}) {
@@ -929,7 +970,7 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
   // 上半部搖擺：椅腳與輪子留在 lean 下保持貼地；椅面、椅背、騎士放在 sway 下，
   // 以氣壓棒頂端（椅面下方）為支點左右搖，輪子不會跟著轉進地面。
   const sway = new THREE.Group();
-  const pivotY = c.chairType === 'folding' ? 0.44 : 0.4;
+  const pivotY = c.chairType === 'skateboard' ? 0.07 : c.chairType === 'folding' ? 0.44 : 0.4;
   sway.position.y = pivotY;
   parts.swivel.position.y = -pivotY;
   sway.add(parts.swivel);
@@ -949,9 +990,14 @@ export function buildChair(custom, { withRider = true, riderVariant } = {}) {
     accessory = buildAccessory(c.accessory, c);
     const m = parts.accessoryMount[c.accessory] || parts.accessoryMount.fan;
     accessory.position.set(...m);
+    if (c.chairType === 'skateboard') adaptSkateAccessory(accessory, c);
     parts.swivel.add(accessory);
   }
   root.userData = { animate: parts.animate || null, lean, sway, swayFactor: SWAY_FACTOR[c.chairType] ?? SWAY_FACTOR.office, base: parts.base, swivel: parts.swivel, rider, accessory, seatPad, backStyle, casters: parts.base.userData.casters || [], backrestFront: c.backrestFront !== false };
+  if (parts.skateWheels) {
+    root.userData.groundParts = parts.skateWheels;
+    root.userData.nitroMount = { y: SKATE_TOP, tailLift: 0.095, z: -0.675, x: 0.075 };
+  }
   return root;
 }
 

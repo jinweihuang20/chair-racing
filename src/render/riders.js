@@ -165,6 +165,40 @@ export function createRealisticRider(seatTop, variant, outfit, forward = false) 
   });
   rider.userData.rigged = morphMeshes.length > 0;
   rider.userData.floorFix = morphMeshes.map(prepareFloorFix).filter(Boolean);
+  if (opts.lowSeat) {
+    for (const f of rider.userData.floorFix) {
+      const n = f.pos.count;
+      const mask = new Float32Array(n);
+      const sideSign = new Float32Array(n);
+      for (let k = 0; k < n; k++) {
+        let dl = 0, dr = 0;
+        for (let i = 0; i < f.morphs.length; i++) {
+          const a = f.morphs[i].array;
+          const d = Math.abs(a[k * 3]) + Math.abs(a[k * 3 + 1]) + Math.abs(a[k * 3 + 2]);
+          if (f.sideNames[i] === 'L') dl = Math.max(dl, d);
+          else if (f.sideNames[i] === 'R') dr = Math.max(dr, d);
+        }
+        const d = Math.max(dl, dr);
+        mask[k] = smoothstep(0.004, 0.07, d);
+        sideSign[k] = dl + dr > 1e-6 ? (dl - dr) / (dl + dr) : 0;
+      }
+      const shin = new Float32Array(n);
+      const foot = new Float32Array(n);
+      const knees = [[], []];
+      const ankles = [[], []];
+      const seat = VARIANTS[vi].seatY;
+      for (let k = 0; k < n; k++) {
+        const y = f.base[k * 3 + 1];
+        shin[k] = mask[k] * (1 - smoothstep(seat - 0.16, seat + 0.005, y));
+        foot[k] = 1 - smoothstep(0.10, 0.19, y);
+        if (mask[k] > 0.6 && y > 0.09 && y < 0.15) ankles[sideSign[k] >= 0 ? 0 : 1].push(k);
+        if (mask[k] > 0.6 && y > seat - 0.08 && y < seat + 0.015) {
+          knees[sideSign[k] >= 0 ? 0 : 1].push(k);
+        }
+      }
+      f.low = { mask, sideSign, shin, foot, knees, ankles, offset: new Float32Array(n * 3), seatY: VARIANTS[vi].seatY, drop: -(seatTop - VARIANTS[vi].seatY - 0.012), forward: useFwd };
+    }
+  }
   // weights: { L_lift: 0..1, ... }
   rider.userData.setLegPose = (weights) => {
     for (const o of morphMeshes) {
@@ -178,6 +212,7 @@ export function createRealisticRider(seatTop, variant, outfit, forward = false) 
     }
   };
   rider.userData.keepFeetAboveFloor = (floorY = 0, floorPlane = null) => keepFeetAboveFloor(rider, floorY, floorPlane);
+  if (opts.lowSeat) rider.userData.keepFeetAboveFloor(0);
   return rider;
 }
 
@@ -228,12 +263,108 @@ function prepareFloorFix(mesh) {
   // 每側「應該踩在地上」的姿勢（plant／stroke／end／brake）在形態鍵中的索引，用來算貼地權重
   const contactIdx = {};
   for (const side of ['L', 'R']) contactIdx[side] = ['plant', 'stroke', 'end', 'brake'].map((k) => dict[`${side}_${k}`]).filter((i) => i !== undefined);
+  const sideNames = [];
+  for (const name in dict) sideNames[dict[name]] = name[0];
   return {
+    sideNames,
     mesh, pos, base: Float32Array.from(pos.array), weights, contactIdx,
     morphs: mesh.geometry.morphAttributes.position,
     cur: new Float32Array(pos.count * 3),
     lift: { L: 0, R: 0 },
   };
+}
+
+// 坐在低矮滑板上：大腿往板子兩側張開，小腿伸向地面；鞋子保持原本朝向。
+const _p1 = new THREE.Vector3();
+const _p2 = new THREE.Vector3();
+const _u1 = new THREE.Vector3();
+const _u2 = new THREE.Vector3();
+const _yAxis = new THREE.Vector3(0, 1, 0);
+
+function deformLowSeat(f) {
+  const { cur, low } = f;
+  const { mask, offset, drop, shin, foot, knees, ankles, sideSign, seatY } = low;
+  const legs = low.legs || (low.legs = [0, 1].map(() => ({
+    H: new THREE.Vector3(), K: new THREE.Vector3(), A: new THREE.Vector3(),
+    K2: new THREE.Vector3(), A2: new THREE.Vector3(),
+    qt: new THREE.Quaternion(), qs: new THREE.Quaternion(), qf: new THREE.Quaternion(),
+  })));
+  for (let si = 0; si < 2; si++) {
+    const sign = si === 0 ? 1 : -1;
+    const L = legs[si];
+    L.H.set(sign * 0.105, seatY + 0.065, -0.035);
+    L.K.set(0, 0, 0);
+    L.A.set(0, 0, 0);
+    for (const k of knees[si]) { L.K.x += cur[k * 3]; L.K.y += cur[k * 3 + 1]; L.K.z += cur[k * 3 + 2]; }
+    for (const k of ankles[si]) { L.A.x += cur[k * 3]; L.A.y += cur[k * 3 + 1]; L.A.z += cur[k * 3 + 2]; }
+    L.K.multiplyScalar(1 / (knees[si].length || 1));
+    L.A.multiplyScalar(1 / (ankles[si].length || 1));
+
+    // 大腿稍微向外、向上抬起膝蓋，小腿再往下踩到地面
+    const kx = L.K.x - L.H.x, ky = L.K.y - L.H.y, kz = L.K.z - L.H.z;
+    const ax = L.A.x - L.H.x, az = L.A.z - L.H.z;
+    const outer = Math.min(sign * kx, sign * ax);
+    const spread = 0.10 + 0.45 * (1 - smoothstep(0.08, 0.27, outer));
+    const cyaw = Math.cos(sign * spread), syaw = Math.sin(sign * spread);
+    const rx = kx * cyaw + kz * syaw;
+    const rz = -kx * syaw + kz * cyaw;
+    const thighLen = Math.hypot(kx, ky, kz) || 0.3;
+    const rad = Math.hypot(rx, rz) || 1;
+    // 膝蓋維持在比臀部稍高的位置
+    const wantK = Math.max(ky, 0.10);
+    const nkY = Math.min(wantK, thighLen * 0.65);
+    const nkR = Math.sqrt(Math.max(0.001, thighLen * thighLen - nkY * nkY));
+    _u1.set(kx, ky, kz).normalize();
+    _u2.set(rx / rad * nkR, nkY, rz / rad * nkR).normalize();
+    L.qt.setFromUnitVectors(_u1, _u2);
+    L.K2.copy(L.K).sub(L.H).applyQuaternion(L.qt).add(L.H);
+
+    // 腳踝移回地面高度，保留原本抬腳的高度，並放到板子兩側
+    _u1.copy(L.A).sub(L.K);
+    // 與大腿使用相同的外張角度，保留踩地時前後移動
+    let tx = ax * cyaw + az * syaw + L.H.x;
+    const tz = -ax * syaw + az * cyaw + L.H.z;
+    if (sign * tx < 0.29) tx = sign * 0.29;
+    L.A2.set(tx, L.A.y + drop, tz);
+
+    _u2.copy(L.A2).sub(L.K2).normalize();
+    _u1.normalize();
+    L.qs.setFromUnitVectors(_u1, _u2);
+
+    // 鞋子依大腿外張方向轉動，鞋底保持水平
+    L.qf.setFromAxisAngle(_yAxis, sign * spread);
+  }
+
+  for (let k = 0; k < cur.length / 3; k++) {
+    const i = k * 3;
+    const x = cur[i], y = cur[i + 1], z = cur[i + 2];
+    const m = mask[k];
+    let nx = x, ny = y, nz = z;
+    if (m > 0) {
+      const L = legs[sideSign[k] >= 0 ? 0 : 1];
+      _p1.set(x, y, z).sub(L.H).applyQuaternion(L.qt).add(L.H);
+      nx = x + (_p1.x - x) * m;
+      ny = y + (_p1.y - y) * m;
+      nz = z + (_p1.z - z) * m;
+      const t = shin[k];
+      if (t > 0) {
+        _p2.set(x, y, z).sub(L.K).applyQuaternion(L.qs).add(L.K2);
+        const q = foot[k];
+        if (q > 0) {
+          _u1.set(x - L.A.x, y - L.A.y, z - L.A.z).applyQuaternion(L.qf).add(L.A2);
+          _p2.lerp(_u1, q);
+        }
+        nx += (_p2.x - nx) * t;
+        ny += (_p2.y - ny) * t;
+        nz += (_p2.z - nz) * t;
+      }
+    } else {
+      const worldY = y - drop;
+      if (worldY < 0.12 && (Math.abs(x) > 0.15 || z < -0.17 || z > 0.16)) ny += 0.12 - worldY;
+    }
+    offset[i] = nx - x; offset[i + 1] = ny - y; offset[i + 2] = nz - z;
+    cur[i] = nx; cur[i + 1] = ny; cur[i + 2] = nz;
+  }
 }
 
 const _v = new THREE.Vector3();
@@ -255,6 +386,7 @@ function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
       const m = morphs[i].array;
       for (let k = 0; k < n * 3; k++) cur[k] += w * m[k];
     }
+    if (f.low) deformLowSeat(f);
     // 模型局部 +Y 在世界座標的方向，用來把「世界高度差」換算成局部上下移動量
     const mw = mesh.matrixWorld;
     _up.set(0, 1, 0).transformDirection(mw);
@@ -294,6 +426,18 @@ function keepFeetAboveFloor(rider, floorY = 0, floorPlane = null) {
     }
     f.lift = lift;
     const wL = weights.L, wR = weights.R;
+    if (f.low) {
+      // GPU 會再加上形態鍵，因此這裡存回「原始座標 + 低坐姿修正量」
+      const out = f.low.offset;
+      for (let k = 0; k < n; k++) {
+        const dy = lift.L * wL[k] + lift.R * wR[k];
+        pos.array[k * 3] = base[k * 3] + out[k * 3];
+        pos.array[k * 3 + 1] = base[k * 3 + 1] + out[k * 3 + 1] + dy;
+        pos.array[k * 3 + 2] = base[k * 3 + 2] + out[k * 3 + 2];
+      }
+      pos.needsUpdate = true;
+      continue;
+    }
     for (let k = 0; k < n; k++) {
       const dy = lift.L * wL[k] + lift.R * wR[k];
       pos.array[k * 3 + 1] = base[k * 3 + 1] + dy;

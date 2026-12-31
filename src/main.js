@@ -1701,7 +1701,7 @@ const CHAIR_ARCHETYPE = {
   folding: '靈活型',
   sofa: '穩重型',
   // 電競椅同性能外觀款
-  executive: '同性能', barber: '同性能', ergonomic: '同性能', deskchair: '同性能', massage: '同性能', throne: '同性能',
+  executive: '同性能', barber: '同性能', ergonomic: '同性能', deskchair: '同性能', massage: '同性能', throne: '同性能', skateboard: '同性能',
 };
 
 function wheelTag(w) {
@@ -2257,7 +2257,7 @@ function groundChairOnStudio(ch) {
   ch.position.y = 0;
   ch.updateMatrixWorld(true);
   let minY = Infinity;
-  const casters = ch.userData.casters || [];
+  const casters = ch.userData.groundParts || ch.userData.casters || [];
   for (const c of casters) {
     _groundBox.setFromObject(c);
     if (!_groundBox.isEmpty()) minY = Math.min(minY, _groundBox.min.y);

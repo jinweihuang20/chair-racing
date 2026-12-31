@@ -41,11 +41,13 @@ export class NitroFx {
         group.rotation.y = Math.PI;
       }
       const flames = [];
-      for (const x of [-0.16, 0.16]) {
+      const low = v.model.userData?.nitroMount;
+      for (const x of low ? [-low.x, low.x] : [-0.16, 0.16]) {
         const outer = new THREE.Mesh(this.flameGeo, this.flameMat);
         const core = new THREE.Mesh(this.coreGeo, this.coreMat);
-        outer.position.set(x, 0.28, -0.42);
-        core.position.set(x, 0.28, -0.42);
+        // 滑板的氮氣從車尾翹板末端噴出
+        outer.position.set(x, low ? low.y + low.tailLift : 0.28, low ? low.z : -0.42);
+        core.position.set(x, low ? low.y + low.tailLift : 0.28, low ? low.z : -0.42);
         group.add(outer);
         group.add(core);
         flames.push(outer, core);
@@ -81,7 +83,7 @@ export class NitroFx {
         const sp = it.sparks[k];
         const u = (time * 2.4 + k * 0.17 + it.phase) % 1;
         const side = (k % 2 === 0 ? -1 : 1) * (0.08 + (k % 3) * 0.04);
-        sp.position.set(side, 0.22 + Math.sin(k * 1.7) * 0.06, -0.5 - u * 0.85);
+        sp.position.set(side, 0.22 + Math.sin(k * 1.7) * 0.06, (it.model.userData?.nitroMount ? -0.7 : -0.5) - u * 0.85);
         const sc = (1 - u) * (nitro ? 1 : 0.7);
         sp.scale.setScalar(Math.max(0.05, sc));
       }

@@ -336,7 +336,7 @@ class GhostVisual {
     // 滾輪旋轉與轉向
     this.wheelSpin += speed * Math.max(0, dt) * 24;
     const moveDir = speed > 0.5 ? Math.atan2(s.vx, s.vz) : h;
-    if (ud.animate) ud.animate(time, ud);
+    if (ud.animate) ud.animate(time, ud, this.wheelSpin);
     if (ud.casters) {
       for (const c of ud.casters) {
         if (c.userData?.fork) {

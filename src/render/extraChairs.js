@@ -1,3 +1,4 @@
+import { buildSkateboard } from './skateboard.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 // 電競椅同性能外觀款的 3D 模型：主管皮椅、理髮椅、人體工學網椅、電腦桌附椅、按摩椅、王座椅。
 // 局部座標與其他椅子相同：+Z 前方、Y 向上、原點在地面中央。
@@ -15,6 +16,7 @@ export function buildExtraChair(type, c, h) {
     case 'deskchair': return buildDeskChair(c, h);
     case 'massage': return buildMassage(c, h);
     case 'throne': return buildThrone(c, h);
+    case 'skateboard': return buildSkateboard(c, h);
     default: return null;
   }
 }

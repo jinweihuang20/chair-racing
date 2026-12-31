@@ -650,7 +650,7 @@ export class RaceRenderer {
           if (ch.geometry && ch.geometry.type === 'CylinderGeometry' && ch.rotation.z !== 0) ch.rotation.x = r.wheelSpin;
         });
       }
-      if (ud.animate) ud.animate(this.time, ud);
+      if (ud.animate) ud.animate(this.time, ud, r.wheelSpin);
       if (ud.accessory) {
         const a = ud.accessory;
         if (a.userData.spin) a.userData.spin.rotation.z += dt * (6 + speed * 1.5);

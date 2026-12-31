@@ -78,6 +78,7 @@ Object.assign(CHAIR_TYPES, {
   deskchair: gamingSkin('deskchair', '電腦桌附椅', '椅子連著小桌板，螢幕和鍵盤一起上場比賽。性能同電競椅。'),
   massage: gamingSkin('massage', '按摩椅', '又大又厚的按摩椅，扶手有按鈕，比賽中也在微微震動。性能同電競椅。'),
   throne: gamingSkin('throne', '王座椅', '金色雕花骨架配紅絨布，全場最浮誇的一把。性能同電競椅。'),
+  skateboard: gamingSkin('skateboard', '技術滑板', '站不起來就直接坐著滑，屁股堅持不下車。性能同電競椅。'),
 });
 
 export const WHEEL_OPTIONS = {

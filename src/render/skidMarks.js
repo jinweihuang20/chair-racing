@@ -18,6 +18,7 @@ function wheelLocals(chairType) {
     for (const s of [-1, 1]) for (const z of [0.21 + 0.02, -0.2 - 0.04]) out.push([s * 0.22, z]);
     return out;
   }
+  if (chairType === 'skateboard') return [[-0.17, 0.40], [0.17, 0.40], [-0.17, -0.40], [0.17, -0.40]];
   if (chairType === 'sofa') return [[-0.35, 0.27], [0.35, 0.27], [-0.35, -0.31], [0.35, -0.31]];
   const out = [];
   for (let i = 0; i < 5; i++) {
