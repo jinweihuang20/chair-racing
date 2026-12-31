@@ -1,0 +1,172 @@
+/* 比賽暫停時 body.playing 仍保留，需讓設定視窗恢復觸控捲動。 */
+body.playing #settingsModal,
+body.playing #settingsModal .settings-card,
+body.playing #settingsModal .settings-head,
+body.playing #settingsModal .settings-body,
+body.playing #settingsModal .settings-body *,
+body.playing #settingsModal .settings-foot,
+body.playing #settingsModal .settings-foot * {
+  touch-action: pan-y;
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  #settingsModal.settings-modal {
+    padding: max(8px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    height: 100vh;
+    height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
+  #settingsModal .settings-card {
+    width: min(800px, 100%);
+    max-height: 100%;
+    max-height: calc(100dvh - max(8px, env(safe-area-inset-top, 0px)) - max(8px, env(safe-area-inset-bottom, 0px)));
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr) minmax(190px, 250px) 54px;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+    background: #10131a;
+  }
+  #settingsModal .settings-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    min-height: 52px;
+    padding: 4px 6px 4px 16px;
+    border-bottom: 1px solid var(--line);
+    background: #10131a;
+  }
+  #settingsModal #btnSettingsClose {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    touch-action: manipulation;
+  }
+  #settingsModal .settings-version {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    position: relative;
+    z-index: 3;
+    padding: 0 4px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #settingsModal .settings-foot {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: center;
+    position: relative;
+    z-index: 3;
+    gap: 6px;
+    padding: 0 6px 0 0;
+    border: 0;
+  }
+  #settingsModal .settings-foot .btn {
+    min-height: 40px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+  #settingsModal .settings-body {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-content: start;
+    gap: 0 16px;
+    padding: 8px 16px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    scrollbar-width: thin;
+  }
+  #settingsModal .settings-section {
+    min-width: 0;
+    padding: 4px 0;
+  }
+  #settingsModal .settings-section + .settings-section { border-top: 0; }
+  #settingsModal [data-section="camera"] { grid-column: 1; grid-row: 1; }
+  #settingsModal [data-section="ghost"] {
+    grid-column: 1;
+    grid-row: 2;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  #settingsModal [data-section="sound"] {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+  }
+  #settingsModal .settings-section-title { margin-bottom: 4px; }
+  #settingsModal .settings-row { padding: 0; }
+  #settingsModal .settings-row-toggle .settings-row-head { min-height: 38px; }
+  #settingsModal [data-section="sound"] .settings-row + .settings-row {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  #settingsModal .settings-range {
+    height: 44px;
+    touch-action: pan-y;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  #settingsModal [data-section="sound"] .settings-range { height: 52px; }
+  #settingsModal .settings-range::-webkit-slider-thumb {
+    width: 32px;
+    height: 32px;
+    margin-top: -13px;
+    box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.10), 0 2px 8px rgba(0, 0, 0, 0.5);
+  }
+  #settingsModal .settings-range::-moz-range-thumb {
+    width: 32px;
+    height: 32px;
+  }
+  #settingsModal .settings-ends { margin-top: -7px; pointer-events: none; }
+  #settingsModal .settings-seg-btn { min-height: 40px; padding: 4px; }
+}
+
+@media (max-height: 340px) and (orientation: landscape) {
+  #settingsModal .settings-head { min-height: 48px; padding-top: 1px; padding-bottom: 1px; }
+  #settingsModal .settings-body { padding-top: 4px; padding-bottom: 4px; }
+  #settingsModal .settings-section { padding-top: 0; padding-bottom: 0; }
+  #settingsModal .settings-section-title { margin-bottom: 2px; }
+  #settingsModal [data-section="ghost"] { padding-top: 4px; }
+  #settingsModal [data-section="camera"] .settings-range { height: 36px; }
+  #settingsModal .settings-row-toggle .settings-row-head { min-height: 32px; }
+  #settingsModal .settings-seg { margin-top: 2px; }
+  #settingsModal .settings-seg-btn { min-height: 36px; }
+}
+
+@media (max-height: 300px) and (orientation: landscape) {
+  #settingsModal [data-section="sound"] { gap: 2px; padding: 4px 12px; }
+  #settingsModal [data-section="sound"] .settings-row + .settings-row { padding-top: 2px; }
+  #settingsModal [data-section="sound"] .settings-range { height: 44px; }
+}
+
+@media (max-height: 540px) and (max-width: 620px) and (orientation: landscape) {
+  #settingsModal .settings-card {
+    grid-template-columns: 88px minmax(0, 1fr) 184px 50px;
+  }
+  #settingsModal .settings-head { padding-left: 10px; }
+  #settingsModal .settings-body { padding: 6px 10px; column-gap: 10px; }
+  #settingsModal .settings-version { display: none; }
+}

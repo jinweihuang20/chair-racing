@@ -2,6 +2,8 @@
 // 之後要新增設定時，只要在 SETTINGS_SECTIONS 加一個項目（並在 applySetting 補上對應效果），
 // 視窗、拉桿、存檔與「恢復預設」都會自動處理。
 
+import './settings-landscape.css';
+
 // type: 'range' 拉桿、'toggle' 開關、'select' 分段選擇。
 export const SETTINGS_SECTIONS = [
   {
