@@ -15,7 +15,7 @@ const DEMO_CHAIRS = [
 ];
 
 const SHOTS = ['lowChase', 'frontTrack', 'trackside', 'drone', 'orbit'];
-const SHOT_FOV = { lowChase: 60, frontTrack: 50, trackside: 38, drone: 55, orbit: 46, reduced: 52 };
+const SHOT_FOV = { lowChase: 60, frontTrack: 50, trackside: 26, drone: 55, orbit: 46, reduced: 52 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -76,7 +76,7 @@ export class AttractMode {
     w.countdown = 0;
     session.start();
     const me = w.racers.find((r) => r.id === 'demoPlayer');
-    if (me) me.aiPace = -0.035;
+    if (me) me.aiPace = -0.07;
     return session;
   }
 
