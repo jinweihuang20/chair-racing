@@ -1721,7 +1721,7 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
     }
 
     const mobileForest = (typeof matchMedia === 'function') && (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500);
-    const lod = makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, mobileForest ? 90 : 115);
+    const lod = makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, mobileForest ? 75 : 100);
     group.add(lod);
 
     cullGroups.push({ obj: lod, cx, cy, cz, maxDist: 560 + maxR });
@@ -1793,7 +1793,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
 
   const whitePaint = roadPaintTexture('#f5f3ea', 101);
   const yellowPaint = roadPaintTexture('#f2bd20', 202);
-  const paintOpts = { roughness: 0.72, metalness: 0.0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
+  const paintOpts = { roughness: 0.72, metalness: 0.0, side: THREE.DoubleSide, polygonOffset: false };
   const lineMat = new THREE.MeshStandardMaterial({ ...paintOpts, map: whitePaint, emissive: 0x292927 });
   const dashMat = new THREE.MeshStandardMaterial({ ...paintOpts, map: yellowPaint, emissive: 0x382400 });
 
@@ -2776,7 +2776,7 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
         farGroup.add(inst(farGeos[k], farMats[k], items, center, 'forest-edge-far'));
       }
       nearGroup.add(inst(trunkGeoShared, trunkMat, entry.trees, center, 'forest-edge-trunks', false));
-      const lod = makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, mobile ? 80 : 105);
+      const lod = makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, mobile ? 70 : 90);
       group.add(lod);
       cullGroups.push({ obj: lod, cx, cy, cz, maxDist: 520 + maxR });
     }
