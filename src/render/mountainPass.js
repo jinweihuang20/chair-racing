@@ -671,7 +671,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     return 'broad';
   };
   const pushTree = (x, y, z, s, shade) => {
-    const t = { x, y, z, s, sy: s * (0.95 + treeRnd() * 0.3), rot: treeRnd() * Math.PI * 2, kind: pickKind(), shade };
+    const t = { x, y, z, s, sy: s * (0.95 + treeRnd() * 0.3), rot: treeRnd() * Math.PI * 2, kind: pickKind(), shade, passTree: true };
     if (crowded(x, z, mobile ? 6.0 : 4.8)) return;
     extraTrees.push(t);
     const key = Math.floor(x / 8) + ',' + Math.floor(z / 8);
@@ -883,9 +883,15 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       const rows = mobile ? [11.0, 17.0] : [9.5, 13.5, 18.5];
       for (let r = 0; r < rows.length; r++) {
         if (rnd() < 0.18) continue;
-        const off = rows[r] + (rnd() - 0.5) * 2.2;
-        if (off > lim - 1) continue;
-        const along = (rnd() - 0.5) * 2.0;
+        const rowOff = rows[r] + (rnd() - 0.5) * 2.2;
+        if (rowOff > lim - 1) continue;
+        const grove = 0.5 + 0.5 * Math.sin(st.s * 0.055 + side * 2.3 + Math.sin(st.s * 0.019) * 1.8);
+        const jitter = Math.sin(st.s * 1.731 + r * 12.17 + side * 4.1) * 0.5 + 0.5;
+        const outward = (0.25 + 2.6 * (1 - grove)) + jitter * 1.8;
+        const off = Math.min(lim - 1, rowOff + outward);
+        const along = (rnd() - 0.5) * 2.0
+          + Math.sin(st.s * 0.055 + side * 2.3 + Math.sin(st.s * 0.019) * 1.8) * 1.7
+          + Math.sin(st.s * 2.13 + r * 7.31 + side) * 1.8;
         const x = st.x + st.nx * side * (roadEdge + off) + st.tx * along;
         const z = st.z + st.nz * side * (roadEdge + off) + st.tz * along;
         const n = track.nearest(x, z);
@@ -906,10 +912,13 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       const lim = lateralLimit(st, side, 20);
       if (lim < 8) continue;
       if (rnd() < (envName === 'akina' ? 0.15 : 0.35)) continue;
-      const off = 9 + rnd() * 6;
-      if (off > lim - 1) continue;
-      const x = st.x + st.nx * side * (roadEdge + off);
-      const z = st.z + st.nz * side * (roadEdge + off);
+      const originalOff = 9 + rnd() * 6;
+      if (originalOff > lim - 1) continue;
+      const grove = 0.5 + 0.5 * Math.sin(st.s * 0.062 + side * 1.9);
+      const off = Math.min(lim - 1, originalOff + (1 - grove) * 2.4);
+      const along = Math.sin(st.s * 0.062 + side * 1.9) * 2.0 + Math.sin(st.s * 1.97 + side * 3.7) * 1.8;
+      const x = st.x + st.nx * side * (roadEdge + off) + st.tx * along;
+      const z = st.z + st.nz * side * (roadEdge + off) + st.tz * along;
       const n = track.nearest(x, z);
       if (n.dist < roadEdge + 7.5) continue;
       const y = Math.max(data.sampleH(x, z), st.y + 6.5);

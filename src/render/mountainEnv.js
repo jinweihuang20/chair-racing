@@ -1442,84 +1442,413 @@ function mergeTexturedGeos(geos) {
   return out;
 }
 
-function realisticCrownGeo(kind) {
-  const rnd = seededRandom(kind === 'cedar' ? 17 : kind === 'larch' ? 29 : kind === 'birch' ? 43 : 61);
+
+// ---------- 程序化山道樹木：共用實例內的三種樹形，不增加繪製次數 ----------
+const forestTime = { value: 0 };
+
+function forestHash(t, salt = 0) {
+  const v = Math.sin(t.x * 12.9898 + t.z * 78.233 + salt * 37.719) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+function forestPose(dummy, t, cx, cy, cz) {
+  const a = forestHash(t, 1), b = forestHash(t, 2), c = forestHash(t, 3);
+  const angle = a * Math.PI * 2;
+  const young = c < 0.13;
+  const lean = 0.012 + b * 0.043;
+  dummy.position.set(t.x - cx, t.y - cy, t.z - cz);
+  dummy.rotation.set(Math.cos(angle) * lean, t.rot + (c - 0.5) * 1.4, Math.sin(angle) * lean);
+  const width = young ? 0.80 + a * 0.10 : 0.91 + a * 0.09;
+  const height = young ? 0.78 + b * 0.12 : 0.91 + b * 0.19;
+  dummy.scale.set(t.s * width, t.sy * height, t.s * width);
+  dummy.updateMatrix();
+}
+
+function forestColor(col, t) {
+  const h = forestHash(t, 4);
+  const v = 0.88 + forestHash(t, 5) * 0.18;
+  const shade = t.shade * v;
+  col.setRGB(
+    shade * (0.83 + h * 0.28),
+    shade * (0.97 + h * 0.04),
+    shade * (1.02 - h * 0.27),
+  );
+  return col;
+}
+
+function forestLeaf(ctx, x, y, angle, length, width, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(x, y, length, width, angle, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function forestTexture(kind, far = false) {
+  const key = 'forest-shape-v2-' + kind + '-' + (far ? 'far' : 'near');
+  return cached(key, () => {
+    const conifer = kind === 'cedar' || kind === 'larch';
+    const seed = ({ cedar: 311, larch: 421, broad: 521, birch: 631 })[kind];
+    const rnd = seededRandom(seed + (far ? 71 : 0));
+    const palette = {
+      cedar: [[27, 48, 30], [39, 65, 35], [52, 80, 39], [67, 94, 45], [84, 109, 53]],
+      larch: [[35, 51, 28], [51, 69, 31], [66, 84, 36], [83, 99, 42], [103, 115, 51]],
+      broad: [[29, 47, 26], [41, 63, 29], [54, 78, 33], [70, 93, 39], [89, 109, 47]],
+      birch: [[43, 59, 28], [57, 76, 32], [73, 92, 37], [91, 108, 44], [111, 124, 54]],
+    }[kind];
+    const color = (level) => {
+      const p = palette[clamp(Math.floor(level + (rnd() - 0.5) * 1.5), 0, 4)];
+      const n = 0.91 + rnd() * 0.17;
+      return 'rgb(' + Math.round(p[0] * n) + ',' + Math.round(p[1] * n) + ',' + Math.round(p[2] * n) + ')';
+    };
+
+    // 沿枝條繪製大小不一的針葉束，保留枝束間的透光縫隙
+    const drawBranch = (ctx, x0, y0, x1, y1, width, light = 2) => {
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const px = -uy, py = ux;
+      ctx.strokeStyle = '#302d20';
+      ctx.lineWidth = Math.max(1, width * 0.035);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+
+      const steps = far ? 7 : 12;
+      for (let i = 0; i < steps; i++) {
+        const f = 0.08 + 0.88 * i / (steps - 1);
+        const envelope = Math.pow(Math.sin(Math.PI * clamp(0.12 + f * 0.88, 0, 1)), 0.72);
+        for (const side of [-1, 1]) {
+          const reach = width * 0.5 * envelope * (0.68 + rnd() * 0.48);
+          const sx = x0 + dx * f, sy = y0 + dy * f;
+          const ex = sx + px * side * reach + ux * reach * 0.67;
+          const ey = sy + py * side * reach + uy * reach * 0.67;
+          const twigAngle = Math.atan2(ey - sy, ex - sx);
+          const count = far ? 4 : 6;
+          for (let j = 0; j < count; j++) {
+            const q = (j + 0.25) / count;
+            const x = sx + (ex - sx) * q, y = sy + (ey - sy) * q;
+            const size = Math.max(1.2, width * (far ? 0.105 : 0.074) * (1.0 - q * 0.43));
+            const c = color(light - 1.0 + f * 1.5 + q * 1.2);
+            forestLeaf(ctx, x, y, twigAngle + side * 0.42, size * 1.65, size * 0.72, c);
+            forestLeaf(ctx, x + ux * size * 0.5, y + uy * size * 0.5, twigAngle - side * 0.65, size * 1.4, size * 0.66, c);
+          }
+        }
+      }
+      for (let i = 0; i < (far ? 8 : 14); i++) {
+        const f = 0.1 + 0.9 * i / (far ? 7 : 13);
+        const size = width * (far ? 0.12 : 0.085) * (1 - f * 0.55);
+        forestLeaf(ctx, x0 + dx * f, y0 + dy * f, Math.atan2(dy, dx), size * 1.8, size, color(light + f));
+      }
+    };
+
+    const drawCluster = (ctx, cx, cy, rx, ry, light = 2, count = 150) => {
+      const lobes = 7;
+      const phase = rnd() * Math.PI * 2;
+      for (let layer = 0; layer < 3; layer++) {
+        const n = Math.round(count * [0.32, 0.38, 0.30][layer]);
+        for (let i = 0; i < n; i++) {
+          const a = rnd() * Math.PI * 2;
+          const edge = 0.80 + 0.12 * Math.sin(a * 3 + phase) + 0.08 * Math.sin(a * lobes - phase);
+          const r = Math.sqrt(rnd()) * edge * (layer === 2 ? 0.88 : 1);
+          const x = cx + Math.cos(a) * rx * r;
+          const y = cy + Math.sin(a) * ry * r - (layer === 2 ? ry * 0.10 : 0);
+          const top = 0.5 - Math.sin(a) * r * 0.5;
+          const size = Math.min(rx, ry) * (far ? 0.15 : 0.095) * (0.65 + rnd() * 0.7);
+          const c = layer === 0 ? color(light - 1.7 + top * 0.8)
+            : layer === 1 ? color(light - 0.6 + top * 1.2 + r * 0.5)
+            : color(light + 0.1 + top * 1.6 + r * 0.5);
+          forestLeaf(ctx, x, y, rnd() * Math.PI, size * 1.45, size * 0.72, c);
+        }
+      }
+    };
+
+    if (!far) {
+      return canvasTex(256, 256, (ctx, w, h) => {
+        ctx.clearRect(0, 0, w, h);
+        if (conifer) drawBranch(ctx, 128, 250, 128 + (rnd() - 0.5) * 8, 9, kind === 'larch' ? 218 : 232, 2);
+        else {
+          ctx.strokeStyle = '#393324'; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.moveTo(128, 238); ctx.lineTo(126, 116);
+          ctx.lineTo(67, 76); ctx.moveTo(126, 137); ctx.lineTo(190, 91); ctx.stroke();
+          const parts = [
+            [65, 151, 53, 49], [181, 151, 57, 50], [126, 174, 64, 48],
+            [65, 91, 49, 52], [184, 84, 51, 52], [124, 116, 65, 62],
+            [119, 57, 51, 42],
+          ];
+          for (const [x, y, rx, ry] of parts) drawCluster(ctx, x, y, rx, ry, 1.5 + (1 - y / 256) * 1.5, 115);
+        }
+      }, { repeat: false });
+    }
+
+    // 遠景三款輪廓放在同一張圖集，維持每個樹種一次繪製
+    return canvasTex(768, 512, (ctx) => {
+      ctx.clearRect(0, 0, 768, 512);
+      for (let variant = 0; variant < 3; variant++) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(variant * 256 + 3, 2, 250, 508); ctx.clip();
+        ctx.translate(variant * 256, 0);
+        ctx.fillStyle = kind === 'birch' ? '#77766a' : '#352d22';
+        ctx.beginPath(); ctx.moveTo(122, 512); ctx.lineTo(126, 65); ctx.lineTo(130, 65); ctx.lineTo(134, 512); ctx.closePath(); ctx.fill();
+        if (conifer) {
+          const tiers = 12;
+          const bottom = variant === 1 ? 420 : variant === 2 ? 465 : 447;
+          for (let t = 0; t < tiers; t++) {
+            const f = t / (tiers - 1);
+            const y = bottom - f * (bottom - 61);
+            let profile = Math.pow(1 - f, variant === 1 ? 0.72 : 0.95);
+            if (variant === 2) profile = Math.min(1, profile * 1.12) * (0.88 + 0.12 * Math.sin(f * 8));
+            for (const side of [-1, 1]) {
+              const reach = (15 + 91 * profile) * (side < 0 ? (variant === 2 ? 0.87 : 1) : 1) * (0.72 + rnd() * 0.38);
+              const startY = y - 20 - (1 - f) * 13 + (rnd() - 0.5) * 13;
+              const endX = 128 + side * Math.min(reach, 108);
+              const endY = y + 14 + profile * (kind === 'larch' ? 9 : 23);
+              drawBranch(ctx, 128, startY, endX, endY, 30 + profile * 37, 1.0 + f * 1.7 + side * 0.15);
+            }
+            drawBranch(ctx, 128 + (rnd() - 0.5) * 8, y + 17, 128 + (rnd() - 0.5) * 16, y - 43, 35 + 30 * profile, 1.3 + f * 1.5);
+          }
+          drawBranch(ctx, 128, 86, 127 + (variant - 1) * 5, 10 + variant * 3, 30, 2.5);
+        } else {
+          const cy = kind === 'birch' ? 222 : 235;
+          const clusters = [
+            [-66, 48, 48, 48], [59, 42, 51, 52], [0, 56, 65, 52],
+            [-76, -12, 43, 58], [72, -20, 46, 59], [-28, -8, 61, 61],
+            [28, 5, 59, 55], [-40, -78, 48, 56], [36, -91, 49, 58],
+            [-3, -139, 43, 48], [5, 112, 49, 35],
+          ];
+          for (let i = 0; i < clusters.length; i++) {
+            let [x, y, rx, ry] = clusters[i];
+            if (variant === 1) { x *= 0.79; y *= 1.10; }
+            if (variant === 2) { x = x * 1.02 + (y < -40 ? 12 : -5); y *= 0.91; }
+            if (kind === 'birch') x *= 0.85;
+            ctx.strokeStyle = '#3b3425'; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(128, 397); ctx.lineTo(128 + x, cy + y); ctx.stroke();
+            drawCluster(ctx, 128 + x + (rnd() - 0.5) * 10, cy + y + (rnd() - 0.5) * 10, rx, ry, 1.5 - y / 180, 125);
+          }
+        }
+        ctx.restore();
+      }
+    }, { repeat: false });
+  });
+}
+
+function makeForestBranch(o) {
+  const {
+    w, len, oy = 0, ox = 0, oz = 0, yaw = 0,
+    down = 0.25, droop = 0.7, roll = 0,
+    sx = 2, sy = 1, base = 0.35, tip = 0.95,
+  } = o;
+  const g = new THREE.PlaneGeometry(1, 1, sx, sy);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  const col = [];
+  const dx = Math.sin(yaw), dz = Math.cos(yaw);
+  const ax = Math.cos(yaw), az = -Math.sin(yaw);
+  for (let i = 0; i < p.count; i++) {
+    const u = uv.getX(i) * 2 - 1;
+    const v = uv.getY(i);
+    const radial = Math.cos(down) * len * v;
+    const lateral = u * w * 0.5;
+    const side = lateral * Math.cos(roll);
+    const edgeDrop = Math.abs(u) * w * 0.13 * Math.sin(v * Math.PI * 0.85);
+    const y = oy - Math.sin(down) * len * v - droop * v * v
+      + lateral * Math.sin(roll) - edgeDrop;
+    p.setXYZ(i, ox + dx * radial + ax * side, y, oz + dz * radial + az * side);
+    const sh = base + (tip - base) * Math.pow(v, 0.8);
+    col.push(sh * (0.91 + 0.13 * v), sh, sh * (1.02 - 0.12 * v));
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+
+function buildForestCrownVariant(kind, variant) {
+  const rnd = seededRandom(({ cedar: 17, larch: 29, birch: 43, broad: 61 })[kind] + variant * 101);
   const parts = [];
-  if (kind === 'cedar' || kind === 'larch') {
-    // 日本杉／落葉松：9 層緊密重疊、自然下垂的枝葉卡，無垂直空洞
-    const tiers = 9;
+  const conifer = kind === 'cedar' || kind === 'larch';
+  if (conifer) {
+    const tiers = 10;
+    const start = variant === 1 ? 2.15 : variant === 2 ? 2.65 : 2.30;
+    const end = variant === 1 ? 9.05 : variant === 2 ? 8.25 : 8.65;
+    const phase = variant * 2.3 + 0.4;
     for (let t = 0; t < tiers; t++) {
-      const f = t / (tiers - 1); // 0 下層, 1 樹頂
-      const y = 1.65 + f * 6.55;
-      const count = t === tiers - 1 ? 3 : (t < 5 ? 4 : 3);
-      const len = (kind === 'cedar' ? 4.05 : 3.80) * (1.0 - f * 0.62) + 0.95;
-      const wid = len * 1.06;
-      const tilt = Math.PI * (0.64 - f * 0.18); // 下層自然下垂、上層略為展開
-      const droop = 0.42 * (1.0 - f * 0.45);
-      const shBase = 0.46 + f * 0.24;
-      const shTip = 0.86 + f * 0.24;
+      const f = t / (tiers - 1);
+      const count = t < 5 ? 8 : t < 8 ? 6 : 5;
+      const y = start + (end - start) * f;
+      let profile = Math.pow(1 - f, variant === 1 ? 0.70 : variant === 2 ? 1.05 : 0.88);
+      if (t === 0) profile *= 0.83;
+      if (variant === 2) profile *= 0.92 + 0.14 * Math.sin(f * Math.PI);
+      const tierLength = 0.83 + rnd() * 0.29;
       for (let c = 0; c < count; c++) {
-        const yaw = (c / count) * Math.PI * 2 + t * 0.82 + (rnd() - 0.5) * 0.24;
-        parts.push(makeBoughCard(wid, len, droop, tilt, yaw, 0, y, 0, shBase, shTip));
+        const yaw = c / count * Math.PI * 2 + t * 2.399 + variant + (rnd() - 0.5) * 0.48;
+        const asym = 1 + 0.15 * Math.sin(yaw + phase + f * 2.1);
+        const widthSpecies = variant === 1 ? 0.79 : variant === 2 ? 1.02 : 0.94;
+        const len = (0.90 + 3.75 * profile) * tierLength * asym * widthSpecies * (0.84 + rnd() * 0.28)
+          * (kind === 'larch' ? 0.96 : 1);
+        const w = (1.35 + 2.15 * profile) * (variant === 1 ? 0.90 : 1.0) * (kind === 'larch' ? 0.92 : 1.03);
+        const down = (kind === 'larch' ? 0.02 : 0.06) + (1 - f) * 0.20 - f * 0.48
+          + (variant === 1 ? -0.12 : 0) + (rnd() - 0.5) * 0.20;
+        const roll = (c % 2 === 0 ? 1 : -1) * (0.30 + rnd() * 0.48);
+        parts.push(makeForestBranch({
+          w, len, oy: y + (rnd() - 0.5) * 0.48, yaw, down,
+          ox: Math.sin(f * 3 + phase) * f * 0.18,
+          oz: Math.cos(f * 2 + phase) * f * 0.12,
+          droop: (kind === 'larch' ? 0.30 : 0.45) * (0.35 + profile * 0.65),
+          roll, sx: 1, sy: t < 8 ? 2 : 1,
+          base: 0.36 + f * 0.22,
+          tip: (0.91 + f * 0.30) * (0.91 + rnd() * 0.16),
+        }));
       }
     }
-    // 樹幹中段十字葉心（僅 +4 片）消除平視角度的水平縫隙，遠近都飽滿立體
-    parts.push(makeBoughCard(4.6, 5.8, 0.15, 0.06, 0.12, 0, 2.0, 0, 0.42, 0.85));
-    parts.push(makeBoughCard(4.6, 5.8, 0.15, 0.06, Math.PI * 0.5 + 0.12, 0, 2.0, 0, 0.42, 0.85));
-    parts.push(makeBoughCard(3.2, 4.6, 0.12, 0.06, 0.75, 0, 4.8, 0, 0.52, 0.96));
-    parts.push(makeBoughCard(3.2, 4.6, 0.12, 0.06, Math.PI * 0.5 + 0.75, 0, 4.8, 0, 0.52, 0.96));
-    // 頂梢十字葉束避免頂端尖桿穿出
-    parts.push(makeBoughCard(2.2, 3.1, 0.08, 0.10, 0.15, 0, 7.9, 0, 0.72, 1.10));
-    parts.push(makeBoughCard(2.2, 3.1, 0.08, 0.10, Math.PI * 0.5 + 0.15, 0, 7.9, 0, 0.72, 1.10));
-    return mergeTexturedGeos(parts);
-  }
-  // 闊葉／白樺：12 張多角度交錯真實葉簇卡
-  const cy = kind === 'birch' ? 6.5 : 5.3;
-  const rx = kind === 'birch' ? 2.15 : 3.0;
-  const ry = kind === 'birch' ? 2.45 : 2.1;
-  const baseCard = kind === 'birch' ? 3.55 : 4.45;
-  const spots = [
-    [0, 0.15, 0, 1.18, 0.82],
-    [0.65, -0.15, 0.35, 0.98, 0.78],
-    [-0.65, -0.1, 0.4, 0.98, 0.76],
-    [0.2, -0.2, -0.7, 0.96, 0.72],
-    [-0.4, 0.3, -0.55, 0.98, 0.88],
-    [0.5, 0.45, -0.2, 0.92, 0.96],
-    [-0.5, 0.5, 0.2, 0.92, 0.98],
-    [0.05, 0.82, 0.05, 0.88, 1.08],
-    [0.35, -0.45, 0.5, 0.84, 0.66],
-    [-0.45, -0.42, -0.35, 0.84, 0.68],
-    [0.1, 0.55, 0.55, 0.86, 0.94],
-    [-0.15, 0.45, -0.60, 0.86, 0.90],
-  ];
-  for (let i = 0; i < spots.length; i++) {
-    const [sx, sy, sz, sc, sh] = spots[i];
-    const size = baseCard * sc;
-    const g = new THREE.PlaneGeometry(size, size, 1, 1);
-    const col = [];
-    const tmp = new THREE.Color();
-    for (let v = 0; v < 4; v++) {
-      const top = g.attributes.position.getY(v) > 0 ? 1.1 : 0.84;
-      tmp.setScalar(clamp(sh * top, 0.48, 1.15));
-      col.push(tmp.r, tmp.g, tmp.b);
+    // 中央較窄、向上的枝束，填補層間空隙但不形成粗直的葉柱
+    for (let i = 0; i < 6; i++) {
+      const f = i / 5;
+      parts.push(makeForestBranch({
+        w: 2.25 - f * 1.15, len: i === 5 ? 2.0 : 2.65,
+        oy: start + 0.5 + f * (end - start - 0.15),
+        yaw: i * 2.15 + variant,
+        down: -1.35, droop: 0, roll: i % 2 ? 0.7 : -0.7,
+        sx: 1, sy: 1, base: 0.36 + f * 0.2, tip: 0.72 + f * 0.3,
+      }));
     }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.rotateX((rnd() - 0.5) * 1.15);
-    g.rotateY(rnd() * Math.PI * 2);
-    g.rotateZ((rnd() - 0.5) * 0.6);
-    g.translate(sx * rx, cy + sy * ry, sz * rx);
-    g.computeVertexNormals();
-    parts.push(g);
+  } else {
+    const cy = kind === 'birch' ? 6.5 : 5.3;
+    const clusters = [
+      [0.0, 0.00, 0.0, 1.12],
+      [1.85, -0.65, 0.45, 0.94],
+      [-1.75, -0.40, 0.65, 0.98],
+      [0.35, -0.35, -1.85, 0.98],
+      [-0.85, 0.10, -1.35, 0.86],
+      [0.75, 1.25, 0.65, 0.91],
+      [-0.65, 1.65, -0.25, 0.83],
+    ];
+    for (let i = 0; i < clusters.length; i++) {
+      let [x, y, z, s] = clusters[i];
+      x += (rnd() - 0.5) * 0.55;
+      y += (rnd() - 0.5) * 0.48;
+      z += (rnd() - 0.5) * 0.55;
+      if (variant === 1) { x *= 0.76; z *= 0.80; y = y * 1.30 + 0.25; }
+      if (variant === 2) { x = x * 1.12 + y * 0.22; z *= 0.96; y *= 0.86; }
+      if (kind === 'birch') { x *= 0.78; z *= 0.78; y *= 1.15; }
+      const angle = rnd() * Math.PI * 2;
+      const size = (kind === 'birch' ? 2.85 : 3.45) * s * (0.91 + rnd() * 0.17);
+      for (let c = 0; c < 3; c++) {
+        const g = new THREE.PlaneGeometry(size, size * (0.82 + rnd() * 0.15), 1, 1);
+        const p = g.attributes.position, col = [];
+        const outer = clamp(0.65 + Math.hypot(x, z) * 0.10 + y * 0.12, 0.48, 1.12);
+        for (let v = 0; v < p.count; v++) {
+          const top = p.getY(v) > 0 ? 1 : 0;
+          const sh = (i === 0 ? 0.48 : 0.34) + outer * 0.30 + top * 0.28;
+          col.push(sh * (0.92 + top * 0.10), sh, sh * (1.02 - top * 0.10));
+        }
+        g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+        if (c === 2) {
+          g.rotateX(-Math.PI * 0.38 + (rnd() - 0.5) * 0.25);
+          g.rotateY(angle + 0.6);
+        } else {
+          g.rotateX((rnd() - 0.5) * 0.55);
+          g.rotateY(angle + c * Math.PI * 0.5 + (rnd() - 0.5) * 0.3);
+        }
+        g.rotateZ((rnd() - 0.5) * 0.30);
+        g.translate(x, cy + y + (c === 2 ? 0.28 : 0), z);
+        parts.push(g);
+      }
+    }
   }
+
   const merged = mergeTexturedGeos(parts);
-  const mp = merged.attributes.position, mn = merged.attributes.normal;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < mp.count; i++) {
-    v.set(mp.getX(i) / (rx + 1.5), (mp.getY(i) - cy) / (ry + 1.5) + 0.45, mp.getZ(i) / (rx + 1.5)).normalize();
-    mn.setXYZ(i, v.x, v.y, v.z);
+  // 控制所有變形的半徑，維持原本道路與樹冠的間距
+  const maxRadius = { cedar: 4.65, larch: 4.55, broad: 4.35, birch: 3.55 }[kind];
+  const p = merged.attributes.position, n = merged.attributes.normal;
+  let radius = 0;
+  for (let i = 0; i < p.count; i++) radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i)));
+  const fit = radius > maxRadius ? maxRadius / radius : 1;
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    p.setX(i, p.getX(i) * fit);
+    p.setZ(i, p.getZ(i) * fit);
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    normal.set(x / 3.4, conifer ? 0.72 + clamp((y - 5) * 0.035, -0.2, 0.25) : (y - (kind === 'birch' ? 6.5 : 5.3)) / 3.0 + 0.55, z / 3.4).normalize();
+    n.setXYZ(i, normal.x, normal.y, normal.z);
   }
+  for (const part of parts) part.dispose();
   return merged;
 }
+
+function realisticCrownGeo(kind) {
+  const variants = [0, 1, 2].map((v) => buildForestCrownVariant(kind, v));
+  const main = variants[0];
+  main.setAttribute('forestPosA', variants[1].attributes.position);
+  main.setAttribute('forestPosB', variants[2].attributes.position);
+  main.computeBoundingSphere();
+  for (const v of variants) {
+    const p = v.attributes.position;
+    const point = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      point.fromBufferAttribute(p, i);
+      main.boundingSphere.radius = Math.max(main.boundingSphere.radius, point.distanceTo(main.boundingSphere.center));
+    }
+  }
+  main.boundingBox = new THREE.Box3();
+  for (const v of variants) {
+    v.computeBoundingBox();
+    main.boundingBox.union(v.boundingBox);
+  }
+  return main;
+}
+
+function applyForestMaterial(mat, mode = 'near') {
+  const variants = mode === 'near';
+  const far = mode === 'far';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.forestTime = forestTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' +
+        'uniform float forestTime;\nvarying vec4 vForestInfo;\n' +
+        (variants ? 'attribute vec3 forestPosA;\nattribute vec3 forestPosB;\n' : ''))
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + 
+        'vForestInfo = vec4(0.0, 0.0, position.y, 0.0);\n' +
+        '#ifdef USE_INSTANCING\n' +
+        '{\n' +
+        ' vec3 fi = instanceMatrix[3].xyz;\n' +
+        ' float fh = fract(sin(dot(fi.xz, vec2(12.9898, 78.233))) * 43758.5453);\n' +
+        (variants ?
+          ' if (fh >= 0.6666667) transformed = forestPosB;\n else if (fh >= 0.3333333) transformed = forestPosA;\n' : '') +
+        ' vec4 fw = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);\n' +
+        ' float fd = distance(fw.xyz, cameraPosition);\n' +
+        ' float fHeight = clamp(transformed.y / ' + (mode === 'shrub' ? '1.6' : '11.0') + ', 0.0, 1.25);\n' +
+        ' float fPhase = fw.x * 0.075 + fw.z * 0.061;\n' +
+        ' float fWave = sin(forestTime * 1.15 + fPhase) + 0.30 * sin(forestTime * 2.05 + fPhase * 1.7 + transformed.y * 0.35);\n' +
+        ' float fSway = ' + (mode === 'shrub' ? '0.025' : '0.065') + ' * fHeight * fHeight;\n' +
+        ' vec3 fWind = vec3(0.85, 0.0, 0.53) * fWave * fSway;\n' +
+        ' vec3 fLocalWind = vec3(dot(instanceMatrix[0].xyz, fWind) / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 0.0001),\n' +
+        '   0.0, dot(instanceMatrix[2].xyz, fWind) / max(dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz), 0.0001));\n' +
+        ' transformed += fLocalWind;\n' +
+        ' vForestInfo = vec4(fh, smoothstep(65.0, 320.0, fd), transformed.y, transformed.x);\n' +
+        '}\n#endif\n');
+
+    let frag = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vForestInfo;');
+    if (far) {
+      frag = frag.replace('#include <map_fragment>',
+        '#ifdef USE_MAP\n' +
+        ' float farIndex = min(2.0, floor(vForestInfo.x * 3.0));\n' +
+        ' vec2 farUv = vMapUv;\n' +
+        ' vec4 farSample = texture2D(map, vec2((farIndex + clamp(farUv.x, 0.015, 0.985)) / 3.0, farUv.y));\n' +
+        ' diffuseColor *= farSample;\n' +
+        '#endif\n' +
+        ' float farH = clamp(vForestInfo.z / 10.0, 0.0, 1.0);\n' +
+        ' diffuseColor.rgb *= mix(0.70, 1.04, farH);\n');
+    }
+    if (variants || mode === 'shrub') {
+      frag = frag.replace('#include <normal_fragment_begin>',
+        THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', 'normal = normalize(vNormal);'));
+    }
+    frag = frag.replace('#include <opaque_fragment>',
+      '{\n' +
+      ' float fLum = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));\n' +
+      ' outgoingLight = mix(outgoingLight, vec3(fLum), 0.30 * vForestInfo.y);\n' +
+      '}\n#include <opaque_fragment>');
+    shader.fragmentShader = frag;
+  };
+  mat.customProgramCacheKey = () => 'mountain-forest-v2-' + mode;
+  return mat;
+}
+
 
 function trunkGeo(kind) {
   if (kind === 'birch') {
@@ -1581,24 +1910,17 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
   const birchBarkMat = new THREE.MeshStandardMaterial({
     map: birchDiff, normalMap: birchNor, roughness: 0.88,
   });
+  cedarBarkMat.color.setRGB(0.58, 0.53, 0.47);
+  broadBarkMat.color.setRGB(0.55, 0.51, 0.44);
+  birchBarkMat.color.setRGB(0.76, 0.75, 0.70);
 
   const kinds = ['cedar', 'larch', 'broad', 'birch'];
   const trunkGeos = Object.fromEntries(kinds.map((k) => [k, trunkGeo(k)]));
   const crownGeos = Object.fromEntries(kinds.map((k) => [k, realisticCrownGeo(k)]));
   const cardGeos = Object.fromEntries(kinds.map((k) => [k, crossedCardGeo(k)]));
 
-  const crownTex = {
-    cedar: loadCutoutTex('tex/cedar_branch_512.webp'),
-    larch: loadCutoutTex('tex/larch_branch_512.webp'),
-    broad: loadCutoutTex('tex/mountain/broad_foliage_512.webp'),
-    birch: loadCutoutTex('tex/birch_leaf_512.webp'),
-  };
-  const cardTex = {
-    cedar: loadCutoutTex('tex/mountain/tree_cedar_far.webp'),
-    larch: loadCutoutTex('tex/tree_card_larch.webp'),
-    broad: loadCutoutTex('tex/mountain/tree_broad_far.webp'),
-    birch: loadCutoutTex('tex/tree_card_birch.webp'),
-  };
+  const crownTex = Object.fromEntries(kinds.map((k) => [k, forestTexture(k, false)]));
+  const cardTex = Object.fromEntries(kinds.map((k) => [k, forestTexture(k, true)]));
 
   const crownMats = Object.fromEntries(kinds.map((k) => [
     k, new THREE.MeshStandardMaterial({
@@ -1621,6 +1943,36 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
     }),
   ]));
 
+  for (const k of kinds) {
+    applyForestMaterial(crownMats[k], 'near');
+    applyForestMaterial(cardMats[k], 'far');
+  }
+
+  // 打散路旁樹的分布；只往遠離道路的方向微調，之後仍執行原有淨空檢查
+  if (track) {
+    for (const t of data.trees) {
+      if (t.passTree) continue;
+      const a = forestHash(t, 11), b = forestHash(t, 12);
+      const patch = data.noise2(t.x * 0.035 + 19.1, t.z * 0.035 + 8.7);
+      const n = track.nearest(t.x, t.z);
+      const q = track.pointAtS(n.s);
+      let dx = t.x - q.x, dz = t.z - q.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 1e-4) continue;
+      dx /= d; dz /= d;
+      const outward = 0.4 + a * 2.8 + (1 - patch) * 2.2;
+      const along = (b - 0.5) * 5.0;
+      const x = t.x + dx * outward + q.tx * along;
+      const z = t.z + dz * outward + q.tz * along;
+      const nn = track.nearest(x, z);
+      if (nn.dist < n.dist - 0.05) continue;
+      if (cfg.lake && Math.hypot(x - cfg.lake.x, z - cfg.lake.z) < cfg.lake.r * 1.25) continue;
+      const dh = data.sampleH(x, z) - data.sampleH(t.x, t.z);
+      if (Math.abs(dh) > 2.5) continue;
+      t.x = x; t.z = z; t.y += dh;
+    }
+  }
+
   // 以樹冠與遠景卡片的實際半徑檢查，避免枝葉伸入路面、路肩或追尾鏡頭
   if (track) {
     const radii = {};
@@ -1630,7 +1982,8 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
         const p = geo.attributes.position;
         for (let i = 0; i < p.count; i++) radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i)));
       }
-      radii[k] = radius;
+      // 保留隨機傾斜與微風所需的少量空間
+      radii[k] = radius + 0.30;
     }
     const edge = data.roadEdge - 0.55;
     const kept = [];
@@ -1695,14 +2048,11 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
       const crowns = new THREE.InstancedMesh(crownGeos[k], crownMats[k], items.length);
       const cards = new THREE.InstancedMesh(cardGeos[k], cardMats[k], items.length);
       items.forEach((t, i) => {
-        dummy.position.set(t.x - cx, t.y - cy, t.z - cz);
-        dummy.rotation.set(0, t.rot, 0);
-        dummy.scale.set(t.s, t.sy, t.s);
-        dummy.updateMatrix();
+        forestPose(dummy, t, cx, cy, cz);
         trunks.setMatrixAt(i, dummy.matrix);
         crowns.setMatrixAt(i, dummy.matrix);
         cards.setMatrixAt(i, dummy.matrix);
-        col.setScalar(t.shade);
+        forestColor(col, t);
         crowns.setColorAt(i, col);
         cards.setColorAt(i, col);
       });
@@ -2617,8 +2967,9 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
   const lake = cfg.lake;
   for (let x = x0; x < x1; x += spacing) {
     for (let z = z0; z < z1; z += spacing) {
-      const px = x + (rnd() - 0.5) * spacing * 0.85;
-      const pz = z + (rnd() - 0.5) * spacing * 0.85;
+      const jitterX = rnd() - 0.5, jitterZ = rnd() - 0.5;
+      const px = x + jitterX * spacing * 1.35 + Math.sin(z * 0.045 + x * 0.018) * spacing * 0.32;
+      const pz = z + jitterZ * spacing * 1.35 + Math.cos(x * 0.041 - z * 0.021) * spacing * 0.32;
       const d = sampleDist(px, pz);
       if (d < roadEdge + 10 || d > roadEdge + (mobile ? 85 : 125)) continue;
       if (lake && Math.hypot(px - lake.x, pz - lake.z) < lake.r * 1.3) continue;
@@ -2628,7 +2979,7 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
       if (py > roadY + 1.5 && d < roadEdge + 14.5) continue;
       const clump = fbm(data.noise2, px * 0.018 + 7, pz * 0.018 + 3, 3);
       if (clump < (cfg.seed === 1201 ? 0.22 : 0.34)) continue;
-      if (near(px, pz, spacing * 0.78)) continue;
+      if (near(px, pz, spacing * (clump > 0.46 ? 0.64 : 0.80))) continue;
       const sc = 0.95 + rnd() * 0.6;
       const r = rnd(); const sp = cfg.species;
       let kind = 'cedar';
@@ -2644,18 +2995,8 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
     }
   }
   const kinds = ['cedar', 'larch', 'broad', 'birch'];
-  const crownTex = {
-    cedar: loadCutoutTex('tex/cedar_branch_512.webp'),
-    larch: loadCutoutTex('tex/larch_branch_512.webp'),
-    broad: loadCutoutTex('tex/mountain/broad_foliage_512.webp'),
-    birch: loadCutoutTex('tex/birch_leaf_512.webp'),
-  };
-  const cardTex = {
-    cedar: loadCutoutTex('tex/mountain/tree_cedar_far.webp'),
-    larch: loadCutoutTex('tex/tree_card_larch.webp'),
-    broad: loadCutoutTex('tex/mountain/tree_broad_far.webp'),
-    birch: loadCutoutTex('tex/tree_card_birch.webp'),
-  };
+  const crownTex = Object.fromEntries(kinds.map((k) => [k, forestTexture(k, false)]));
+  const cardTex = Object.fromEntries(kinds.map((k) => [k, forestTexture(k, true)]));
   const geos = Object.fromEntries(kinds.map((k) => [k, realisticCrownGeo(k)]));
   const farGeos = Object.fromEntries(kinds.map((k) => [k, crossedCardGeo(k)]));
   const mats = Object.fromEntries(kinds.map((k) => [k, new THREE.MeshStandardMaterial({
@@ -2668,7 +3009,11 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
   })]));
   const trunkGeoShared = new THREE.CylinderGeometry(0.08, 0.28, 5.5, 5, 1, true);
   trunkGeoShared.translate(0, 2.75, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514535, roughness: 1 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3c3227, roughness: 1 });
+  for (const k of kinds) {
+    applyForestMaterial(mats[k], 'near');
+    applyForestMaterial(farMats[k], 'far');
+  }
   const cell = 160;
   const cells = new Map();
   const cellOf = (t) => {
@@ -2683,13 +3028,16 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
   let nextShrub = 0;
   for (const st of data.stations) {
     if (st.s < nextShrub) continue;
-    nextShrub = st.s + shrubStep * (0.75 + rnd() * 0.5);
+    const shrubPatch = data.noise2(st.s * 0.045 + 13.7, cfg.seed * 0.01);
+    nextShrub = st.s + shrubStep * (0.55 + rnd() * 0.5 + clamp((0.5 - shrubPatch) * 1.2, -0.25, 0.55));
     for (const side of [-1, 1]) {
-      if (rnd() < 0.16) continue;
+      const sidePatch = data.noise2(st.s * 0.06 + side * 17.3, cfg.seed * 0.02 + 4.2);
+      if (rnd() < (sidePatch < 0.38 ? 0.36 : sidePatch > 0.56 ? 0.06 : 0.16)) continue;
       const sc = 1.1 + rnd() * 1.25;
       let off = 4.0 + rnd() * 5.5;
-      let x = st.x + st.nx * side * (roadEdge + off) + st.tx * (rnd() - 0.5) * 2;
-      let z = st.z + st.nz * side * (roadEdge + off) + st.tz * (rnd() - 0.5) * 2;
+      const spread = (rnd() - 0.5) * shrubStep * 1.25;
+      let x = st.x + st.nx * side * (roadEdge + off) + st.tx * spread;
+      let z = st.z + st.nz * side * (roadEdge + off) + st.tz * spread;
       const ms = data.mountainSide(x, z, { s: st.s, dist: roadEdge + off });
       let y = sampleH(x, z);
       if (ms > 0.12) {
@@ -2739,17 +3087,29 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
     roughness: 0.96, color: cfg.dusk ? 0xa89e90 : 0xb0bba0, envMapIntensity: 0.25,
   });
 
+  applyForestMaterial(shrubMat, 'shrub');
   const dummy = new THREE.Object3D(), col = new THREE.Color();
   const inst = (geo, mat, items, center, name, tint = true) => {
     const im = new THREE.InstancedMesh(geo, mat, items.length);
     items.forEach((t, i) => {
-      dummy.position.set(t.x - center[0], t.y - center[1], t.z - center[2]);
-      dummy.rotation.set(0, t.rot, 0);
-      dummy.scale.set(t.s, t.sy, t.s);
-      dummy.updateMatrix();
+      if (name === 'forest-edge-understory') {
+        const patch = data.noise2(t.x * 0.055 + 3.3, t.z * 0.055 + 11.8);
+        const width = 0.70 + clamp(patch, 0, 1) * 0.16 + forestHash(t, 7) * 0.12;
+        const height = 0.68 + clamp(patch, 0, 1) * 0.55 + forestHash(t, 8) * 0.18;
+        dummy.position.set(t.x - center[0], t.y - center[1], t.z - center[2]);
+        dummy.rotation.set((forestHash(t, 9) - 0.5) * 0.16, t.rot, (forestHash(t, 10) - 0.5) * 0.16);
+        dummy.scale.set(t.s * width, t.sy * height, t.s * width);
+        dummy.updateMatrix();
+      } else {
+        forestPose(dummy, t, center[0], center[1], center[2]);
+      }
       im.setMatrixAt(i, dummy.matrix);
       if (tint) {
-        col.setScalar(t.shade);
+        forestColor(col, t);
+        im.setColorAt(i, col);
+      } else {
+        const bark = 0.70 + forestHash(t, 9) * 0.22;
+        col.setRGB(bark, bark * 0.96, bark * 0.90);
         im.setColorAt(i, col);
       }
     });
@@ -2850,6 +3210,7 @@ export function buildRemadeMountain(group, track, { shoulder }) {
 
   const updateAtmosphereBase = buildAtmosphere(group, env, cfg);
   const updateAtmosphere = (camPos) => {
+    forestTime.value = performance.now() * 0.001;
     updateAtmosphereBase(camPos);
     passMeta.update(camPos);
   };
