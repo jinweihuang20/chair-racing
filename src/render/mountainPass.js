@@ -548,6 +548,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
           const z = st.z + st.nz * side * (roadEdge + o);
           if (r > 0) slopeDist += Math.hypot(o - prevO, y - prevY);
           prevO = o; prevY = y;
+          const sd = slopeDist;
           // 材質權重：牆面列依樣式，外圈為地表；谷側前段為岩土
           let w;
           const faceRow = r >= 2 && r <= 6;
@@ -567,13 +568,79 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
           }
           const arc = wallArc[side].get(st) ?? st.s;
           rows.push({
-            x, y: st.y + y, z, o, ry: y,
+            x, y: st.y + y, z, o, ry: y, sd,
             u: arc / 6.0, v: (y + o) / 6.0,
             su: arc / 5.6, sv: (y - 0.5) * Math.hypot(1, 0.58) / 5.6,
             w,
           });
         }
         cols.push(rows);
+      }
+      // 外圈接到「貼路路堤」實際的高度（與 buildRoadBankChunks 同一公式），而不是 10 m 粗網格的 sampleH，
+      // 否則帶狀網格頂緣與路堤之間會出現鋸齒與平台
+      for (let i = 0; i < N; i++) {
+        const st = stations[i];
+        const rows = cols[i];
+        const ex = st.x + st.nx * side * (roadEdge + 0.15);
+        const ez = st.z + st.nz * side * (roadEdge + 0.15);
+        const mSide = data.mountainSide(ex, ez, { s: st.s, dist: roadEdge + 0.15 });
+        const up = smoothstep(0.05, 0.55, mSide);
+        const down = smoothstep(0.05, 0.55, -mSide);
+        const bankY = (o) => {
+          const bankOff = Math.max(0, o - 0.15);
+          const px = st.x + st.nx * side * (roadEdge + 0.15 + bankOff);
+          const pz = st.z + st.nz * side * (roadEdge + 0.15 + bankOff);
+          const wob = 0.8 + fbm(data.noise2, px * 0.05, pz * 0.05, 2) * 0.45;
+          const cutH = up * cfg.cut * wob * smoothstep(0.4, 9.0, bankOff);
+          const dropD = down * (cfg.drop * 1.35 * smoothstep(0.3, 4.0, bankOff) + cfg.drop * 1.25 * smoothstep(4.0, 15.0, bankOff));
+          const localH = st.y - 0.04 + cutH - dropD;
+          const blend = smoothstep(5.5, 26.0, bankOff);
+          let py = localH * (1 - blend) + data.sampleH(px, pz) * blend;
+          if (bankOff >= 37.9) py -= 1.2;
+          return py;
+        };
+        const mtn = smoothstep(-0.2, 0.2, msS[i]);
+        if (mtn > 0.5) {
+          const y7 = rows[7].y;
+          const b8 = bankY(rows[8].o) + 0.04;
+          const b9 = bankY(rows[9].o) - 0.25;
+          // 牆頂之後平順地接到路堤：第 8 列取牆頂延伸與路堤之間，第 9 列埋入路堤
+          rows[8].y = lerp(y7, Math.max(b8, y7 - 0.6), 0.6) ;
+          rows[8].y = Math.max(rows[8].y, b8);
+          rows[9].y = Math.min(b9, rows[8].y - 0.05);
+        } else {
+          rows[9].y = Math.min(rows[9].y, bankY(rows[9].o) - 0.2);
+        }
+        // 重新累積坡面距離
+        let sd = 0;
+        for (let r = 1; r < ROWS; r++) {
+          sd += Math.hypot(rows[r].o - rows[r - 1].o, rows[r].y - rows[r - 1].y);
+          rows[r].sd = sd;
+        }
+      }
+      // 沿路平滑外圈高度，避免逐站抖動
+      for (const r of [8, 9]) {
+        const sm = smoothArr(cols.map((c) => c[r].y), ssAll, 4, 1);
+        for (let i = 0; i < N; i++) cols[i][r].y = sm[i];
+      }
+      // 貼圖座標：每一列各自沿該列的實際弧長計算 u（髮夾彎外側的外列比中心線長很多，
+      // 用固定橫距的弧長會讓格子被拉斜），v 用剖面的真實坡面距離，格子不再被拉伸
+      for (let r = 0; r < ROWS; r++) {
+        let acc = 0;
+        for (let i = 0; i < N; i++) {
+          if (i > 0) {
+            const a = cols[i - 1][r], b = cols[i][r];
+            const st = stations[i];
+            const dx = b.x - a.x, dz = b.z - a.z;
+            if (dx * st.tx + dz * st.tz > 0) acc += Math.hypot(dx, b.y - a.y, dz);
+            else acc += Math.max(0.05, st.s - stations[i - 1].s) * 0.15;
+          }
+          const row = cols[i][r];
+          row.u = acc / 6.0;
+          row.su = acc / 5.6;
+          row.sv = row.sd / 5.6;
+          row.v = row.sd / 6.0;
+        }
       }
       contSide[side] = cols;
     }
@@ -594,7 +661,6 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       for (let r = 0; r < ROWS - 1; r++) {
         const a = A[r], b = B[r], c = A[r + 1], d = B[r + 1];
         // 外側列若侵入其他路段路面則略過該格（內側列仍保留，維持連續）
-        if (r >= 2 && (!clearOfRoad(c.x, c.z, c.y, 0.3) || !clearOfRoad(d.x, d.z, d.y, 0.3))) continue;
         const ca = contColor(r), cb = contColor(r), cc = contColor(r + 1), cd = contColor(r + 1);
         const ia = buf.vert(a.x, a.y, a.z, a.u, a.v, a.su, a.sv, ca, a.w);
         const ib = buf.vert(b.x, b.y, b.z, b.u, b.v, b.su, b.sv, cb, b.w);
@@ -963,6 +1029,60 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     atmo.add(lake);
   }
   group.add(atmo);
+
+  // 把貼路路堤壓到連續路側帶之下：帶狀網格覆蓋範圍內的路堤頂點若高於帶面就往下壓，
+  // 帶面外緣之外以漸退帶平順接回路堤原本的高度，消除頂緣鋸齒與路堤穿出
+  {
+    const ssAll = stations.map((st) => st.s);
+    const idxOfS = (sv) => {
+      let lo = 0, hi = ssAll.length - 1;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ssAll[m] <= sv) lo = m; else hi = m; }
+      return [lo, hi];
+    };
+    const stripAt = (sv, side, lat) => {
+      const cols = contSide[side];
+      const [lo, hi] = idxOfS(sv);
+      const span = ssAll[hi] - ssAll[lo] || 1;
+      const t = clamp((sv - ssAll[lo]) / span, 0, 1);
+      const A = cols[lo], B = cols[hi];
+      const oAt = (r) => A[r].o + (B[r].o - A[r].o) * t;
+      const yAt = (r) => A[r].y + (B[r].y - A[r].y) * t;
+      const outer = oAt(ROWS - 1);
+      if (lat <= oAt(0)) return { y: yAt(0), outer, inside: lat > -0.2 };
+      for (let r = 0; r < ROWS - 1; r++) {
+        const o0 = oAt(r), o1 = oAt(r + 1);
+        if (lat <= o1 || r === ROWS - 2) {
+          const f = o1 > o0 ? clamp((lat - o0) / (o1 - o0), 0, 1) : 0;
+          return { y: yAt(r) + (yAt(r + 1) - yAt(r)) * f, outer, inside: lat <= outer };
+        }
+      }
+      return { y: yAt(ROWS - 1), outer, inside: false };
+    };
+    group.traverse((m) => {
+      if (!m.isMesh || m.name !== 'mountain-road-bank') return;
+      const pos = m.geometry.attributes.position;
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k), z = pos.getZ(k);
+        const n = track.nearest(x, z);
+        if (n.dist < roadEdge - 0.05) continue;
+        const side = n.lateral >= 0 ? 1 : -1;
+        const lat = n.dist - roadEdge;
+        const q = stripAt(n.s, side, lat);
+        const y = pos.getY(k);
+        if (q.inside) {
+          if (y > q.y - 0.12) pos.setY(k, q.y - 0.12);
+        } else {
+          const dOut = lat - q.outer;
+          if (dOut < 7 && y > q.y) {
+            const f = 1 - smoothstep(0, 7, dOut);
+            pos.setY(k, y + (q.y - 0.05 - y) * f);
+          }
+        }
+      }
+      pos.needsUpdate = true;
+      m.geometry.computeVertexNormals();
+    });
+  }
 
   return {
     mobile,

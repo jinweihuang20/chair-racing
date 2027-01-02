@@ -1264,6 +1264,7 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, t
       totalTris += geo.index.count / 3;
 
       const mesh = new THREE.Mesh(geo, tmat);
+      mesh.name = 'mountain-road-bank';
       mesh.receiveShadow = true;
       mesh.castShadow = false;
       group.add(mesh);
@@ -2168,7 +2169,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
       const lat = s * (hw + shoulder + 0.52);
       // 護欄改由 buildContinuousGuardrails 沿整條路緣連續建立
       // 山壁側石砌擋土牆
-      for (const wm of makeStoneRetainingWalls(slice, s)) cg.add(wm);
+      // 舊的分段石砌擋土牆已併入 mountainPass 的連續路側帶，不再另外生成（避免分段端點與斷差）
     }
 
     for (let i = 0; i < slice.length; i++) {
