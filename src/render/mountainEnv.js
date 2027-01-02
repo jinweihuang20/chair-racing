@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { pbrSet, loadTex, loadCutoutTex } from './assets.js';
+import { buildMountainPass } from './mountainPass.js';
 
 // 山道場景（秋名山、赤城山）：參考《Low Sun》的渲染架構重製
 // 1. 事先烘培環境光（AO + 山嶺地形遮擋陰影 + 樹冠投射陰影 + 天空/地面間接反射光）存入頂點色，遊玩時零重算
@@ -109,9 +110,9 @@ export const MOUNTAIN_CFG = {
     sunBounce: [1.05, 1.00, 0.90],
     ambientBase: 0.44,
     ridgeLayers: [
-      { r: 680, base: -28, amp: 135, tint: 0x36543f, rim: 0x6a8a70, fade: 0.18, freq: 2.6 },
-      { r: 960, base: -10, amp: 195, tint: 0x4f6a7c, rim: 0x8ca8bd, fade: 0.42, freq: 3.4 },
-      { r: 1260, base: 14, amp: 245, tint: 0x7897b6, rim: 0xc0d6e9, fade: 0.68, freq: 4.3 },
+      { r: 640, base: -6, amp: 150, tint: 0x2c4a38, rim: 0x5d7d64, fade: 0.10, freq: 2.6 },
+      { r: 940, base: 18, amp: 210, tint: 0x46647a, rim: 0x86a4ba, fade: 0.36, freq: 3.4 },
+      { r: 1280, base: 46, amp: 270, tint: 0x7d9cba, rim: 0xc6daec, fade: 0.64, freq: 4.3 },
     ],
     waterColor: 0x1f5068,
     roadTint: 0xf2f0ec,
@@ -150,9 +151,9 @@ export const MOUNTAIN_CFG = {
     sunBounce: [1.05, 0.99, 0.88],
     ambientBase: 0.42,
     ridgeLayers: [
-      { r: 680, base: -22, amp: 130, tint: 0x3b5848, rim: 0x6f8c78, fade: 0.20, freq: 2.5 },
-      { r: 960, base: -4, amp: 185, tint: 0x526d7f, rim: 0x8ea9bf, fade: 0.46, freq: 3.2 },
-      { r: 1260, base: 18, amp: 235, tint: 0x7a99b8, rim: 0xc2d7ea, fade: 0.72, freq: 4.1 },
+      { r: 640, base: 0, amp: 145, tint: 0x304c3e, rim: 0x62806c, fade: 0.12, freq: 2.5 },
+      { r: 940, base: 22, amp: 200, tint: 0x4a687c, rim: 0x88a6bc, fade: 0.38, freq: 3.2 },
+      { r: 1280, base: 50, amp: 260, tint: 0x80a0bc, rim: 0xc8dcee, fade: 0.66, freq: 4.1 },
     ],
     waterColor: 0x1e526e,
     roadTint: 0xf4f2ee,
@@ -1189,7 +1190,8 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, t
             }
             const targetH = sampleH(px, pz);
             const cutH = up * cfg.cut * wob * smoothstep(0.4, 9.0, off);
-            const dropD = down * cfg.drop * smoothstep(0.4, 14.0, off);
+            // 谷側改成護欄外就陡降的深谷坡，讓谷側有明顯落差（僅視覺）
+            const dropD = down * (cfg.drop * 1.35 * smoothstep(0.3, 4.0, off) + cfg.drop * 1.25 * smoothstep(4.0, 15.0, off));
             const localH = st.y - 0.04 + cutH - dropD;
             const blend = smoothstep(5.5, 26.0, off);
             py = localH * (1 - blend) + targetH * blend;
@@ -1513,7 +1515,7 @@ function crossedCardGeo(kind) {
   return geo;
 }
 
-function buildForestLODs(group, data, cullGroups, cfg) {
+function buildForestLODs(group, data, cullGroups, cfg, track = null) {
   const cedarBark = pbrSet('japanese_cedar_bark');
   const pineBark = pbrSet('pine_bark');
   const birchDiff = loadTex('tex/birch_bark_diff_512.webp', { srgb: true });
@@ -1567,6 +1569,46 @@ function buildForestLODs(group, data, cullGroups, cfg) {
       color: cfg.dusk ? 0xc8b4a4 : 0xeef2ea,
     }),
   ]));
+
+  // 以樹冠與遠景卡片的實際半徑檢查，避免枝葉伸入路面、路肩或追尾鏡頭
+  if (track) {
+    const radii = {};
+    for (const k of kinds) {
+      let radius = 0;
+      for (const geo of [trunkGeos[k], crownGeos[k], cardGeos[k]]) {
+        const p = geo.attributes.position;
+        for (let i = 0; i < p.count; i++) radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i)));
+      }
+      radii[k] = radius;
+    }
+    const edge = data.roadEdge - 0.55;
+    const kept = [];
+    for (const t of data.trees) {
+      const originalX = t.x, originalZ = t.z;
+      const needed = edge + radii[t.kind] * t.s + 0.25;
+      let ok = false;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const n = track.nearest(t.x, t.z);
+        if (n.dist >= needed) { ok = true; break; }
+        const q = track.pointAtS(n.s);
+        let dx = t.x - q.x, dz = t.z - q.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1e-4) break;
+        dx /= d; dz /= d;
+        const move = needed - n.dist + 0.2;
+        t.x += dx * move; t.z += dz * move;
+        if (Math.hypot(t.x - originalX, t.z - originalZ) > 10) break;
+      }
+      if (t.x !== originalX || t.z !== originalZ) {
+        if (!ok) continue;
+        // 已存在的樹被移動時調整高度；新增樹保留其與原地面的相對關係
+        t.y += data.sampleH(t.x, t.z) - data.sampleH(originalX, originalZ);
+      }
+      if (ok) kept.push(t);
+    }
+    data.trees.length = 0;
+    for (const t of kept) data.trees.push(t);
+  }
 
   const cellSize = 140;
   const cells = new Map();
@@ -1696,7 +1738,7 @@ function makeShrubGeo() {
 }
 
 // ---------- 5. 分塊路旁設施（標線、排水溝、碎石路肩、波形護欄、石砌擋土牆、導標、反光箭頭牌、凸面鏡、苔石、草叢） ----------
-function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups) {
+function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track = null) {
   const { stations, mountainSide, sampleH } = data;
   const roadEdge = hw + shoulder;
   const chunkLen = 220;
@@ -2086,6 +2128,51 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups) {
       }
     }
 
+    // 髮夾彎內側的路旁物件可能落在另一段道路上：整條道路都必須檢查
+    if (track) {
+      const outside = (x, z, radius) => track.nearest(x, z).dist >= roadEdge + radius;
+      const cleanProps = (list, radius) => {
+        const kept = [];
+        for (const item of list) {
+          if (outside(item.x, item.z, radius(item))) { kept.push(item); continue; }
+          const ox = item.x, oz = item.z;
+          let saved = false;
+          for (let k = 0; k < 6; k++) {
+            const n = track.nearest(item.x, item.z);
+            const q = track.pointAtS(n.s);
+            let dx = item.x - q.x, dz = item.z - q.z;
+            const d = Math.hypot(dx, dz);
+            if (d < 1e-4) { dx = -q.tz; dz = q.tx; } else { dx /= d; dz /= d; }
+            const move = Math.max(0.2, roadEdge + radius(item) - n.dist + 0.15);
+            item.x += dx * move; item.z += dz * move;
+            if (Math.hypot(item.x - ox, item.z - oz) > 8) break;
+            if (outside(item.x, item.z, radius(item))) { saved = true; break; }
+          }
+          if (saved) { item.y += sampleH(item.x, item.z) - sampleH(ox, oz); kept.push(item); }
+        }
+        list.length = 0;
+        list.push(...kept);
+      };
+      const cleanSigns = (list) => {
+        const kept = [];
+        for (const item of list) {
+          const st = item.st, side = Math.sign(item.lat) || 1;
+          for (let k = 0; k <= 4; k++) {
+            const x = st.x + st.nx * item.lat, z = st.z + st.nz * item.lat;
+            if (outside(x, z, 0.65)) { kept.push(item); break; }
+            item.lat += side * 0.7;
+          }
+        }
+        list.length = 0;
+        list.push(...kept);
+      };
+      for (const list of boulderItems) cleanProps(list, (b) => 1.6 * b.s + 0.1);
+      cleanProps(grassItems, (b) => 0.75 * b.s + 0.1);
+      cleanProps(shrubItems, (b) => 1.05 * b.s + 0.1);
+      cleanSigns(chevItems);
+      cleanSigns(mirrorItems);
+    }
+
     if (dashItems.length) {
       const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashItems.length);
       dashItems.forEach((st, i) => {
@@ -2321,8 +2408,10 @@ export function buildRemadeMountain(group, track, { shoulder }) {
   const terrainTris = buildTerrainChunks(group, data, cfg, tmat, cullGroups, track, triOverlapsRoad);
   const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track, triOverlapsRoad);
   const roadTris = buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups);
-  buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups);
-  const treeCount = buildForestLODs(group, data, cullGroups, cfg);
+  buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track);
+  const passMeta = buildMountainPass(group, track, data, cfg, { shoulder, cullGroups, triOverlapsRoad });
+  for (const t of passMeta.extraTrees) data.trees.push(t);
+  const treeCount = buildForestLODs(group, data, cullGroups, cfg, track);
   group.userData.treeCount = treeCount;
 
   // 湖泊（秋名：榛名湖；赤城：大沼）
@@ -2355,8 +2444,12 @@ export function buildRemadeMountain(group, track, { shoulder }) {
     group.add(water);
   }
 
-  const updateAtmosphere = buildAtmosphere(group, env, cfg);
-  const fog = new THREE.FogExp2(cfg.fogColor, cfg.fogDensity);
+  const updateAtmosphereBase = buildAtmosphere(group, env, cfg);
+  const updateAtmosphere = (camPos) => {
+    updateAtmosphereBase(camPos);
+    passMeta.update(camPos);
+  };
+  const fog = new THREE.FogExp2(cfg.fogColor, cfg.fogDensity * (env === 'akagi' ? 1.12 : 1.18));
 
   return {
     cfg,
@@ -2370,6 +2463,7 @@ export function buildRemadeMountain(group, track, { shoulder }) {
       roadTris: Math.round(roadTris),
       treeCount,
       stations: data.stations.length,
+      pass: { cliffTris: passMeta.cliffTris, extraTrees: passMeta.extraTrees.length, mobile: passMeta.mobile },
       cullChunks: cullGroups.length,
     },
   };

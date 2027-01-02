@@ -1,0 +1,731 @@
+import * as THREE from 'three';
+import { pbrSet, loadCutoutTex } from './assets.js';
+
+// 山道沉浸強化（秋名山、赤城山）：只做視覺，不改模擬與碰撞
+// 1. 靠山側：岩壁切坡、護坡水泥格框（菱形格）、間知石擋土牆分段交替，上方覆土與灌木
+// 2. 谷側：護欄外陡降的谷坡（岩土裸露）＋濃密林緣（近 3D 樹、遠十字卡片）
+// 3. 遠景：既有三層遠山之外，加上山腳聚落與谷地薄霧帶；赤城另加大沼湖面遠景
+
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeNoise(seed) {
+  const rnd = seededRandom(seed);
+  const N = 64;
+  const g = new Float32Array(N * N);
+  for (let i = 0; i < g.length; i++) g[i] = rnd();
+  const at = (x, y) => g[(((y % N) + N) % N) * N + (((x % N) + N) % N)];
+  const smooth = (t) => t * t * (3 - 2 * t);
+  return (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = smooth(x - xi), yf = smooth(y - yi);
+    const a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), d = at(xi + 1, yi + 1);
+    return (a + (b - a) * xf) * (1 - yf) + (c + (d - c) * xf) * yf;
+  };
+}
+
+function fbm(noise, x, y, oct = 4) {
+  let s = 0, amp = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < oct; i++) {
+    s += noise(x * f, y * f) * amp;
+    norm += amp;
+    amp *= 0.5;
+    f *= 2.03;
+  }
+  return s / norm;
+}
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+function smoothstep(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function canvasTexture(w, h, draw, repeat = true) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// 護坡水泥格框的底面：格內填土植草、局部裸露混凝土（格梁改由 3D 幾何構成，才有厚度與陰影）
+function cribTexture(seed) {
+  return canvasTexture(512, 512, (g, w, h) => {
+    const rnd = seededRandom(seed);
+    g.fillStyle = '#5d6147';
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 5200; i++) {
+      const x = rnd() * w, y = rnd() * h;
+      const v = rnd();
+      g.fillStyle = v < 0.34 ? 'rgba(58,76,36,0.55)' : v < 0.62 ? 'rgba(96,112,58,0.42)' : v < 0.84 ? 'rgba(118,104,74,0.42)' : 'rgba(150,146,132,0.30)';
+      g.beginPath();
+      g.ellipse(x, y, 2 + rnd() * 9, 2 + rnd() * 6, rnd() * 3, 0, Math.PI * 2);
+      g.fill();
+    }
+    // 菱形格框：貼圖一張 = 6.8 m，內含兩個 3.4 m 週期，邊界可無縫拼接
+    {
+      const period = 256;
+      const bw = 26;
+      for (const dir of [1, -1]) {
+        for (let k = -3; k <= 5; k++) {
+          const x0 = k * period;
+          for (const [col, off, wdt] of [['rgba(30,30,26,0.28)', 7, bw + 6], ['#a9a69d', 0, bw], ['#c4c1b8', -5, 7]]) {
+            g.strokeStyle = col;
+            g.lineWidth = wdt;
+            g.beginPath();
+            g.moveTo(x0 + off, 0);
+            g.lineTo(x0 + off + dir * 512, 512);
+            g.stroke();
+          }
+        }
+      }
+    }
+    // 雨水沖刷的深色直痕
+    for (let i = 0; i < 40; i++) {
+      const x = rnd() * w;
+      g.fillStyle = 'rgba(40,42,34,' + (0.08 + rnd() * 0.14).toFixed(2) + ')';
+      g.fillRect(x, rnd() * h * 0.4, 3 + rnd() * 10, 60 + rnd() * 220);
+    }
+  });
+}
+
+// 岩壁：層理與裂縫
+function cliffTexture(seed) {
+  return canvasTexture(512, 512, (g, w, h) => {
+    const rnd = seededRandom(seed);
+    g.fillStyle = '#6b6862';
+    g.fillRect(0, 0, w, h);
+    // 水平層理
+    let y = 0;
+    while (y < h) {
+      const bh = 18 + rnd() * 46;
+      const tone = 84 + Math.floor(rnd() * 46);
+      g.fillStyle = 'rgb(' + tone + ',' + (tone - 3) + ',' + (tone - 10) + ')';
+      g.fillRect(0, y, w, bh);
+      g.fillStyle = 'rgba(30,28,26,0.45)';
+      g.fillRect(0, y + bh - 2, w, 2 + rnd() * 2);
+      y += bh;
+    }
+    // 垂直節理
+    for (let i = 0; i < 46; i++) {
+      const x = rnd() * w;
+      const y0 = rnd() * h;
+      const len = 30 + rnd() * 120;
+      g.strokeStyle = 'rgba(28,26,24,' + (0.25 + rnd() * 0.35).toFixed(2) + ')';
+      g.lineWidth = 1 + rnd() * 2.2;
+      g.beginPath();
+      g.moveTo(x, y0);
+      g.lineTo(x + (rnd() - 0.5) * 14, y0 + len);
+      g.stroke();
+    }
+    // 岩塊明暗
+    for (let i = 0; i < 160; i++) {
+      const x = rnd() * w, yy = rnd() * h;
+      g.fillStyle = rnd() < 0.5 ? 'rgba(40,38,34,0.16)' : 'rgba(220,216,205,0.14)';
+      g.beginPath();
+      g.ellipse(x, yy, 8 + rnd() * 26, 5 + rnd() * 14, rnd(), 0, Math.PI * 2);
+      g.fill();
+    }
+    // 苔與滲水痕
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * w;
+      g.fillStyle = 'rgba(62,84,42,' + (0.12 + rnd() * 0.25).toFixed(2) + ')';
+      g.fillRect(x, rnd() * h * 0.5, 4 + rnd() * 16, 30 + rnd() * 160);
+    }
+  });
+}
+
+// 谷坡裸露岩土
+function slopeTexture(seed) {
+  return canvasTexture(256, 256, (g, w, h) => {
+    const rnd = seededRandom(seed);
+    g.fillStyle = '#5b5a3e';
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1800; i++) {
+      const v = rnd();
+      g.fillStyle = v < 0.35 ? 'rgba(52,64,34,0.5)' : v < 0.6 ? 'rgba(96,86,60,0.5)' : v < 0.82 ? 'rgba(120,116,104,0.45)' : 'rgba(40,46,30,0.45)';
+      g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 6, 2 + rnd() * 4);
+    }
+  });
+}
+
+function crossedCard(w, h) {
+  const p1 = new THREE.PlaneGeometry(w, h);
+  p1.translate(0, h * 0.48, 0);
+  const p2 = p1.clone();
+  p2.rotateY(Math.PI / 2);
+  const a = p1.toNonIndexed(), b = p2.toNonIndexed();
+  const pos = new Float32Array(a.attributes.position.array.length * 2);
+  pos.set(a.attributes.position.array, 0);
+  pos.set(b.attributes.position.array, a.attributes.position.array.length);
+  const uv = new Float32Array(a.attributes.uv.array.length * 2);
+  uv.set(a.attributes.uv.array, 0);
+  uv.set(b.attributes.uv.array, a.attributes.uv.array.length);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// 低面數杉樹（近景林緣用）：樹幹 + 三層錐形樹冠
+function cedarLowPoly() {
+  const parts = [];
+  const trunk = new THREE.CylinderGeometry(0.16, 0.24, 3.2, 5);
+  trunk.translate(0, 1.6, 0);
+  parts.push({ g: trunk.toNonIndexed(), c: [0.30, 0.21, 0.14] });
+  const tiers = [
+    [2.5, 4.2, 2.2],
+    [2.0, 4.0, 5.0],
+    [1.35, 3.8, 7.6],
+  ];
+  for (const [r, hh, y] of tiers) {
+    const cone = new THREE.ConeGeometry(r, hh, 7);
+    cone.translate(0, y + hh * 0.5, 0);
+    parts.push({ g: cone.toNonIndexed(), c: [1, 1, 1] });
+  }
+  let total = 0;
+  for (const p of parts) total += p.g.attributes.position.count;
+  const pos = new Float32Array(total * 3);
+  const col = new Float32Array(total * 3);
+  let off = 0;
+  for (const p of parts) {
+    pos.set(p.g.attributes.position.array, off * 3);
+    for (let i = 0; i < p.g.attributes.position.count; i++) {
+      col[(off + i) * 3] = p.c[0];
+      col[(off + i) * 3 + 1] = p.c[1];
+      col[(off + i) * 3 + 2] = p.c[2];
+    }
+    off += p.g.attributes.position.count;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+class GeoBuf {
+  constructor() { this.pos = []; this.uv = []; this.col = []; this.idx = []; }
+  get count() { return this.pos.length / 3; }
+  vert(x, y, z, u, v, c) {
+    this.pos.push(x, y, z);
+    this.uv.push(u, v);
+    this.col.push(c[0], c[1], c[2]);
+    return this.count - 1;
+  }
+  tri(a, b, c) { this.idx.push(a, b, c); }
+  quad(a, b, c, d) { this.idx.push(a, b, c, b, d, c); }
+  build() {
+    if (!this.idx.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setIndex(this.idx);
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroups, triOverlapsRoad }) {
+  const env = track.def.env;
+  const hw = track.halfWidth;
+  const roadEdge = hw + shoulder; // 路肩外緣
+  const stations = data.stations;
+  const mobile = (typeof matchMedia === 'function') && (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500);
+  const noise = makeNoise(cfg.seed + 4242);
+  const noiseB = makeNoise(cfg.seed + 777);
+  const rnd = seededRandom(cfg.seed + 31337);
+  const roadYAt = (n) => (track.hasElevation ? track.heightAtS(n.s) : 0);
+
+  // 判斷某點是否侵入任一車道（含路肩）範圍：髮夾彎內側或相鄰路段
+  const clearOfRoad = (x, z, y, margin) => {
+    const n = track.nearest(x, z);
+    if (n.dist >= roadEdge + margin) return true;
+    // 低於鄰近路面很多的谷坡可以延伸，但高於路面的幾何一律擋在路外
+    return y < roadYAt(n) - 2.2 && n.dist > hw * 0.2;
+  };
+
+  const mats = {
+    cliff: new THREE.MeshStandardMaterial({ map: pbrSet('mossy_rock').map, normalMap: pbrSet('mossy_rock').normalMap, vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide }),
+    crib: new THREE.MeshStandardMaterial({ map: cribTexture(cfg.seed + 2), vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }),
+    slope: new THREE.MeshStandardMaterial({ map: slopeTexture(cfg.seed + 3), vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }),
+  };
+  const stone = pbrSet('japanese_stone_wall');
+  mats.stone = new THREE.MeshStandardMaterial({ map: stone.map, normalMap: stone.normalMap, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+  const conc = pbrSet('concrete_floor_02');
+  mats.concrete = new THREE.MeshStandardMaterial({ map: conc.map, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+
+  // ---------- 沿線分段風格 ----------
+  // 靠山側：rock 岩壁 / crib 水泥格框 / stone 石牆加上方格框
+  const styleAt = (s, mSide) => {
+    const n = fbm(noise, s * 0.011, mSide > 0 ? 1.7 : 8.3, 3);
+    if (n < 0.50) return 'rock';
+    if (n < 0.72) return 'crib';
+    return 'stone';
+  };
+
+  // 每個 station、每一側，往外找可用的最大橫向距離（避免跨到別段路面）
+  const lateralLimit = (st, side, want) => {
+    let prev = 0;
+    let prevDist = track.nearest(st.x + st.nx * side * roadEdge, st.z + st.nz * side * roadEdge).dist;
+    const steps = 8;
+    for (let k = 1; k <= steps; k++) {
+      const off = (want * k) / steps;
+      const x = st.x + st.nx * side * (roadEdge + off);
+      const z = st.z + st.nz * side * (roadEdge + off);
+      const n = track.nearest(x, z);
+      if (n.dist < roadEdge + 0.6 || n.dist < prevDist - 0.2) {
+        return Math.max(0, prev - 0.3);
+      }
+      prev = off;
+      prevDist = n.dist;
+    }
+    return want;
+  };
+
+  // 以實際坡面曲線累積貼圖座標；髮夾彎外側的坡面遠長於道路中心線
+  const wallArc = { '-1': new Map(), '1': new Map() };
+  const bendByStation = new Map();
+  for (const side of [-1, 1]) {
+    let acc = 0, prev = null;
+    for (const st of stations) {
+      const x = st.x + st.nx * side * (roadEdge + 3.2);
+      const z = st.z + st.nz * side * (roadEdge + 3.2);
+      if (prev) {
+        const dx = x - prev.x, dz = z - prev.z;
+        const forward = dx * st.tx + dz * st.tz;
+        if (forward > 0) acc += Math.hypot(dx, st.y - prev.y, dz);
+      }
+      wallArc[side].set(st, acc);
+      prev = { x, y: st.y, z };
+    }
+  }
+  {
+    let values = stations.map((st) => smoothstep(0.035, 0.10, Math.abs(st.curv)));
+    // 彎道前也提前退後山壁，保留轉彎視線
+    const expanded = values.slice();
+    for (let i = 0; i < stations.length; i++) {
+      for (let j = i - 1; j >= 0 && stations[i].s - stations[j].s <= 10; j--) expanded[i] = Math.max(expanded[i], values[j] * (1 - (stations[i].s - stations[j].s) / 14));
+      for (let j = i + 1; j < stations.length && stations[j].s - stations[i].s <= 14; j++) expanded[i] = Math.max(expanded[i], values[j] * (1 - (stations[j].s - stations[i].s) / 18));
+    }
+    for (let i = 0; i < stations.length; i++) bendByStation.set(stations[i], expanded[i]);
+  }
+
+  const clears = (x, y, z) => {
+    const n = track.nearest(x, z);
+    return n.dist >= roadEdge + 0.15 || y < roadYAt(n) - 0.45;
+  };
+  const sampleWeights = [
+    [1, 0, 0], [0, 1, 0], [0, 0, 1],
+    [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5],
+    [1 / 3, 1 / 3, 1 / 3], [0.75, 0.25, 0], [0.25, 0.75, 0],
+    [0.75, 0, 0.25], [0.25, 0, 0.75], [0, 0.75, 0.25], [0, 0.25, 0.75],
+    [0.5, 0.25, 0.25], [0.25, 0.5, 0.25], [0.25, 0.25, 0.5],
+  ];
+  function filterRoadTriangles(buf) {
+    const p = buf.pos, kept = [];
+    for (let i = 0; i < buf.idx.length; i += 3) {
+      const ids = [buf.idx[i], buf.idx[i + 1], buf.idx[i + 2]];
+      let ok = true;
+      for (const w of sampleWeights) {
+        const x = p[ids[0] * 3] * w[0] + p[ids[1] * 3] * w[1] + p[ids[2] * 3] * w[2];
+        const y = p[ids[0] * 3 + 1] * w[0] + p[ids[1] * 3 + 1] * w[1] + p[ids[2] * 3 + 1] * w[2];
+        const z = p[ids[0] * 3 + 2] * w[0] + p[ids[1] * 3 + 2] * w[1] + p[ids[2] * 3 + 2] * w[2];
+        if (!clears(x, y, z)) { ok = false; break; }
+      }
+      if (ok && triOverlapsRoad) {
+        const a = ids[0] * 3, b = ids[1] * 3, c = ids[2] * 3;
+        if (triOverlapsRoad(p[a], p[a + 1], p[a + 2], p[b], p[b + 1], p[b + 2], p[c], p[c + 1], p[c + 2], roadEdge, 0.45)) ok = false;
+      }
+      if (ok) kept.push(ids[0], ids[1], ids[2]);
+    }
+    buf.idx = kept;
+  }
+
+  const chunkLen = 160;
+  let startIdx = 0;
+  const forestNear = [];
+  const forestFar = [];
+  const extraTrees = [];
+  const treeRnd = seededRandom(cfg.seed + 5150);
+  const pickKind = () => {
+    const r = treeRnd(); const sp = cfg.species;
+    if (r < sp.cedar) return 'cedar';
+    if (r < sp.cedar + sp.larch) return 'larch';
+    if (r < sp.cedar + sp.larch + sp.birch) return 'birch';
+    return 'broad';
+  };
+  const pushTree = (x, y, z, s, shade) => extraTrees.push({ x, y, z, s, sy: s * (0.95 + treeRnd() * 0.3), rot: treeRnd() * Math.PI * 2, kind: pickKind(), shade });
+  const bushItems = [];
+  let cliffTris = 0;
+
+  while (startIdx < stations.length - 1) {
+    const sStart = stations[startIdx].s;
+    let endIdx = startIdx + 1;
+    while (endIdx < stations.length - 1 && stations[endIdx].s - sStart < chunkLen) endIdx++;
+    const slice = stations.slice(startIdx, endIdx + 1);
+    const bufs = { cliff: new GeoBuf(), crib: new GeoBuf(), stone: new GeoBuf(), slope: new GeoBuf(), concrete: new GeoBuf() };
+
+    for (const side of [-1, 1]) {
+      // 以側向屬性分段：山側 or 谷側，取樣平滑避免抖動
+      const info = slice.map((st) => {
+        const ex = st.x + st.nx * side * (roadEdge + 0.3);
+        const ez = st.z + st.nz * side * (roadEdge + 0.3);
+        const ms = data.mountainSide(ex, ez, { s: st.s, dist: roadEdge + 0.3 });
+        return { st, ms };
+      });
+
+      for (let i = 0; i < slice.length - 1; i++) {
+        const A = info[i], B = info[i + 1];
+        const ms = (A.ms + B.ms) * 0.5;
+        const st = A.st;
+        if (ms > 0.12) {
+          buildMountainSide(bufs, A, B, side, ms);
+        } else if (ms < -0.12) {
+          buildValleySide(bufs, A, B, side, -ms);
+        }
+      }
+      // 林緣樹：谷側
+      placeValleyTrees(info, side);
+      placeMountainTopTrees(info, side);
+    }
+
+    const chunkGroup = new THREE.Group();
+    for (const key of Object.keys(bufs)) {
+      filterRoadTriangles(bufs[key]);
+      const g = bufs[key].build();
+      if (!g) continue;
+      const m = new THREE.Mesh(g, mats[key]);
+      m.name = 'mountain-pass-' + key;
+      m.receiveShadow = true;
+      m.castShadow = false;
+      chunkGroup.add(m);
+      cliffTris += g.index.count / 3;
+    }
+    if (chunkGroup.children.length) {
+      const mid = slice[Math.floor(slice.length / 2)];
+      group.add(chunkGroup);
+      cullGroups.push({ obj: chunkGroup, cx: mid.x, cy: mid.y, cz: mid.z, maxDist: 520 });
+    }
+    startIdx = endIdx;
+  }
+
+  // 山側剖面：依風格
+  function buildMountainSide(bufs, A, B, side, ms) {
+    const style = styleAt((A.st.s + B.st.s) * 0.5, side);
+    const strength = smoothstep(0.12, 0.5, ms);
+    for (const P of [A, B]) P.lim = lateralLimit(P.st, side, 16);
+    if (A.lim < 2.2 || B.lim < 2.2) return; // 髮夾內側空間不足就不放
+    const prof = profileFor(style, A, B, side, strength);
+    emitStrip(bufs, prof, A, B, side);
+  }
+
+  function profileFor(style, A, B, side, strength) {
+    // 回傳每一列：[橫向外推距離(自路肩外緣), 相對路面高度, 材質, 顏色]
+    // 每一列的 o / y 依 station 各自變化，岩壁才會有凹凸與高低起伏
+    const vary = (P, k) => fbm(noiseB, P.st.s * 0.045 + k * 3.7, side * 2.1 + k, 3);
+    const rows = [];
+    const push = (fn) => rows.push(fn);
+    if (style === 'rock') {
+      const H = (P) => (8.0 + vary(P, 1) * 6.5) * (0.72 + 0.28 * strength);
+      push((P) => ({ o: 1.35, y: -0.4, m: 'cliff', c: [0.42, 0.42, 0.38] }));
+      push((P) => ({ o: 1.15 + vary(P, 4) * 0.7, y: H(P) * 0.22, m: 'cliff', c: [0.62, 0.61, 0.56] }));
+      push((P) => ({ o: 1.55 + vary(P, 5) * 1.1, y: H(P) * 0.46, m: 'cliff', c: [0.80, 0.78, 0.72] }));
+      push((P) => ({ o: 1.25 + vary(P, 6) * 0.9, y: H(P) * 0.66, m: 'cliff', c: [0.70, 0.69, 0.63] }));
+      push((P) => ({ o: 1.9 + vary(P, 7) * 1.3, y: H(P) * 0.86, m: 'cliff', c: [0.86, 0.84, 0.76] }));
+      push((P) => ({ o: 3.2 + vary(P, 8) * 1.2, y: H(P) * 1.0, m: 'cliff', c: [0.62, 0.66, 0.52] }));
+      push((P) => ({ o: 7.0, y: H(P) * 1.08 + 0.8, m: 'slope', c: [0.50, 0.60, 0.40] }));
+      push((P) => ({ o: 13.0, y: H(P) * 1.14 + 2.6, m: 'slope', c: [0.44, 0.54, 0.36] }));
+    } else if (style === 'crib') {
+      const H = (P) => (5.4 + vary(P, 2) * 2.2) * (0.8 + 0.2 * strength);
+      push((P) => ({ o: 1.2, y: -0.3, m: 'concrete', c: [0.62, 0.62, 0.60] }));
+      push((P) => ({ o: 1.3, y: 0.5, m: 'concrete', c: [0.86, 0.85, 0.82] }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58, y: 0.5 + H(P), m: 'crib', c: [0.92, 0.92, 0.88], cribFace: true }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58 + 3.4, y: 1.2 + H(P), m: 'slope', c: [0.52, 0.60, 0.40] }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58 + 9.0, y: 1.8 + H(P) + 1.6, m: 'slope', c: [0.46, 0.55, 0.36] }));
+    } else {
+      const H = (P) => 2.4 + vary(P, 3) * 1.0;
+      push((P) => ({ o: 1.15, y: -0.3, m: 'stone', c: [0.62, 0.62, 0.60] }));
+      push((P) => ({ o: 1.5, y: H(P), m: 'stone', c: [0.92, 0.91, 0.88] }));
+      push((P) => ({ o: 1.9, y: H(P) + 0.05, m: 'concrete', c: [0.88, 0.87, 0.84] }));
+      push((P) => ({ o: 2.2 + 3.6, y: H(P) + 3.2, m: 'crib', c: [0.90, 0.90, 0.86], cribFace: true }));
+      push((P) => ({ o: 2.2 + 3.6 + 6.0, y: H(P) + 4.4, m: 'slope', c: [0.48, 0.57, 0.38] }));
+    }
+    return rows;
+  }
+
+  function emitStrip(bufs, rows, A, B, side) {
+    const cols = [];
+    for (let r = 0; r < rows.length; r++) {
+      const ids = [];
+      for (const P of [A, B]) {
+        const st = P.st;
+        const rv = rows[r](P);
+        const bend = bendByStation.get(st) || 0;
+        // 山壁退到護欄後方；急彎外側再多退一些並降低，避免遮住鏡頭
+        const setback = Math.min(0.55 + bend * 1.75, Math.max(0, (P.lim - 2.2) * 0.4));
+        let off = Math.min(rv.o + setback, Math.max(1.0, P.lim));
+        let ry = rv.y > 0 ? rv.y * (1 - 0.28 * bend) : rv.y;
+        // 空間不足而壓縮橫向距離時，同步降低，避免產生扭曲的直立面
+        if (rv.o + setback > off && rv.y > 0) ry *= clamp(off / (rv.o + setback), 0.55, 1);
+        const x = st.x + st.nx * side * (roadEdge + off);
+        const z = st.z + st.nz * side * (roadEdge + off);
+        const y = st.y + ry;
+        const arc = wallArc[side].get(st);
+        const u = arc / 6.0;
+        const v = (ry + off) / 6.0;
+        ids.push({ x, y, z, u, v, m: rv.m, c: rv.c, cribFace: rv.cribFace, off, ry, st });
+      }
+      cols.push(ids);
+    }
+    for (let r = 0; r < rows.length - 1; r++) {
+      const m = cols[r + 1][0].m;
+      const buf = bufs[m];
+      const a = cols[r][0], b = cols[r][1], c = cols[r + 1][0], d = cols[r + 1][1];
+      if (!clearOfRoad(c.x, c.z, c.y, 0.5) || !clearOfRoad(d.x, d.z, d.y, 0.5)) continue;
+      let ua = a.u, va = a.v, ub = b.u, vb = b.v, uc = c.u, vc = c.v, ud = d.u, vd = d.v;
+      if (cols[r + 1][0].cribFace) {
+        // 格框貼圖：u 沿道路、v 沿坡面距離，格梁才會是直線且比例正確（一張貼圖 6.8 m）
+        // 兩側共用沿坡面計算的連續座標；不同護坡樣式交接處也保持連續
+        ua = wallArc[side].get(a.st) / 6.8; ub = wallArc[side].get(b.st) / 6.8; uc = ua; ud = ub;
+        const slopeScale = Math.hypot(1, 0.58) / 6.8;
+        va = (a.ry - 0.5) * slopeScale; vb = (b.ry - 0.5) * slopeScale;
+        vc = (c.ry - 0.5) * slopeScale; vd = (d.ry - 0.5) * slopeScale;
+      }
+      const ia = buf.vert(a.x, a.y, a.z, ua, va, a.c);
+      const ib = buf.vert(b.x, b.y, b.z, ub, vb, b.c);
+      const ic = buf.vert(c.x, c.y, c.z, uc, vc, c.c);
+      const id = buf.vert(d.x, d.y, d.z, ud, vd, d.c);
+      buf.quad(ia, ib, ic, id);
+    }
+  }
+
+  function bankDropY(st, off, x, z) {
+    // 與加深後的谷側路堤一致，回傳相對路面的高度
+    const d = cfg.drop;
+    const bankOff = Math.max(0, off - 0.15);
+    const dropD = d * 1.35 * smoothstep(0.3, 4.0, bankOff) + d * 1.25 * smoothstep(4.0, 15.0, bankOff);
+    const localH = -0.04 - dropD;
+    const blend = smoothstep(5.5, 26.0, bankOff);
+    const targetH = data.sampleH(x, z) - st.y;
+    let y = localH * (1 - blend) + targetH * blend;
+    return y;
+  }
+
+  function buildValleySide(bufs, A, B, side, vs) {
+    for (const P of [A, B]) P.lim = lateralLimit(P.st, side, 24);
+    if (A.lim < 3 || B.lim < 3) return;
+    // 護欄外：窄路肩 → 陡直的岩土切面 → 往下延伸的谷坡。貼在既有路堤上方一點點，確保看得到落差
+    const rows = [
+      { o: 0.35, dy: -0.02, c: [0.60, 0.58, 0.50], lip: true },
+      { o: 0.95, dy: -0.55, c: [0.50, 0.47, 0.40] },
+      { o: 1.7, dy: -0.2, c: [0.40, 0.38, 0.33] },
+      { o: 3.0, dy: 0.1, c: [0.36, 0.35, 0.30] },
+      { o: 5.0, dy: 0.1, c: [0.34, 0.36, 0.29] },
+      { o: 8.0, dy: 0.1, c: [0.32, 0.36, 0.28] },
+      { o: 12.0, dy: 0.1, c: [0.32, 0.38, 0.28] },
+      { o: 17.0, dy: 0.05, c: [0.34, 0.40, 0.30] },
+    ];
+    const buf = bufs.slope;
+    const rockBuf = bufs.cliff;
+    const pts = rows.map((row) => [A, B].map((P) => {
+      const st = P.st;
+      const off = Math.min(row.o, Math.max(0.4, P.lim));
+      const x = st.x + st.nx * side * (roadEdge + off);
+      const z = st.z + st.nz * side * (roadEdge + off);
+      let y;
+      if (row.lip) y = st.y - 0.06;
+      else y = st.y + bankDropY(st, off, x, z) + row.dy + 0.12;
+      // 前兩列做出陡坎
+      if (row.o === 0.95) y = Math.min(y, st.y - 1.15);
+      return { x, z, y, u: st.s / 4.5, v: off / 4.5, c: row.c, rock: row.o <= 3.0 };
+    }));
+    for (let r = 0; r < rows.length - 1; r++) {
+      const a = pts[r][0], b = pts[r][1], c = pts[r + 1][0], d = pts[r + 1][1];
+      const useRock = r <= 2;
+      const tb = useRock ? rockBuf : buf;
+      const ia = tb.vert(a.x, a.y, a.z, a.u, a.v, a.c);
+      const ib = tb.vert(b.x, b.y, b.z, b.u, b.v, b.c);
+      const ic = tb.vert(c.x, c.y, c.z, c.u, c.v, c.c);
+      const id = tb.vert(d.x, d.y, d.z, d.u, d.v, d.c);
+      tb.quad(ia, ib, ic, id);
+    }
+  }
+
+  function valleyDropAt(off, ry, x, z) {
+    // 對齊加深後的谷側路堤：前段陡降，之後接回地形
+    const d = cfg.drop;
+    const bank = d * 1.35 * smoothstep(0.3, 4.0, off) + d * 1.25 * smoothstep(4.0, 15.0, off);
+    const terr = ry - data.sampleH(x, z);
+    const blend = smoothstep(5.5, 26.0, off);
+    return Math.max(0.2, bank * (1 - blend) + Math.max(terr, 0) * blend);
+  }
+
+  function placeValleyTrees(info, side) {
+    const step = mobile ? 2 : 1;
+    for (let i = 0; i < info.length - 1; i += step) {
+      const { st, ms } = info[i];
+      if (ms > -0.12) continue;
+      const lim = lateralLimit(st, side, 26);
+      if (lim < 7) continue;
+      const density = fbm(noise, st.s * 0.008, side * 4.4, 2);
+      if (density < 0.38) continue; // 留一些開闊缺口，避免整條重複
+      const rows = mobile ? [11.0, 17.0] : [9.5, 13.5, 18.5];
+      for (let r = 0; r < rows.length; r++) {
+        if (rnd() < 0.18) continue;
+        const off = rows[r] + (rnd() - 0.5) * 2.2;
+        if (off > lim - 1) continue;
+        const along = (rnd() - 0.5) * 2.0;
+        const x = st.x + st.nx * side * (roadEdge + off) + st.tx * along;
+        const z = st.z + st.nz * side * (roadEdge + off) + st.tz * along;
+        const n = track.nearest(x, z);
+        if (n.dist < roadEdge + 6.5) continue;
+        // 樹根落在谷坡下方，樹冠低於路面，護欄外才看得到落差
+        const y = st.y + bankDropY(st, off, x, z);
+        const s = 0.85 + rnd() * 0.55;
+        pushTree(x, y - 0.3, z, s * 0.95, 0.62 + rnd() * 0.28);
+      }
+    }
+  }
+
+  function placeMountainTopTrees(info, side) {
+    const step = mobile ? 3 : 2;
+    for (let i = 0; i < info.length - 1; i += step) {
+      const { st, ms } = info[i];
+      if (ms < 0.12) continue;
+      const lim = lateralLimit(st, side, 20);
+      if (lim < 8) continue;
+      if (rnd() < 0.35) continue;
+      const off = 8 + rnd() * 6;
+      if (off > lim - 1) continue;
+      const x = st.x + st.nx * side * (roadEdge + off);
+      const z = st.z + st.nz * side * (roadEdge + off);
+      const n = track.nearest(x, z);
+      if (n.dist < roadEdge + 7.5) continue;
+      const y = Math.max(data.sampleH(x, z), st.y + 6.5);
+      const s = 0.9 + rnd() * 0.5;
+      pushTree(x, y - 0.4, z, s, 0.7 + rnd() * 0.3);
+      if (!mobile && rnd() < 0.5) {
+        const bo = 3.2 + rnd() * 2;
+        const bx = st.x + st.nx * side * (roadEdge + bo);
+        const bz = st.z + st.nz * side * (roadEdge + bo);
+        bushItems.push({ x: bx, y: st.y + 5.5 + rnd() * 2, z: bz, s: 0.8 + rnd() * 0.6, rot: rnd() * 6.28 });
+      }
+    }
+  }
+
+  // ---------- 遠景：山腳聚落 + 谷地霧帶（跟隨鏡頭的方位，固定世界方向） ----------
+  const atmo = new THREE.Group();
+  const dl = Math.hypot(cfg.slopeDir[0], cfg.slopeDir[1]) || 1;
+  const valleyAng = Math.atan2(-cfg.slopeDir[1] / dl, -cfg.slopeDir[0] / dl); // x,z
+  // 聚落：小房子方塊合併
+  {
+    const rr = seededRandom(cfg.seed + 99);
+    const pos = [], colr = [], idx = [];
+    const R = 560;
+    const count = mobile ? 26 : 46;
+    const baseAng = valleyAng + (env === 'akagi' ? 0.55 : -0.35);
+    for (let i = 0; i < count; i++) {
+      const a = baseAng + (rr() - 0.5) * 0.9;
+      const rad = R + (rr() - 0.5) * 120;
+      const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad;
+      const w = 7 + rr() * 9, d = 6 + rr() * 8, h = 4 + rr() * 4;
+      const y0 = -20 + rr() * 5;
+      const box = new THREE.BoxGeometry(w, h, d);
+      box.translate(cx, y0 + h / 2, cz);
+      const roof = new THREE.ConeGeometry(Math.max(w, d) * 0.72, 3.2, 4);
+      roof.rotateY(Math.PI / 4);
+      roof.translate(cx, y0 + h + 1.6, cz);
+      for (const [g, c] of [[box, rr() < 0.3 ? [0.62, 0.64, 0.68] : [0.74, 0.74, 0.72]], [roof, [0.32, 0.36, 0.42]]]) {
+        const ng = g.toNonIndexed();
+        const b = pos.length / 3;
+        for (let k = 0; k < ng.attributes.position.count; k++) {
+          pos.push(ng.attributes.position.getX(k), ng.attributes.position.getY(k), ng.attributes.position.getZ(k));
+          colr.push(c[0], c[1], c[2]);
+        }
+        for (let k = 0; k < ng.attributes.position.count; k++) idx.push(b + k);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+    g.setIndex(idx);
+    const fogC = new THREE.Color(cfg.fogColor);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(1, 1, 1).lerp(fogC, 0.35), fog: false }));
+    m.renderOrder = -12;
+    atmo.add(m);
+  }
+  // 谷地薄霧帶：谷側方向的水平霧片
+  {
+    const fogC = new THREE.Color(cfg.fogColor);
+    const seg = 40;
+    const pos = [], colr = [], idx = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = valleyAng - 1.3 + (i / seg) * 2.6;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pos.push(ca * 420, -34, sa * 420, ca * 420, 6, sa * 420);
+      colr.push(fogC.r, fogC.g, fogC.b, fogC.r, fogC.g, fogC.b);
+    }
+    for (let i = 0; i < seg; i++) {
+      const k = i * 2;
+      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+    const alpha = [];
+    for (let i = 0; i <= seg; i++) {
+      const edge = Math.sin((i / seg) * Math.PI);
+      alpha.push(0.0, 0.55 * edge);
+    }
+    g.setAttribute('aAlpha', new THREE.Float32BufferAttribute(alpha, 1));
+    g.setIndex(idx);
+    const m = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vA;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aAlpha;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vA;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vA;');
+    };
+    const mesh = new THREE.Mesh(g, m);
+    mesh.renderOrder = -11;
+    atmo.add(mesh);
+  }
+  // 赤城：大沼遠景湖面（谷側遠方）
+  if (env === 'akagi') {
+    const a = valleyAng - 0.15;
+    const rad = 470;
+    const lake = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 40),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x3d6f8c).lerp(new THREE.Color(cfg.fogColor), 0.25), fog: false }),
+    );
+    lake.rotation.x = -Math.PI / 2;
+    lake.scale.set(190, 110, 1);
+    lake.position.set(Math.cos(a) * rad, -16, Math.sin(a) * rad);
+    lake.renderOrder = -13;
+    atmo.add(lake);
+  }
+  group.add(atmo);
+
+  return {
+    mobile,
+    cliffTris: Math.round(cliffTris),
+    extraTrees,
+    
+    update(camPos) {
+      atmo.position.set(camPos.x, camPos.y, camPos.z);
+    },
+  };
+}
