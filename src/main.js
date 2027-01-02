@@ -506,7 +506,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
 const raceRenderer = new RaceRenderer(renderer, scene, camera);
 const studio = new StudioShowroom(scene, renderer, camera);
-const attract = new AttractMode({ renderer, scene, camera, raceRenderer, isMobile: isTouch });
+const attract = new AttractMode({ renderer, scene, camera, raceRenderer, isMobile: isTouch, getPlayerCustom: () => save.custom });
 let attractToken = 0;
 // 主選單示範賽：回到選單後在背景載入秋名山，載好才從攝影棚淡入示範畫面；離開選單時停止
 function stopAttract() {

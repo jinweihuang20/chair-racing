@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RaceWorld } from '../sim/world.js';
 import { LocalSession } from '../session/LocalSession.js';
 import { sanitizeCustom } from '../sim/chairs.js';
+import { buildChair, disposeObject } from './chairModel.js';
 
 const DEMO_CHAIRS = [
   { chairType: 'gaming', wheel: 'racing', material: 'leather', color: '#7a1f1f', accent: '#111111', accessory: 'flag', backStyle: 'number', seatPad: 'racingTrim', helmet: 'fullFace', helmetColor: '#8f2424' },
@@ -21,7 +22,9 @@ const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class AttractMode {
-  constructor({ renderer, scene, camera, raceRenderer, isMobile }) {
+  constructor({ renderer, scene, camera, raceRenderer, isMobile, getPlayerCustom = null }) {
+    this.getPlayerCustom = getPlayerCustom;
+    this.featureId = 'demo0';
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -61,14 +64,19 @@ export class AttractMode {
 
   makeSession() {
     const racers = [];
-    for (let i = 0; i < this.chairCount; i++) {
+    for (let i = 0; i < this.chairCount - 1; i++) {
       racers.push({ id: 'demo' + i, name: 'DEMO', isAI: true, custom: sanitizeCustom({ ...DEMO_CHAIRS[i % DEMO_CHAIRS.length] }) });
     }
+    // 玩家目前選的椅子與騎士放在最後一格（單程賽道起跑格最前面），並略為加快節奏，讓它多半保持領先
+    const pc = this.getPlayerCustom ? this.getPlayerCustom() : null;
+    racers.push({ id: 'demoPlayer', name: 'YOU', isAI: true, custom: sanitizeCustom(pc || {}) });
     const session = new LocalSession({ trackId: 'akina', direction: 'forward', racers, seed: (Math.random() * 1e9) | 0, difficulty: 'normal' }, { localPlayerId: 'demo0' });
     const w = session.world;
     w.phase = 'racing';
     w.countdown = 0;
     session.start();
+    const me = w.racers.find((r) => r.id === 'demoPlayer');
+    if (me) me.aiPace = -0.035;
     return session;
   }
 
@@ -78,7 +86,8 @@ export class AttractMode {
     this.session = this.makeSession();
     this.world = this.session.world;
     this.rr.clear();
-    await this.rr.load(this.world, { localPlayerId: 'demo0', shadows: !this.isMobile });
+    await this.rr.load(this.world, { localPlayerId: 'demoPlayer', shadows: !this.isMobile });
+    this.applyPlayerRider();
     if (this.isMobile) {
       this.savedPR = this.renderer.getPixelRatio();
       this.renderer.setPixelRatio(Math.min(this.savedPR, 1));
@@ -117,6 +126,19 @@ export class AttractMode {
     this.camera.updateProjectionMatrix();
   }
 
+  // AI 椅子的騎士模型會輪流分配；玩家的椅子要顯示玩家自己選的騎士
+  applyPlayerRider() {
+    const v = this.rr.views.find((vv) => vv.r.id === 'demoPlayer');
+    if (!v) return;
+    const model = buildChair(v.r.custom, { riderVariant: v.r.custom.riderIndex ?? 0 });
+    model.position.copy(v.model.position);
+    model.rotation.copy(v.model.rotation);
+    this.scene.remove(v.model);
+    disposeObject(v.model);
+    this.scene.add(model);
+    v.model = model;
+  }
+
   beginShot(first = false) {
     this.shotT = 0;
     this.shotDur = 4.5 + Math.random() * 2.2;
@@ -133,10 +155,9 @@ export class AttractMode {
 
   get shotName() { return this.reduced ? 'reduced' : SHOTS[this.shotIdx % SHOTS.length]; }
 
+  // 鏡頭主角：玩家自己的椅子
   lead() {
-    let best = this.world.racers[0];
-    for (const r of this.world.racers) if (r.progress > best.progress) best = r;
-    return best;
+    return this.world.racers.find((r) => r.id === 'demoPlayer') || this.world.racers[0];
   }
 
   // 賽道座標：s 沿線、lat 橫向（公尺），回傳世界座標與路面高度
@@ -189,6 +210,17 @@ export class AttractMode {
     const nr = tr.nearest(cam.x, cam.z, -1);
     const groundY = tr.heightAtS(nr.s);
     if (cam.y < groundY + 0.5) cam.y = groundY + 0.5;
+    for (const r of this.world.racers) {
+      if (r === lead) continue;
+      const dx = cam.x - r.x, dz = cam.z - r.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 2.6) {
+        // 鏡頭太靠近其他椅子：往旁邊與上方讓開
+        const px = d > 0.05 ? dx / d : cam.p ? cam.p.nx : 1, pz = d > 0.05 ? dz / d : cam.p ? cam.p.nz : 0;
+        cam.x = r.x + px * 2.6; cam.z = r.z + pz * 2.6;
+        cam.y = Math.max(cam.y, tr.heightAtS(tr.nearest(cam.x, cam.z, -1).s) + 1.6);
+      }
+    }
     this._pos.set(cam.x, cam.y, cam.z);
     this._look.set(look.x, look.y, look.z);
     return { fov, rate };
@@ -202,7 +234,8 @@ export class AttractMode {
       this.session = this.makeSession();
       this.world = this.session.world;
       if (old) old.dispose();
-      await this.rr.load(this.world, { reuseEnv: true, localPlayerId: 'demo0' });
+      await this.rr.load(this.world, { reuseEnv: true, localPlayerId: 'demoPlayer' });
+      this.applyPlayerRider();
       if (this.isMobile && this.rr.sun) this.rr.sun.castShadow = false;
     } finally {
       this.restarting = false;
