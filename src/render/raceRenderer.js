@@ -276,10 +276,13 @@ export class RaceRenderer {
       group: this.envGroup, cfg: this.cfg, sun: this.sun, hemi: this.hemi,
       environment: this.scene.environment, background: this.scene.background,
       backgroundBlurriness: this.scene.backgroundBlurriness, backgroundIntensity: this.scene.backgroundIntensity,
+      environmentIntensity: this.scene.environmentIntensity, rim: this.rim,
       fog: this.scene.fog, cameraFar: this.envCameraFar,
       updateAtmosphere: this.updateAtmosphere, cullGroups: this.cullGroups, stats: this.envStats,
       exposure: this.renderer.toneMappingExposure,
     });
+    if (this.rim) this.scene.remove(this.rim);
+    this.rim = null;
     this.envGroup = null; this.sun = null; this.hemi = null; this.envTrackId = null;
     this.envFog = null;
     this.scene.fog = null;
@@ -298,6 +301,10 @@ export class RaceRenderer {
     this.scene.background = c.background;
     this.scene.backgroundBlurriness = c.backgroundBlurriness;
     this.scene.backgroundIntensity = c.backgroundIntensity;
+    this.scene.environmentIntensity = c.environmentIntensity ?? 1;
+    this.rim = c.rim || null;
+    if (this.rim) this.scene.add(this.rim);
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.envFog = c.fog || null;
     this.scene.fog = this.envFog;
     this.envCameraFar = c.cameraFar || 800;
@@ -365,8 +372,9 @@ export class RaceRenderer {
     sc.left = -14; sc.right = 14; sc.top = 14; sc.bottom = -14; sc.near = 1; sc.far = 90;
     const ss = this.isMobile ? 1024 : 2048;
     sun.shadow.mapSize.set(ss, ss);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.02;
+    // 陰影範圍已跟著選手移動，維持 ±14m；偏移量避免條紋狀陰影雜訊與陰影脫離物體
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.03;
     sun.shadow.radius = cfg.shadowRadius ?? 3;
     this.scene.add(sun);
     this.scene.add(sun.target);
@@ -374,6 +382,21 @@ export class RaceRenderer {
     const hemi = new THREE.HemisphereLight(cfg.hemiSky ?? 0xffffff, cfg.hemiGround ?? 0x555555, cfg.hemi);
     this.scene.add(hemi);
     this.hemi = hemi;
+
+    // 輪廓光：不投影的平行光，從主光反方向、偏低的位置打來，在角色、椅背與金屬邊緣勾出亮邊。
+    // 目標點掛在光源底下，方向固定，不必跟著選手移動。手機不加入這盞光，維持原本的逐像素光照成本。
+    if (this.rim) this.scene.remove(this.rim);
+    this.rim = null;
+    if (cfg.rim && !this.isMobile) {
+      const rim = new THREE.DirectionalLight(cfg.rim.color, cfg.rim.intensity);
+      const d = cfg.sun.dir;
+      rim.position.set(-d[0] * 20, 7, -d[2] * 20);
+      rim.target.position.copy(rim.position).negate();
+      rim.add(rim.target);
+      rim.castShadow = false;
+      this.scene.add(rim);
+      this.rim = rim;
+    }
   }
 
   addRacers(world) {
@@ -387,7 +410,7 @@ export class RaceRenderer {
       this.scene.add(model);
       const blob = new THREE.Mesh(
         new THREE.PlaneGeometry(1.5, 1.5),
-        new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.55 })
+        new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.68 })
       );
       blob.rotation.x = -Math.PI / 2;
       blob.position.y = 0.015;
@@ -492,6 +515,7 @@ export class RaceRenderer {
       this.sun = null;
     }
     if (this.hemi) { this.scene.remove(this.hemi); this.hemi = null; }
+    if (this.rim) { this.scene.remove(this.rim); this.rim = null; }
   }
 
   setGhosts(entries = []) {

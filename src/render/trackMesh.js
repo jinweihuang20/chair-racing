@@ -739,18 +739,24 @@ function make_curbMaterial() {
   return new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 });
 }
 
+// 高級感調整：每條賽道各自的環境反射強度（envI）、輪廓光（rim，從主光反方向偏低處打來，勾出角色與椅子邊緣）
+// 與室內遠景薄霧（fog）。全部只改光照參數，不新增貼圖或後處理。
 export const ENV = {
-  office: { hdr: 'empty_warehouse_01', background: true, sun: { color: 0xfff1dc, intensity: 2.6, dir: [0.5, 1, 0.35] }, exposure: 0.95, hemi: 0.35 },
-  parking: { hdr: 'parking_garage', background: false, sun: { color: 0xeef2ff, intensity: 2.0, dir: [0.3, 1, 0.2] }, exposure: 1.45, hemi: 2.2 },
-  rooftop: { hdr: 'venice_sunset', background: true, sun: { color: 0xffb070, intensity: 3.2, dir: [-0.8, 0.45, 0.5] }, exposure: 0.9, hemi: 0.4 },
+  office: { hdr: 'empty_warehouse_01', background: true, sun: { color: 0xfff1dc, intensity: 3.3, dir: [0.5, 1, 0.35] }, exposure: 1.02, hemi: 0.18, envI: 1.05, rim: { color: 0xdfe8ff, intensity: 0.6 }, fog: { color: 0xd9d3c6, density: 0.0075 } },
+  parking: { hdr: 'parking_garage', background: false, sun: { color: 0xeef2ff, intensity: 3.3, dir: [0.3, 1, 0.2] }, exposure: 0.96, hemi: 1.0, envI: 1.2, rim: { color: 0xcfe0ff, intensity: 0.6 }, fog: { color: 0x8e9296, density: 0.008 } },
+  rooftop: { hdr: 'venice_sunset', background: true, sun: { color: 0xffb070, intensity: 3.8, dir: [-0.8, 0.45, 0.5] }, exposure: 1.04, hemi: 0.28, envI: 1.25 },
   // 山道：秋名與赤城皆為晴朗白天
-  akina: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff7e8, intensity: 3.0, dir: [0.42, 1, 0.36] }, exposure: 1.0, hemi: 0.62, hemiSky: 0xd6e8ff, hemiGround: 0x5a6648, shadowRadius: 1.6, mountain: true },
-  akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff6e6, intensity: 2.8, dir: [0.45, 1, 0.3] }, exposure: 0.96, hemi: 0.58, mountain: true },
+  akina: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff4e2, intensity: 3.55, dir: [0.42, 1, 0.36] }, exposure: 1.02, hemi: 0.42, hemiSky: 0xd6e8ff, hemiGround: 0x5a6648, shadowRadius: 1.6, mountain: true, envI: 1.05, rim: { color: 0xcfe0ff, intensity: 0.6 } },
+  akagi: { hdr: 'kloppenheim_06', background: true, sun: { color: 0xfff3e0, intensity: 3.35, dir: [0.45, 1, 0.3] }, exposure: 1.0, hemi: 0.38, mountain: true, envI: 1.05, rim: { color: 0xcfe0ff, intensity: 0.6 } },
   // 東京首都高 C1：夜間高架，自訂夜空 PMREM 環境光，冷藍月光＋暖橘路面反彈光
-  shuto: { hdr: null, customEnv: true, background: false, night: true, sun: { color: 0xb9d0ff, intensity: 2.35, dir: [0.35, 0.95, 0.25] }, exposure: 1.44, hemi: 1.50, hemiSky: 0x7d95c9, hemiGround: 0x826040, shadowRadius: 2.0 },
+  shuto: { hdr: null, customEnv: true, background: false, night: true, sun: { color: 0xb9d0ff, intensity: 2.45, dir: [0.35, 0.95, 0.25] }, exposure: 1.46, hemi: 1.28, hemiSky: 0x7d95c9, hemiGround: 0x826040, shadowRadius: 2.0, envI: 1.3, rim: { color: 0xffb070, intensity: 0.9 } },
   // 居家倉儲大賣場：明亮工業日光燈
-  warehouse: { hdr: 'empty_warehouse_01', background: false, sun: { color: 0xfffcf5, intensity: 1.8, dir: [0.25, 1, 0.2] }, exposure: 0.96, hemi: 1.12, hemiSky: 0xffffff, hemiGround: 0x7a756e, shadowRadius: 2.4 },
+  warehouse: { hdr: 'empty_warehouse_01', background: false, sun: { color: 0xfffcf5, intensity: 2.6, dir: [0.25, 1, 0.2] }, exposure: 1.0, hemi: 0.72, hemiSky: 0xffffff, hemiGround: 0x7a756e, shadowRadius: 2.4, envI: 1.05, rim: { color: 0xe6eeff, intensity: 0.54 } },
 };
+
+// 色調映射：Khronos PBR Neutral。比 ACES 更能保留材質原色與飽和度，亮部不會偏白，
+// 暗部層次也比較完整；只是渲染器設定，沒有效能成本。
+export const PREMIUM_TONE_MAPPING = THREE.NeutralToneMapping;
 
 export async function buildEnvironment(scene, track, renderer) {
   const env = track.def.env;
@@ -790,7 +796,9 @@ export async function buildEnvironment(scene, track, renderer) {
       scene.background = new THREE.Color(0x0c0e12);
     }
   }
+  renderer.toneMapping = PREMIUM_TONE_MAPPING;
   renderer.toneMappingExposure = cfg.exposure;
+  scene.environmentIntensity = cfg.envI ?? 1.0;
 
   const hw = track.halfWidth;
   const shoulder = 0.9;
@@ -870,11 +878,11 @@ export async function buildEnvironment(scene, track, renderer) {
       const p = plantProto.clone(); p.position.set(x, 0, z); group.add(p); k++;
     }
   } else if (env === 'parking') {
-    const floor = garageConcreteMaterial({ repeatMeters: 3.2, color: 0xd2d3d4, roughMul: 0.85 });
+    const floor = garageConcreteMaterial({ repeatMeters: 3.2, color: 0xa4a8ab, roughMul: 0.78 });
     group.add(groundPlane(240, floor, 0));
     const rg = ribbon(track, -hw - shoulder, hw + shoulder, 0.012);
     setUVRepeat(rg, 3);
-    const road = garageConcreteMaterial({ repeatMeters: 3.2, color: 0xc4c6c7, roughMul: 0.7, envIntensity: 1.1 });
+    const road = garageConcreteMaterial({ repeatMeters: 3.2, color: 0x94999d, roughMul: 0.48, envIntensity: 1.45 });
     const rm = new THREE.Mesh(rg, road);
     rm.receiveShadow = true;
     group.add(rm);
@@ -885,7 +893,7 @@ export async function buildEnvironment(scene, track, renderer) {
     { const uv = ceil.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 60, uv.getY(i) * 60); }
     ceil.material.color.set(0xd6d6d2);
     ceil.material.emissive.set(0x8a8a86);
-    ceil.material.emissiveIntensity = 0.55;
+    ceil.material.emissiveIntensity = 0.24;
     ceil.rotation.x = Math.PI / 2;
     ceil.position.y = ceilH;
     group.add(ceil);
@@ -946,7 +954,7 @@ export async function buildEnvironment(scene, track, renderer) {
     group.add(groundPlane(200, floor, 0));
     const rg = ribbon(track, -hw - shoulder, hw + shoulder, 0.012);
     setUVRepeat(rg, 2.5);
-    const road = surfaceMaterial('asphalt_track', { repeatMeters: 2.5, color: 0xffffff, roughMul: 0.9 });
+    const road = surfaceMaterial('asphalt_track', { repeatMeters: 2.5, color: 0xffffff, roughMul: 0.82, envIntensity: 1.15 });
     const rm = new THREE.Mesh(rg, road);
     rm.receiveShadow = true;
     group.add(rm);
@@ -1070,7 +1078,7 @@ export async function buildEnvironment(scene, track, renderer) {
   return {
     group,
     cfg,
-    fog: mountainMeta ? mountainMeta.fog : (envMeta ? envMeta.fog : null),
+    fog: mountainMeta ? mountainMeta.fog : (envMeta && envMeta.fog ? envMeta.fog : (cfg.fog ? new THREE.FogExp2(cfg.fog.color, cfg.fog.density) : null)),
     cameraFar: mountainMeta ? mountainMeta.cameraFar : (envMeta ? envMeta.cameraFar : 800),
     updateAtmosphere: mountainMeta ? mountainMeta.updateAtmosphere : (envMeta ? envMeta.updateAtmosphere : null),
     cullGroups: mountainMeta ? mountainMeta.cullGroups : null,

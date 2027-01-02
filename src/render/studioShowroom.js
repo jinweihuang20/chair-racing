@@ -317,7 +317,7 @@ export class StudioShowroom {
 
     // ---- 三點攝影棚打光 ----
     // 主光：暖中性、前上方 3/4，投射柔和陰影
-    const key = new THREE.DirectionalLight(0xfff1de, 2.6);
+    const key = new THREE.DirectionalLight(0xfff1de, 3.15);
     key.castShadow = true;
     const ss = this.isMobile ? 1024 : 2048;
     key.shadow.mapSize.set(ss, ss);
@@ -331,18 +331,18 @@ export class StudioShowroom {
     this.key = key;
 
     // 補光：冷灰藍半球光，增加暗部層次
-    this.hemi = new THREE.HemisphereLight(0x8fa6d6, 0x14161d, 0.55);
+    this.hemi = new THREE.HemisphereLight(0x8fa6d6, 0x14161d, 0.38);
     g.add(this.hemi);
     this.fill = new THREE.DirectionalLight(0x9fb6e6, 0.55);
     g.add(this.fill);
     g.add(this.fill.target);
 
     // 輪廓光：背後暖金強光，勾出肩膀、頭盔、椅背與滾輪邊緣
-    this.rim = new THREE.SpotLight(0xffc46a, 38, 24, Math.PI / 5.2, 0.55, 1.4);
+    this.rim = new THREE.SpotLight(0xffc46a, 54, 24, Math.PI / 5.2, 0.55, 1.4);
     g.add(this.rim);
     g.add(this.rim.target);
     // 第二輪廓光用聚光燈並只照椅子本體圖層，避免在地面上打出一大片矩形亮斑
-    this.rim2 = new THREE.SpotLight(0xffd9a0, 10, 16, Math.PI / 9, 0.7, 1.2);
+    this.rim2 = new THREE.SpotLight(0xffd9a0, 15, 16, Math.PI / 9, 0.7, 1.2);
     g.add(this.rim2);
     g.add(this.rim2.target);
 
@@ -381,7 +381,9 @@ export class StudioShowroom {
     this.scene.background = new THREE.Color(STUDIO_BG);
     this.scene.environment = this.studioEnv || null;
     this.scene.fog = this.fog;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.scene.environmentIntensity = 1.28;
     this.camera.far = 300;
     this.camera.near = 0.05;
     this.camera.fov = 62;

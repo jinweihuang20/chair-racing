@@ -824,7 +824,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
     map: shutoRoadTex(),
     emissiveMap: shutoRoadEmissiveTex(),
     emissive: 0xffffff,
-    emissiveIntensity: 0.92,
+    emissiveIntensity: 1.08,
     color: 0xffffff,
     roughness: 0.42,
     metalness: 0.10,
@@ -1399,7 +1399,7 @@ export async function buildShutoEnvironment(scene, group, track, renderer) {
       map: bldgTex,
       emissiveMap: bldgTex,
       emissive: 0xffeedd,
-      emissiveIntensity: 0.80,
+      emissiveIntensity: 1.15,
       roughness: 0.42,
       metalness: 0.36,
     });
