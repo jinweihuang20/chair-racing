@@ -2928,9 +2928,347 @@ function buildGuardrailEndCaps(group, data, cfg, hw, shoulder) {
 }
 
 // ---------- 5c. 連續護欄：沿路緣外偏路徑重建，髮夾彎內側折返處以去迴圈方式保持連續 ----------
+// 緊密髮夾彎：以道路（含路肩）聯集的邊界重建護欄。
+// 寬處維持標準偏移；兩段道路靠近時，護欄沿兩者之間的中線深入彎內，且不進入路肩。
+function repairHairpinGuardrails(track, pts, side, roadEdge) {
+  const base = roadEdge + 0.46;
+  const narrow = roadEdge + 0.14;
+  const len = track.length;
+  const bad = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    let flag = false;
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+      const y = a.y + (b.y - a.y) * t;
+      const n = track.nearest(x, z);
+      if (track.hasElevation && Math.abs(track.heightAtS(n.s) - y) > 3) continue;
+      if (n.dist < roadEdge + 0.08 || n.dist > base + 0.7) { flag = true; break; }
+    }
+    // 去迴圈後跳過的內側仍可能需要更深入彎角
+    if (b.s - a.s > 7 && Math.hypot(b.x - a.x, b.z - a.z) > 0.8) flag = true;
+    if (flag) bad.push([i, i + 1]);
+  }
+  if (!bad.length) return pts;
+
+  const samples = [];
+  const count = Math.ceil(len / 0.5);
+  for (let i = 0; i <= count; i++) {
+    const s = len * i / count;
+    const p = track.pointAtS(s);
+    const v = { s, x: p.x, z: p.z, y: track.hasElevation ? track.heightAtS(s) : 0, nx: -p.tz, nz: p.tx };
+    samples.push(v);
+  }
+  function nearestLocal(x, z, y) {
+    const n = track.nearest(x, z);
+    const c = track.pointAtS(n.s);
+    const dx = x - c.x, dz = z - c.z;
+    const dist = Math.hypot(dx, dz);
+    const sideValue = dx * c.nx + dz * c.nz;
+    return {
+      dist, s: n.s, y: track.hasElevation ? track.heightAtS(n.s) : 0,
+      side: sideValue >= 0 ? 1 : -1,
+      nx: c.nx, nz: c.nz,
+      gx: dist > 1e-8 ? dx / dist : 0,
+      gz: dist > 1e-8 ? dz / dist : 0,
+    };
+  }
+
+  const ranges = [];
+  for (const [i, j] of bad) {
+    let lo = i, hi = j;
+    const s0 = pts[i].s - 7, s1 = pts[j].s + 7;
+    while (lo > 0 && pts[lo].s > s0) lo--;
+    while (hi < pts.length - 1 && pts[hi].s < s1) hi++;
+    const prev = ranges[ranges.length - 1];
+    if (prev && (lo <= prev[1] || pts[lo].s - pts[prev[1]].s < 12)) prev[1] = Math.max(prev[1], hi);
+    else ranges.push([lo, hi]);
+  }
+
+  function contourFor(A, B) {
+    const local = samples.filter((p) => p.s >= A.s - 18 && p.s <= B.s + 18);
+    let minX = Math.min(A.x, B.x), maxX = Math.max(A.x, B.x);
+    let minZ = Math.min(A.z, B.z), maxZ = Math.max(A.z, B.z);
+    for (const p of local) {
+      if (p.s >= A.s && p.s <= B.s) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+      }
+    }
+    // 樣本範圍包含修補段兩側路緣；邊界外不延伸太遠
+    const pad = base + 2;
+    minX -= pad; maxX += pad; minZ -= pad; maxZ += pad;
+    const step = Math.max(0.3, Math.sqrt((maxX - minX) * (maxZ - minZ) / 70000));
+    const nx = Math.ceil((maxX - minX) / step) + 1;
+    const nz = Math.ceil((maxZ - minZ) / step) + 1;
+    const field = new Float64Array(nx * nz).fill(100);
+    const ys = new Float64Array(nx * nz);
+
+    // 以修復段附近的道路為主，另外加入同高度且靠近的道路
+    const segments = [];
+    let low = Infinity, high = -Infinity;
+    for (const p of local) { low = Math.min(low, p.y); high = Math.max(high, p.y); }
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i], b = samples[i + 1];
+      if (Math.max(a.x, b.x) < minX - 8 || Math.min(a.x, b.x) > maxX + 8 ||
+          Math.max(a.z, b.z) < minZ - 8 || Math.min(a.z, b.z) > maxZ + 8) continue;
+      if ((a.s < A.s - 120 || a.s > B.s + 120) && (a.y < low - 3 || a.y > high + 3)) continue;
+      segments.push(i);
+    }
+    const ref = local.filter((p, i) => i % 4 === 0);
+
+    // 以粗網格估算各處參考海拔，避免把上下交錯的另一段道路合併進來
+    const coarse = 6;
+    const cnx = Math.ceil((nx - 1) / coarse) + 1, cnz = Math.ceil((nz - 1) / coarse) + 1;
+    const cy = new Float64Array(cnx * cnz);
+    for (let j = 0; j < cnz; j++) for (let i = 0; i < cnx; i++) {
+      const x = minX + i * coarse * step, z = minZ + j * coarse * step;
+      let bd = Infinity, by = A.y;
+      for (const p of ref) {
+        const dd = (p.x - x) ** 2 + (p.z - z) ** 2;
+        if (dd < bd) { bd = dd; by = p.y; }
+      }
+      cy[j * cnx + i] = by;
+    }
+    const refY = new Float64Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      refY[j * nx + i] = cy[Math.min(cnz - 1, Math.round(j / coarse)) * cnx + Math.min(cnx - 1, Math.round(i / coarse))];
+    }
+
+    for (let q = 0; q < segments.length; q += 2) {
+      const a = samples[segments[q]];
+      const next = segments[q + 1];
+      const b = samples[(next === segments[q] + 1 ? next : segments[q]) + 1];
+      const rad = 7.5;
+      const i0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - rad - minX) / step));
+      const i1 = Math.min(nx - 1, Math.ceil((Math.max(a.x, b.x) + rad - minX) / step));
+      const j0 = Math.max(0, Math.floor((Math.min(a.z, b.z) - rad - minZ) / step));
+      const j1 = Math.min(nz - 1, Math.ceil((Math.max(a.z, b.z) + rad - minZ) / step));
+      const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1;
+      for (let j = j0; j <= j1; j++) {
+        const z = minZ + j * step;
+        for (let i = i0; i <= i1; i++) {
+          const x = minX + i * step;
+          const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2));
+          const ex = x - a.x - dx * t, ez = z - a.z - dz * t;
+          const dd = ex * ex + ez * ez;
+          const id = j * nx + i;
+          if (dd >= field[id] * field[id]) continue;
+          const yy = a.y + (b.y - a.y) * t;
+          if (Math.abs(yy - refY[id]) > 3.5) continue;
+          field[id] = Math.sqrt(dd);
+          ys[id] = yy;
+        }
+      }
+    }
+
+    const verts = new Map(), links = new Map();
+    const cross = (a, b, id) => {
+      if (!verts.has(id)) {
+        const t = (narrow - field[a]) / (field[b] - field[a]);
+        const ax = minX + (a % nx) * step, az = minZ + Math.floor(a / nx) * step;
+        const bx = minX + (b % nx) * step, bz = minZ + Math.floor(b / nx) * step;
+        verts.set(id, { x: ax + (bx - ax) * t, z: az + (bz - az) * t, y: ys[a] + (ys[b] - ys[a]) * t });
+      }
+      return id;
+    };
+    const connect = (a, b) => {
+      if (!links.has(a)) links.set(a, []);
+      if (!links.has(b)) links.set(b, []);
+      links.get(a).push(b); links.get(b).push(a);
+    };
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const v = [j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i];
+      const ids = [(j * nx + i) * 2, (j * nx + i + 1) * 2 + 1, ((j + 1) * nx + i) * 2, (j * nx + i) * 2 + 1];
+      const c = [];
+      for (let k = 0; k < 4; k++) {
+        const a = v[k], b = v[(k + 1) % 4];
+        if ((field[a] < narrow) !== (field[b] < narrow)) c.push(cross(a, b, ids[k]));
+      }
+      if (c.length === 2) connect(c[0], c[1]);
+      else if (c.length === 4) {
+        const center = (field[v[0]] + field[v[1]] + field[v[2]] + field[v[3]]) / 4;
+        if ((center < narrow) === (field[v[0]] < narrow)) { connect(c[0], c[3]); connect(c[1], c[2]); }
+        else { connect(c[0], c[1]); connect(c[2], c[3]); }
+      }
+    }
+    const lines = [], used = new Set();
+    const starts = [...links.keys()].sort((a, b) => links.get(a).length - links.get(b).length);
+    for (const st of starts) {
+      if (used.has(st)) continue;
+      const line = [];
+      let cur = st, prev = null;
+      while (cur !== undefined && !used.has(cur)) {
+        used.add(cur);
+        line.push(verts.get(cur));
+        const nxv = links.get(cur).find((v) => v !== prev && !used.has(v));
+        prev = cur; cur = nxv;
+      }
+      if (line.length > 1) lines.push(line);
+    }
+
+    let result = null, bestScore = Infinity;
+    for (const line of lines) {
+      let ia = -1, ib = -1, da = Infinity, db = Infinity;
+      for (let i = 0; i < line.length; i++) {
+        const p = line[i];
+        const a = Math.hypot(p.x - A.x, p.z - A.z) + Math.abs(p.y - A.y) * 2;
+        const b = Math.hypot(p.x - B.x, p.z - B.z) + Math.abs(p.y - B.y) * 2;
+        if (a < da) { da = a; ia = i; }
+        if (b < db) { db = b; ib = i; }
+      }
+      if (ia < 0 || ib < 0 || da > 3 || db > 3) continue;
+      const path = ia <= ib ? line.slice(ia, ib + 1) : line.slice(ib, ia + 1).reverse();
+      let wrong = 0;
+      for (let i = 0; i < path.length; i += 3) {
+        const p = path[i], n = nearestLocal(p.x, p.z, p.y);
+        if (n.side !== side) wrong++;
+        if (n.s < A.s - 4 || n.s > B.s + 4) wrong += 2;
+      }
+      const score = wrong * 10 + da + db + path.length * 0.01;
+      if (score < bestScore) { bestScore = score; result = path; }
+    }
+    return result;
+  }
+
+  const output = [];
+  let cursor = 0;
+  for (const [lo, hi] of ranges) {
+    const A = pts[lo], B = pts[hi];
+    const contour = contourFor(A, B);
+    if (!contour || contour.length < 2) continue;
+
+    // 等距重取樣
+    const dense = [{ ...contour[0] }];
+    let carry = 0;
+    for (let i = 1; i < contour.length; i++) {
+      const a = contour[i - 1], b = contour[i];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      let t = 0.65 - carry;
+      while (t <= d) {
+        const u = d > 0 ? t / d : 0;
+        dense.push({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u });
+        t += 0.65;
+      }
+      carry = d - (t - 0.65);
+    }
+    dense.push({ ...contour[contour.length - 1] });
+
+    // 由最小安全邊界向外移：空間足夠時到標準位置；狹窄分隔帶內移向中線，保留圓滑轉折。
+    const info = dense.map((p) => {
+      const n = nearestLocal(p.x, p.z, p.y);
+      let gx = n.gx, gz = n.gz;
+      // 以對稱差分取得較穩定的外向方向
+      const e = 0.15;
+      const sx = nearestLocal(p.x + e, p.z, p.y).dist - nearestLocal(p.x - e, p.z, p.y).dist;
+      const sz = nearestLocal(p.x, p.z + e, p.y).dist - nearestLocal(p.x, p.z - e, p.y).dist;
+      const sl = Math.hypot(sx, sz);
+      if (sl > 1e-5) { gx = sx / sl; gz = sz / sl; }
+      let prev = n.dist, maxMove = 0;
+      let moveToBase = -1;
+      for (let m = 0.04; m <= 1.5; m += 0.04) {
+        const q = nearestLocal(p.x + gx * m, p.z + gz * m, p.y);
+        if (q.dist < prev - 1e-4) break;
+        prev = q.dist; maxMove = m;
+        if (q.dist >= base) { moveToBase = m; break; }
+      }
+      const move = moveToBase >= 0 ? moveToBase : maxMove;
+      return { gx, gz, move };
+    });
+    let moves = info.map((v) => v.move);
+    // 權重平滑，避免寬窄交界突然改變
+    for (let pass = 0; pass < 3; pass++) {
+      const old = moves;
+      moves = old.map((m, i) => {
+        let sum = 0, w = 0;
+        for (let k = -3; k <= 3; k++) {
+          const j = Math.max(0, Math.min(old.length - 1, i + k));
+          const ww = 4 - Math.abs(k);
+          sum += old[j] * ww; w += ww;
+        }
+        return sum / w;
+      });
+    }
+    let shaped = dense.map((p, i) => ({
+      x: p.x + info[i].gx * moves[i],
+      z: p.z + info[i].gz * moves[i],
+      y: p.y,
+    }));
+    shaped = [{ x: A.x, y: A.y, z: A.z }, ...shaped, { x: B.x, y: B.y, z: B.z }];
+
+    for (let pass = 0; pass < 4; pass++) {
+      const old = shaped;
+      shaped = old.map((p, i) => {
+        if (i === 0 || i === old.length - 1) return p;
+        const x = p.x * 0.5 + (old[i - 1].x + old[i + 1].x) * 0.25;
+        const z = p.z * 0.5 + (old[i - 1].z + old[i + 1].z) * 0.25;
+        return { x, y: p.y * 0.5 + (old[i - 1].y + old[i + 1].y) * 0.25, z };
+      });
+    }
+    // 確保平滑後仍在路肩之外
+    for (let i = 1; i < shaped.length - 1; i++) {
+      const p = shaped[i];
+      for (let k = 0; k < 4; k++) {
+        const n = nearestLocal(p.x, p.z, p.y);
+        if (n.dist >= roadEdge + 0.12) break;
+        const push = roadEdge + 0.12 - n.dist;
+        p.x += n.gx * push; p.z += n.gz * push;
+      }
+    }
+
+    // 簡化近似直線段，保留彎角細節
+    const keep = new Uint8Array(shaped.length);
+    keep[0] = keep[shaped.length - 1] = 1;
+    const stack = [[0, shaped.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const p = shaped[a], q = shaped[b];
+      const dx = q.x - p.x, dz = q.z - p.z, l2 = dx * dx + dz * dz;
+      let max = 0, at = -1;
+      for (let i = a + 1; i < b; i++) {
+        const r = shaped[i];
+        const t = l2 > 1e-10 ? Math.max(0, Math.min(1, ((r.x - p.x) * dx + (r.z - p.z) * dz) / l2)) : 0;
+        const err = Math.hypot(r.x - p.x - dx * t, r.z - p.z - dz * t) + Math.abs(r.y - p.y - (q.y - p.y) * t);
+        if (err > max) { max = err; at = i; }
+      }
+      if (at >= 0 && (max > 0.035 || l2 > 16)) {
+        keep[at] = 1; stack.push([a, at], [at, b]);
+      }
+    }
+
+    for (let i = cursor; i <= lo; i++) output.push(pts[i]);
+    let total = 0;
+    const arcs = [0];
+    for (let i = 1; i < shaped.length; i++) {
+      total += Math.hypot(shaped[i].x - shaped[i - 1].x, shaped[i].z - shaped[i - 1].z);
+      arcs.push(total);
+    }
+    let prevS = A.s;
+    for (let i = 1; i < shaped.length - 1; i++) {
+      if (!keep[i]) continue;
+      const p = shaped[i];
+      const n = nearestLocal(p.x, p.z, p.y);
+      const stS = Math.max(prevS, Math.min(B.s, A.s + (B.s - A.s) * (arcs[i] / (total || 1))));
+      prevS = stS;
+      const c = track.pointAtS(stS);
+      const nx = n.dist < 8 ? n.nx : c.nx;
+      const nz = n.dist < 8 ? n.nz : c.nz;
+      output.push({
+        s: stS, y: n.dist < 8 ? n.y : p.y,
+        cx: c.x, cz: c.z, nx, nz, tx: c.tx, tz: c.tz,
+        x: p.x, z: p.z,
+        repaired: true,
+      });
+    }
+    cursor = hi;
+  }
+  for (let i = cursor; i < pts.length; i++) output.push(pts[i]);
+  return output;
+}
+
 function guardrailPath(track, stations, side, roadEdge) {
   const base = roadEdge + 0.46;
-  const pts = stations.map((st) => ({
+  let pts = stations.map((st) => ({
     s: st.s, y: st.y,
     cx: st.x, cz: st.z, nx: st.nx, nz: st.nz, tx: st.tx, tz: st.tz,
     x: st.x + st.nx * side * base,
@@ -2963,6 +3301,8 @@ function guardrailPath(track, stations, side, roadEdge) {
       q.z += q.nz * side * (minLat - lat);
     }
   }
+  pts = repairHairpinGuardrails(track, pts, side, roadEdge);
+
   // 路徑切線與累積弧長
   let arc = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -3060,7 +3400,9 @@ function buildContinuousGuardrails(group, data, cfg, hw, shoulder, cullGroups, t
   for (const side of [-1, 1]) {
     const pts = guardrailPath(track, stations, side, roadEdge);
     for (const q of pts) {
-      const lat = ((q.x - q.cx) * q.nx + (q.z - q.cz) * q.nz) * side;
+      const lat = q.repaired
+        ? track.nearest(q.x, q.z).dist
+        : ((q.x - q.cx) * q.nx + (q.z - q.cz) * q.nz) * side;
       stats.minLat = Math.min(stats.minLat, lat);
       if (lat < roadEdge - 0.02) stats.inside++;
     }
