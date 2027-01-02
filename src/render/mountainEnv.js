@@ -1263,7 +1263,11 @@ function buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, t
 // ---------- 3. 分塊柏油路面（含預先烘培樹影／山壁陰影／車轍） ----------
 function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
   const { stations, bakeLighting, sampleCanopyShadow } = data;
-  const aset = pbrSet('asphalt_track');
+  const aset = {
+    map: loadTex('tex/mountain/asphalt_02_diff_1k.webp', { srgb: true }),
+    normalMap: loadTex('tex/mountain/asphalt_02_nor_1k.webp'),
+    arm: loadTex('tex/mountain/asphalt_02_arm_1k.webp'),
+  };
   for (const t of [aset.map, aset.normalMap, aset.arm]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
   }
@@ -2058,7 +2062,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
       cg.add(makeChunkStrip(slice, Math.min(l0, l1), Math.max(l0, l1), 0.012, gravelMat, 0.55, 0.55));
       // 波形鋼板護欄（離路面稍近一點，搭配立柱與墊塊）
       const lat = s * (hw + shoulder + 0.52);
-      cg.add(makeWBeamRail(slice, lat - s * 0.06, 0.58, s));
+      // 護欄改由 buildContinuousGuardrails 沿整條路緣連續建立
       // 山壁側石砌擋土牆
       for (const wm of makeStoneRetainingWalls(slice, s)) cg.add(wm);
     }
@@ -2069,7 +2073,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
         dashItems.push(st);
         lastDashS = st.s;
       }
-      if (st.s - lastPostS >= 3.8) {
+      if (false && st.s - lastPostS >= 3.8) {
         for (const s of [-1, 1]) postItems.push({ st, lat: s * (hw + shoulder + 0.56), s });
         lastPostS = st.s;
       }
@@ -2171,7 +2175,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
       cleanProps(shrubItems, (b) => 1.05 * b.s + 0.1);
       cleanSigns(chevItems);
       cleanSigns(mirrorItems);
-      for (const [list, radius] of [[postItems, 0.06], [delItems, 0.06]]) {
+      for (const [list, radius] of [[delItems, 0.06]]) {
         const kept = list.filter(({ st, lat }) => outside(st.x + st.nx * lat, st.z + st.nz * lat, radius));
         list.length = 0;
         list.push(...kept);
@@ -2323,7 +2327,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
 
     if (track) {
       // 剪掉髮夾彎內側跨越另一段道路或路肩的護欄與舊擋土牆
-      const raised = new Set([railMat, stoneWallMat, gutterMat]);
+      const raised = new Set([stoneWallMat, gutterMat]);
       const weights = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5], [1 / 3, 1 / 3, 1 / 3]];
       for (const obj of cg.children) {
         if (!obj.isMesh || obj.isInstancedMesh || !raised.has(obj.material) || !obj.geometry.index) continue;
@@ -2446,6 +2450,8 @@ export function buildRemadeMountain(group, track, { shoulder }) {
   const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track, triOverlapsRoad);
   const roadTris = buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups);
   buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track);
+  buildGuardrailEndCaps(group, data, cfg, hw, shoulder);
+  buildContinuousGuardrails(group, data, cfg, hw, shoulder, cullGroups, track);
   // 快取的地形資料會被重複使用，每次建置都從原始樹林開始，避免樹木累積
   if (!data.baseTrees) data.baseTrees = data.trees.map((t) => ({ ...t }));
   data.trees.length = 0;
@@ -2508,4 +2514,220 @@ export function buildRemadeMountain(group, track, { shoulder }) {
       cullChunks: cullGroups.length,
     },
   };
+}
+
+// ---------- 5b. 護欄端頭：單程山道起點與終點的護欄末端向下彎的圓弧收尾 ----------
+function buildGuardrailEndCaps(group, data, cfg, hw, shoulder) {
+  const stations = data.stations;
+  const gDiff = loadTex('tex/guardrail_metal_diff_512.webp', { srgb: true });
+  const railMat = new THREE.MeshStandardMaterial({
+    map: gDiff,
+    color: cfg.dusk ? 0xe0d6cc : 0xeef0ee,
+    metalness: 0.26, roughness: 0.54, side: THREE.DoubleSide,
+    envMapIntensity: cfg.dusk ? 0.55 : 0.65,
+  });
+  const prof = [
+    [0.00, -0.160],
+    [0.042, -0.105],
+    [0.00, 0.000],
+    [0.042, 0.105],
+    [0.00, 0.160],
+  ];
+  const pCnt = prof.length;
+  for (const st of [stations[0], stations[stations.length - 1]]) {
+    const endSign = st === stations[0] ? -1 : 1;
+    for (const side of [-1, 1]) {
+      const lat = side * (hw + shoulder + 0.52) - side * 0.06;
+      const dir = -side;
+      const bx = st.x + st.nx * lat, bz = st.z + st.nz * lat;
+      const pos = [], idx = [];
+      const segs = 6, R = 0.5;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 0.5;
+        const along = Math.sin(a) * R * endSign;
+        const drop = (1 - Math.cos(a)) * R;
+        for (let k = 0; k < pCnt; k++) {
+          const [off, oy] = prof[k];
+          const l = lat + dir * off;
+          pos.push(st.x + st.nx * l + st.tx * along, st.y + 0.58 + oy - drop, st.z + st.nz * l + st.tz * along);
+        }
+      }
+      for (let i = 0; i < segs; i++) {
+        for (let k = 0; k < pCnt - 1; k++) {
+          const a = i * pCnt + k, b = a + 1, c = a + pCnt, d = c + 1;
+          if (side > 0) idx.push(a, b, c, b, d, c);
+          else idx.push(a, c, b, b, c, d);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, railMat);
+      m.name = 'guardrail-end';
+      group.add(m);
+    }
+  }
+}
+
+// ---------- 5c. 連續護欄：沿路緣外偏路徑重建，髮夾彎內側折返處以去迴圈方式保持連續 ----------
+function guardrailPath(track, stations, side, roadEdge) {
+  const base = roadEdge + 0.46;
+  const pts = stations.map((st) => ({
+    s: st.s, y: st.y,
+    cx: st.x, cz: st.z, nx: st.nx, nz: st.nz, tx: st.tx, tz: st.tz,
+    x: st.x + st.nx * side * base,
+    z: st.z + st.nz * side * base,
+  }));
+  // 內側偏移在半徑小於偏移量的髮夾彎會折返打結：移除造成倒退的點，讓護欄跨過折返處仍連續
+  for (let iter = 0; iter < 60; iter++) {
+    let changed = false;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+      const d1 = (b.x - a.x) * b.tx + (b.z - a.z) * b.tz;
+      const d2 = (c.x - b.x) * b.tx + (c.z - b.z) * b.tz;
+      if (d1 < 0.02 || d2 < 0.02) { pts.splice(i, 1); removedGuard(b); changed = true; i--; }
+    }
+    if (!changed) break;
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    const xs = pts.map((q) => q.x), zs = pts.map((q) => q.z);
+    for (let i = 1; i < pts.length - 1; i++) {
+      pts[i].x = xs[i] * 0.5 + (xs[i - 1] + xs[i + 1]) * 0.25;
+      pts[i].z = zs[i] * 0.5 + (zs[i - 1] + zs[i + 1]) * 0.25;
+    }
+  }
+  // 平滑若把護欄拉進路肩，沿自身法線推回路緣外
+  for (const q of pts) {
+    let lat = ((q.x - q.cx) * q.nx + (q.z - q.cz) * q.nz) * side;
+    const minLat = roadEdge + 0.12;
+    if (lat < minLat) {
+      q.x += q.nx * side * (minLat - lat);
+      q.z += q.nz * side * (minLat - lat);
+    }
+  }
+  // 路徑切線與累積弧長
+  let arc = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    let dx = b.x - a.x, dz = b.z - a.z;
+    const l = Math.hypot(dx, dz) || 1;
+    pts[i].px = dx / l; pts[i].pz = dz / l;
+    // 法線：由切線轉 90 度，方向取靠近原道路法線
+    let nnx = -pts[i].pz, nnz = pts[i].px;
+    if (nnx * pts[i].nx + nnz * pts[i].nz < 0) { nnx = -nnx; nnz = -nnz; }
+    pts[i].nnx = nnx; pts[i].nnz = nnz;
+    if (i > 0) arc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    pts[i].arc = arc;
+  }
+  return pts;
+}
+function removedGuard() {}
+
+function buildContinuousGuardrails(group, data, cfg, hw, shoulder, cullGroups, track) {
+  const stations = data.stations;
+  const roadEdge = hw + shoulder;
+  const gDiff = loadTex('tex/guardrail_metal_diff_512.webp', { srgb: true });
+  const gNor = loadTex('tex/guardrail_metal_nor_gl_512.webp');
+  const gArm = loadTex('tex/guardrail_metal_arm_512.webp');
+  const railMat = new THREE.MeshStandardMaterial({
+    map: gDiff, normalMap: gNor, roughnessMap: gArm,
+    color: cfg.dusk ? 0xe0d6cc : 0xeef0ee,
+    metalness: 0.26, roughness: 0.54, side: THREE.DoubleSide,
+    envMapIntensity: cfg.dusk ? 0.55 : 0.65,
+  });
+  const postMat = new THREE.MeshStandardMaterial({
+    map: gDiff,
+    color: cfg.dusk ? 0xbfb8b0 : 0xcbd0d2,
+    metalness: 0.42, roughness: 0.58,
+  });
+  const blockMat = new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.55, roughness: 0.55 });
+  const postGeo = new THREE.CylinderGeometry(0.052, 0.056, 0.88, 6);
+  const blockGeo = new THREE.BoxGeometry(0.11, 0.22, 0.08);
+  const prof = [
+    [0.00, -0.160, 0.96],
+    [0.042, -0.105, 0.76],
+    [0.00, 0.000, 0.50],
+    [0.042, 0.105, 0.24],
+    [0.00, 0.160, 0.04],
+  ];
+  const pCnt = prof.length;
+  const dummy = new THREE.Object3D();
+  const stats = { removedLoops: 0, minLat: 99, inside: 0 };
+
+  for (const side of [-1, 1]) {
+    const pts = guardrailPath(track, stations, side, roadEdge);
+    for (const q of pts) {
+      const lat = ((q.x - q.cx) * q.nx + (q.z - q.cz) * q.nz) * side;
+      stats.minLat = Math.min(stats.minLat, lat);
+      if (lat < roadEdge - 0.02) stats.inside++;
+    }
+    const chunkLen = 220;
+    let i0 = 0;
+    while (i0 < pts.length - 1) {
+      let i1 = i0 + 1;
+      while (i1 < pts.length - 1 && pts[i1].arc - pts[i0].arc < chunkLen) i1++;
+      const pos = [], uv = [], idx = [];
+      for (let i = i0; i <= i1; i++) {
+        const q = pts[i];
+        for (let k = 0; k < pCnt; k++) {
+          const [off, oy, v] = prof[k];
+          // 斷面向路面內側凸出
+          const l = -side * off;
+          pos.push(q.x + q.nnx * l, q.y + 0.58 + oy, q.z + q.nnz * l);
+          uv.push(q.arc * 0.28, v);
+        }
+      }
+      const n = i1 - i0;
+      for (let i = 0; i < n; i++) {
+        for (let k = 0; k < pCnt - 1; k++) {
+          const a = i * pCnt + k, b = a + 1, c = a + pCnt, d = c + 1;
+          if (side > 0) idx.push(a, b, c, b, d, c);
+          else idx.push(a, c, b, b, c, d);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, railMat);
+      m.name = 'guardrail-continuous';
+      m.receiveShadow = true;
+      group.add(m);
+      const bs = g.boundingSphere;
+      cullGroups.push({ obj: m, cx: bs.center.x, cy: bs.center.y, cz: bs.center.z, maxDist: 560 + bs.radius });
+
+      // 立柱：沿護欄弧長每 3.8 m
+      const posts = [];
+      let nextArc = Math.ceil(pts[i0].arc / 3.8) * 3.8;
+      for (let i = i0; i <= i1; i++) {
+        if (pts[i].arc + 1e-6 >= nextArc) { posts.push(pts[i]); nextArc += 3.8; }
+      }
+      if (posts.length) {
+        const pm = new THREE.InstancedMesh(postGeo, postMat, posts.length);
+        const bm = new THREE.InstancedMesh(blockGeo, blockMat, posts.length);
+        posts.forEach((q, j) => {
+          const back = side * 0.1;
+          dummy.position.set(q.x + q.nnx * back, q.y + 0.42, q.z + q.nnz * back);
+          dummy.rotation.set(0, Math.atan2(q.px, q.pz), 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          pm.setMatrixAt(j, dummy.matrix);
+          dummy.position.set(q.x + q.nnx * side * 0.04, q.y + 0.58, q.z + q.nnz * side * 0.04);
+          dummy.updateMatrix();
+          bm.setMatrixAt(j, dummy.matrix);
+        });
+        pm.computeBoundingSphere();
+        bm.computeBoundingSphere();
+        pm.name = 'guardrail-posts';
+        group.add(pm, bm);
+        cullGroups.push({ obj: pm, cx: bs.center.x, cy: bs.center.y, cz: bs.center.z, maxDist: 560 + bs.radius });
+        cullGroups.push({ obj: bm, cx: bs.center.x, cy: bs.center.y, cz: bs.center.z, maxDist: 300 + bs.radius });
+      }
+      i0 = i1;
+    }
+  }
+  group.userData.guardrailStats = stats;
 }

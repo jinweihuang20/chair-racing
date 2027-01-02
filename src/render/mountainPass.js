@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { pbrSet, loadCutoutTex } from './assets.js';
+import { pbrSet, loadCutoutTex, loadTex } from './assets.js';
 
 // 山道沉浸強化（秋名山、赤城山）：只做視覺，不改模擬與碰撞
 // 1. 靠山側：岩壁切坡、護坡水泥格框（菱形格）、間知石擋土牆分段交替，上方覆土與灌木
@@ -61,41 +61,43 @@ function canvasTexture(w, h, draw, repeat = true) {
 
 // 護坡水泥格框的底面：格內填土植草、局部裸露混凝土（格梁改由 3D 幾何構成，才有厚度與陰影）
 function cribTexture(seed) {
+  // 日式法枠：風化灰混凝土梁（約 1.8 m 格），格內植草與苔，低對比
   return canvasTexture(512, 512, (g, w, h) => {
     const rnd = seededRandom(seed);
-    g.fillStyle = '#5d6147';
+    g.fillStyle = '#4d5a36';
     g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 5200; i++) {
+    for (let i = 0; i < 7000; i++) {
       const x = rnd() * w, y = rnd() * h;
       const v = rnd();
-      g.fillStyle = v < 0.34 ? 'rgba(58,76,36,0.55)' : v < 0.62 ? 'rgba(96,112,58,0.42)' : v < 0.84 ? 'rgba(118,104,74,0.42)' : 'rgba(150,146,132,0.30)';
+      g.fillStyle = v < 0.3 ? 'rgba(52,68,34,0.5)' : v < 0.6 ? 'rgba(78,96,46,0.42)' : v < 0.82 ? 'rgba(96,92,62,0.36)' : 'rgba(120,116,96,0.25)';
       g.beginPath();
-      g.ellipse(x, y, 2 + rnd() * 9, 2 + rnd() * 6, rnd() * 3, 0, Math.PI * 2);
+      g.ellipse(x, y, 2 + rnd() * 7, 2 + rnd() * 5, rnd() * 3, 0, Math.PI * 2);
       g.fill();
     }
-    // 菱形格框：貼圖一張 = 6.8 m，內含兩個 3.4 m 週期，邊界可無縫拼接
-    {
-      const period = 256;
-      const bw = 26;
+    // 一張貼圖 7.2 m，四格 → 每格 1.8 m；菱形（對角）格框
+    const period = 128;
+    const beam = (color, width, shift) => {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.lineCap = 'butt';
       for (const dir of [1, -1]) {
-        for (let k = -3; k <= 5; k++) {
-          const x0 = k * period;
-          for (const [col, off, wdt] of [['rgba(30,30,26,0.28)', 7, bw + 6], ['#a9a69d', 0, bw], ['#c4c1b8', -5, 7]]) {
-            g.strokeStyle = col;
-            g.lineWidth = wdt;
-            g.beginPath();
-            g.moveTo(x0 + off, 0);
-            g.lineTo(x0 + off + dir * 512, 512);
-            g.stroke();
-          }
+        for (let k = -6; k <= 10; k++) {
+          const x0 = k * period + shift;
+          g.beginPath();
+          g.moveTo(x0, 0);
+          g.lineTo(x0 + dir * 512, 512);
+          g.stroke();
         }
       }
-    }
-    // 雨水沖刷的深色直痕
-    for (let i = 0; i < 40; i++) {
-      const x = rnd() * w;
-      g.fillStyle = 'rgba(40,42,34,' + (0.08 + rnd() * 0.14).toFixed(2) + ')';
-      g.fillRect(x, rnd() * h * 0.4, 3 + rnd() * 10, 60 + rnd() * 220);
+    };
+    beam('rgba(28,30,24,0.35)', 20, 4); // 梁邊陰影
+    beam('#8b887f', 15, 0); // 風化混凝土
+    beam('#9a978e', 6, -2); // 梁頂較亮面
+    // 混凝土污漬
+    for (let i = 0; i < 900; i++) {
+      const x = rnd() * w, y = rnd() * h;
+      g.fillStyle = 'rgba(60,58,50,' + (0.05 + rnd() * 0.12).toFixed(2) + ')';
+      g.fillRect(x, y, 2 + rnd() * 6, 2 + rnd() * 6);
     }
   });
 }
@@ -260,8 +262,8 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
   };
 
   const mats = {
-    cliff: new THREE.MeshStandardMaterial({ map: pbrSet('mossy_rock').map, normalMap: pbrSet('mossy_rock').normalMap, vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide }),
-    crib: new THREE.MeshStandardMaterial({ map: cribTexture(cfg.seed + 2), vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }),
+    cliff: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/rock_wall_08_diff_1k.webp', { srgb: true }), normalMap: loadTex('tex/mountain/rock_wall_08_nor_1k.webp'), vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide }),
+    crib: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/crib_houwaku_1k.webp', { srgb: true }), vertexColors: true, roughness: 0.94, metalness: 0, side: THREE.DoubleSide }),
     slope: new THREE.MeshStandardMaterial({ map: slopeTexture(cfg.seed + 3), vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }),
   };
   const stone = pbrSet('japanese_stone_wall');
@@ -465,7 +467,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       const H = (P) => (5.4 + vary(P, 2) * 2.2) * (0.8 + 0.2 * strength);
       push((P) => ({ o: 1.2, y: -0.3, m: 'concrete', c: [0.62, 0.62, 0.60] }));
       push((P) => ({ o: 1.3, y: 0.5, m: 'concrete', c: [0.86, 0.85, 0.82] }));
-      push((P) => ({ o: 1.3 + H(P) * 0.58, y: 0.5 + H(P), m: 'crib', c: [0.92, 0.92, 0.88], cribFace: true }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58, y: 0.5 + H(P), m: 'crib', c: [0.80, 0.80, 0.76], cribFace: true }));
       push((P) => ({ o: 1.3 + H(P) * 0.58 + 3.4, y: 1.2 + H(P), m: 'slope', c: [0.52, 0.60, 0.40] }));
       push((P) => ({ o: 1.3 + H(P) * 0.58 + 9.0, y: 1.8 + H(P) + 1.6, m: 'slope', c: [0.46, 0.55, 0.36] }));
     } else {
@@ -473,7 +475,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       push((P) => ({ o: 1.15, y: -0.3, m: 'stone', c: [0.62, 0.62, 0.60] }));
       push((P) => ({ o: 1.5, y: H(P), m: 'stone', c: [0.92, 0.91, 0.88] }));
       push((P) => ({ o: 1.9, y: H(P) + 0.05, m: 'concrete', c: [0.88, 0.87, 0.84] }));
-      push((P) => ({ o: 2.2 + 3.6, y: H(P) + 3.2, m: 'crib', c: [0.90, 0.90, 0.86], cribFace: true }));
+      push((P) => ({ o: 2.2 + 3.6, y: H(P) + 3.2, m: 'crib', c: [0.78, 0.79, 0.74], cribFace: true }));
       push((P) => ({ o: 2.2 + 3.6 + 6.0, y: H(P) + 4.4, m: 'slope', c: [0.48, 0.57, 0.38] }));
     }
     return rows;
@@ -508,8 +510,8 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       if (cols[r + 1][0].cribFace) {
         // 格框貼圖：u 沿道路、v 沿坡面距離，格梁才會是直線且比例正確（一張貼圖 6.8 m）
         // 兩側共用沿坡面計算的連續座標；不同護坡樣式交接處也保持連續
-        ua = wallArc[side].get(a.st) / 6.8; ub = wallArc[side].get(b.st) / 6.8; uc = ua; ud = ub;
-        const slopeScale = Math.hypot(1, 0.58) / 6.8;
+        ua = wallArc[side].get(a.st) / 7.2; ub = wallArc[side].get(b.st) / 7.2; uc = ua; ud = ub;
+        const slopeScale = Math.hypot(1, 0.58) / 7.2;
         va = (a.ry - 0.5) * slopeScale; vb = (b.ry - 0.5) * slopeScale;
         vc = (c.ry - 0.5) * slopeScale; vd = (d.ry - 0.5) * slopeScale;
       }
