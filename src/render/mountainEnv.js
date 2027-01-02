@@ -1458,7 +1458,7 @@ function forestPose(dummy, t, cx, cy, cz) {
   const lean = 0.012 + b * 0.043;
   dummy.position.set(t.x - cx, t.y - cy, t.z - cz);
   dummy.rotation.set(Math.cos(angle) * lean, t.rot + (c - 0.5) * 1.4, Math.sin(angle) * lean);
-  const width = young ? 0.80 + a * 0.10 : 0.91 + a * 0.09;
+  const width = young ? 0.84 + a * 0.08 : 0.94 + a * 0.06;
   const height = young ? 0.78 + b * 0.12 : 0.91 + b * 0.19;
   dummy.scale.set(t.s * width, t.sy * height, t.s * width);
   dummy.updateMatrix();
@@ -1569,11 +1569,11 @@ function buildForestCrownVariant(kind, variant) {
       for (let c = 0; c < count; c++) {
         const yaw = c / count * Math.PI * 2 + t * 2.399 + variant + (rnd() - 0.5) * 0.48;
         const asym = 1 + 0.15 * Math.sin(yaw + phase + f * 2.1);
-        const widthSpecies = variant === 1 ? 0.79 : variant === 2 ? 1.02 : 0.94;
+        const widthSpecies = variant === 1 ? 0.84 : variant === 2 ? 1.08 : 1.00;
         const len = (0.90 + 3.75 * profile) * tierLength * asym * widthSpecies * (0.84 + rnd() * 0.28)
           * (kind === 'larch' ? 0.96 : 1);
-        const w = (1.20 + 1.85 * profile) * (variant === 1 ? 0.90 : 1.0) * (kind === 'larch' ? 0.92 : 1.03);
-        const down = (kind === 'larch' ? 0.02 : 0.06) + (1 - f) * 0.20 - f * 0.48
+        const w = (1.40 + 2.20 * profile) * (variant === 1 ? 0.90 : 1.0) * (kind === 'larch' ? 0.92 : 1.03);
+        const down = (kind === 'larch' ? 0.05 : 0.10) + (1 - f) * 0.23 - f * 0.40
           + (variant === 1 ? -0.12 : 0) + (rnd() - 0.5) * 0.20;
         const roll = (c % 2 === 0 ? 1 : -1) * (0.12 + rnd() * 0.34);
         parts.push(makeForestBranch({
@@ -1591,7 +1591,7 @@ function buildForestCrownVariant(kind, variant) {
     for (let i = 0; i < 6; i++) {
       const f = i / 5;
       parts.push(makeForestBranch({
-        w: 2.25 - f * 1.15, len: i === 5 ? 2.0 : 2.65,
+        w: 2.40 - f * 1.20, len: i === 5 ? 1.65 : 2.65,
         oy: start + 0.5 + f * (end - start - 0.15),
         yaw: i * 2.15 + variant,
         down: -1.35, droop: 0, roll: i % 2 ? 0.7 : -0.7,
@@ -1697,7 +1697,7 @@ function applyForestMaterial(mat, mode = 'near', conifer = false) {
       .replace('#include <common>', '#include <common>\n' +
         'uniform float forestTime;\nvarying vec4 vForestInfo;\n' +
         (variants ? 'attribute vec3 forestPosA;\nattribute vec3 forestPosB;\n' : ''))
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + 
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' +
         'vForestInfo = vec4(0.0, 0.0, position.y, 0.0);\n' +
         '#ifdef USE_INSTANCING\n' +
         '{\n' +
@@ -1731,7 +1731,7 @@ function applyForestMaterial(mat, mode = 'near', conifer = false) {
         "float farPhase = farIndex * 1.73 + farSide * 1.21;",
         "float farTier = fract(farUv.y * (7.5 + farIndex * 1.3) + farSide * 0.23 + 0.10 * sin(farUv.y * 17.0 + farPhase));",
         "float farNoise = 0.5 + 0.5 * sin(farUv.y * 23.0 + farPhase) * sin(farUv.y * 11.0 - farPhase * 1.7);",
-        "float coniferCut = 1.0 + 0.25 * farTier + 0.16 * farNoise;",
+        "float coniferCut = 1.0 + 0.18 * farTier + 0.11 * farNoise;",
         "float broadCut = 1.0 + 0.16 * farNoise + 0.06 * sin(farUv.y * 36.0 + farPhase);",
         "float farCut = mix(broadCut, coniferCut, forestConifer);",
         "if (farIndex == 2.0) farCut += 0.055 * farSide;",
@@ -2963,7 +2963,7 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
   for (const st of data.stations) {
     if (st.s < nextShrub) continue;
     const shrubPatch = data.noise2(st.s * 0.045 + 13.7, cfg.seed * 0.01);
-    nextShrub = st.s + shrubStep * (0.55 + rnd() * 0.5 + clamp((0.5 - shrubPatch) * 1.2, -0.25, 0.55));
+    nextShrub = st.s + shrubStep * (0.64 + rnd() * 0.52 + clamp((0.5 - shrubPatch) * 1.2, -0.25, 0.55));
     for (const side of [-1, 1]) {
       const sidePatch = data.noise2(st.s * 0.06 + side * 17.3, cfg.seed * 0.02 + 4.2);
       if (rnd() < (sidePatch < 0.38 ? 0.36 : sidePatch > 0.56 ? 0.06 : 0.16)) continue;
