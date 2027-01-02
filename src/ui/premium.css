@@ -583,7 +583,7 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
 }
 #menuDemoVideo.is-visible { opacity: 1; }
 #menuDemoVideo video { display: block; width: 100%; height: 100%; object-fit: cover; }
-#menu .lobby-view > :not(#menuDemoVideo) { position: relative; z-index: 1; }
+#menu .lobby-view > .menu-top, #menu .lobby-view > .menu-bottom { position: relative; z-index: 1; }
 body.menu-demo-video #menu .lobby-view .orbit-hint { visibility: hidden; }
 @media (max-width: 760px) and (orientation: portrait) {
   #menuDemoVideo { top: 45%; width: 104vw; border-radius: 0; }
