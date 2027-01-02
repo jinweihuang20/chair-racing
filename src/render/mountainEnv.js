@@ -2171,6 +2171,11 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
       cleanProps(shrubItems, (b) => 1.05 * b.s + 0.1);
       cleanSigns(chevItems);
       cleanSigns(mirrorItems);
+      for (const [list, radius] of [[postItems, 0.06], [delItems, 0.06]]) {
+        const kept = list.filter(({ st, lat }) => outside(st.x + st.nx * lat, st.z + st.nz * lat, radius));
+        list.length = 0;
+        list.push(...kept);
+      }
     }
 
     if (dashItems.length) {
@@ -2316,6 +2321,38 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
       nearDetailGroup.add(gm);
     }
 
+    if (track) {
+      // 剪掉髮夾彎內側跨越另一段道路或路肩的護欄與舊擋土牆
+      const raised = new Set([railMat, stoneWallMat, gutterMat]);
+      const weights = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5], [1 / 3, 1 / 3, 1 / 3]];
+      for (const obj of cg.children) {
+        if (!obj.isMesh || obj.isInstancedMesh || !raised.has(obj.material) || !obj.geometry.index) continue;
+        const g = obj.geometry, pos = g.attributes.position, ix = g.index;
+        const kept = [];
+        const cache = new Map();
+        for (let i = 0; i < ix.count; i += 3) {
+          const ids = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)];
+          let ok = true;
+          for (let w = 0; w < weights.length; w++) {
+            const [u, v, t] = weights[w];
+            let info = w < 3 ? cache.get(ids[w]) : null;
+            if (!info) {
+              const x = pos.getX(ids[0]) * u + pos.getX(ids[1]) * v + pos.getX(ids[2]) * t;
+              const y = pos.getY(ids[0]) * u + pos.getY(ids[1]) * v + pos.getY(ids[2]) * t;
+              const z = pos.getZ(ids[0]) * u + pos.getZ(ids[1]) * v + pos.getZ(ids[2]) * t;
+              const n = track.nearest(x, z);
+              const ry = track.hasElevation ? track.heightAtS(n.s) : 0;
+              info = n.dist >= roadEdge - 0.02 || y <= ry + 0.12;
+              if (w < 3) cache.set(ids[w], info);
+            }
+            if (!info) { ok = false; break; }
+          }
+          if (ok) kept.push(ids[0], ids[1], ids[2]);
+        }
+        if (kept.length !== ix.count) g.setIndex(kept);
+      }
+    }
+
     const mid = slice[Math.floor(slice.length / 2)];
     let maxR = 20;
     for (const st of slice) {
@@ -2409,6 +2446,10 @@ export function buildRemadeMountain(group, track, { shoulder }) {
   const bankTris = buildRoadBankChunks(group, data, cfg, tmat, shoulder, hw, cullGroups, track, triOverlapsRoad);
   const roadTris = buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups);
   buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track);
+  // 快取的地形資料會被重複使用，每次建置都從原始樹林開始，避免樹木累積
+  if (!data.baseTrees) data.baseTrees = data.trees.map((t) => ({ ...t }));
+  data.trees.length = 0;
+  for (const t of data.baseTrees) data.trees.push({ ...t });
   const passMeta = buildMountainPass(group, track, data, cfg, { shoulder, cullGroups, triOverlapsRoad });
   for (const t of passMeta.extraTrees) data.trees.push(t);
   const treeCount = buildForestLODs(group, data, cullGroups, cfg, track);

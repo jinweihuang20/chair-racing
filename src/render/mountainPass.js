@@ -299,7 +299,6 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
 
   // 以實際坡面曲線累積貼圖座標；髮夾彎外側的坡面遠長於道路中心線
   const wallArc = { '-1': new Map(), '1': new Map() };
-  const bendByStation = new Map();
   for (const side of [-1, 1]) {
     let acc = 0, prev = null;
     for (const st of stations) {
@@ -314,17 +313,6 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       prev = { x, y: st.y, z };
     }
   }
-  {
-    let values = stations.map((st) => smoothstep(0.035, 0.10, Math.abs(st.curv)));
-    // 彎道前也提前退後山壁，保留轉彎視線
-    const expanded = values.slice();
-    for (let i = 0; i < stations.length; i++) {
-      for (let j = i - 1; j >= 0 && stations[i].s - stations[j].s <= 10; j--) expanded[i] = Math.max(expanded[i], values[j] * (1 - (stations[i].s - stations[j].s) / 14));
-      for (let j = i + 1; j < stations.length && stations[j].s - stations[i].s <= 14; j++) expanded[i] = Math.max(expanded[i], values[j] * (1 - (stations[j].s - stations[i].s) / 18));
-    }
-    for (let i = 0; i < stations.length; i++) bendByStation.set(stations[i], expanded[i]);
-  }
-
   const clears = (x, y, z) => {
     const n = track.nearest(x, z);
     return n.dist >= roadEdge + 0.15 || y < roadYAt(n) - 0.45;
@@ -356,6 +344,22 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     buf.idx = kept;
   }
 
+  // 新增樹木彼此保留間距，避免同一處樹冠重複堆疊
+  const treeCells = new Map();
+  const crowded = (x, z, spacing) => {
+    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const list = treeCells.get((cx + i) + ',' + (cz + j));
+      if (list) for (const t of list) if (Math.hypot(t.x - x, t.z - z) < spacing) return true;
+    }
+    return false;
+  };
+  for (const t of data.trees) {
+    const key = Math.floor(t.x / 8) + ',' + Math.floor(t.z / 8);
+    if (!treeCells.has(key)) treeCells.set(key, []);
+    treeCells.get(key).push(t);
+  }
+
   const chunkLen = 160;
   let startIdx = 0;
   const forestNear = [];
@@ -369,7 +373,14 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     if (r < sp.cedar + sp.larch + sp.birch) return 'birch';
     return 'broad';
   };
-  const pushTree = (x, y, z, s, shade) => extraTrees.push({ x, y, z, s, sy: s * (0.95 + treeRnd() * 0.3), rot: treeRnd() * Math.PI * 2, kind: pickKind(), shade });
+  const pushTree = (x, y, z, s, shade) => {
+    const t = { x, y, z, s, sy: s * (0.95 + treeRnd() * 0.3), rot: treeRnd() * Math.PI * 2, kind: pickKind(), shade };
+    if (crowded(x, z, mobile ? 6.0 : 4.8)) return;
+    extraTrees.push(t);
+    const key = Math.floor(x / 8) + ',' + Math.floor(z / 8);
+    if (!treeCells.has(key)) treeCells.set(key, []);
+    treeCells.get(key).push(t);
+  };
   const bushItems = [];
   let cliffTris = 0;
 
@@ -475,13 +486,9 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       for (const P of [A, B]) {
         const st = P.st;
         const rv = rows[r](P);
-        const bend = bendByStation.get(st) || 0;
-        // 山壁退到護欄後方；急彎外側再多退一些並降低，避免遮住鏡頭
-        const setback = Math.min(0.55 + bend * 1.75, Math.max(0, (P.lim - 2.2) * 0.4));
-        let off = Math.min(rv.o + setback, Math.max(1.0, P.lim));
-        let ry = rv.y > 0 ? rv.y * (1 - 0.28 * bend) : rv.y;
-        // 空間不足而壓縮橫向距離時，同步降低，避免產生扭曲的直立面
-        if (rv.o + setback > off && rv.y > 0) ry *= clamp(off / (rv.o + setback), 0.55, 1);
+        // 保留原本貼合山坡的剖面，避免牆面退入既有地形
+        const off = Math.min(rv.o, Math.max(1.0, P.lim));
+        const ry = rv.y;
         const x = st.x + st.nx * side * (roadEdge + off);
         const z = st.z + st.nz * side * (roadEdge + off);
         const y = st.y + ry;
