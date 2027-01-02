@@ -568,3 +568,16 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   #results:not(.hidden) .results-actions, .rr-new,
   #hud .gt-pod .nitro-hud.ready .nitro-bottles span.on { animation: none !important; }
 }
+
+/* 主選單示範賽運鏡：選單面板後方加淡淡的暗角與漸層，維持文字可讀，不改選單版面 */
+body.attract-on #menu::before {
+  content: '';
+  position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    linear-gradient(90deg, rgba(4,6,10,0.62) 0%, rgba(4,6,10,0.28) 34%, rgba(4,6,10,0) 58%),
+    linear-gradient(180deg, rgba(4,6,10,0.55) 0%, rgba(4,6,10,0) 22%, rgba(4,6,10,0) 62%, rgba(4,6,10,0.5) 100%),
+    radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.38) 100%);
+}
+body.attract-on #menu > .lobby-view,
+body.attract-on #menu > .track-select-view { position: relative; z-index: 1; }
+body.attract-on #menu .lobby-view .orbit-hint { display: none; }

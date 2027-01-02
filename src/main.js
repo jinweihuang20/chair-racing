@@ -19,6 +19,7 @@ import { Controls } from './input/controls.js';
 import { RaceRenderer } from './render/raceRenderer.js';
 import { RearviewMirror } from './render/rearviewMirror.js';
 import { StudioShowroom } from './render/studioShowroom.js';
+import { AttractMode } from './render/attractMode.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { ShowroomPet } from './render/petFollower.js';
 import { getPetMilestone, checkPetMilestoneUnlocks, isPetUnlocked, UNLOCKABLE_PETS } from './sim/pets.js';
@@ -505,6 +506,34 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
 const raceRenderer = new RaceRenderer(renderer, scene, camera);
 const studio = new StudioShowroom(scene, renderer, camera);
+const attract = new AttractMode({ renderer, scene, camera, raceRenderer, isMobile: isTouch });
+let attractToken = 0;
+// 主選單示範賽：回到選單後在背景載入秋名山，載好才從攝影棚淡入示範畫面；離開選單時停止
+function stopAttract() {
+  attractToken++;
+  if (attract.active) attract.stop();
+}
+function scheduleAttract() {
+  const token = ++attractToken;
+  setTimeout(() => {
+    if (token !== attractToken || state !== 'menu' || attract.active) return;
+    withEnvLock(async () => {
+      if (token !== attractToken || state !== 'menu' || attract.active) return;
+      try {
+        studio.leave();
+        if (showChair) showChair.visible = false;
+        envKey = null;
+        await attract.start();
+        envTrackId = raceRenderer.envTrackId;
+        if (token !== attractToken || state !== 'menu') { attract.stop(); }
+      } catch (e) {
+        console.warn('示範賽載入失敗', e);
+        attract.stop();
+        if (state === 'menu') { enterStudio(); if (showChair) showChair.visible = true; }
+      }
+    });
+  }, 250);
+}
 const showroomPet = new ShowroomPet(scene);
 let studioEnvRT = null;
 raceRenderer.baseFov = 62;
@@ -2664,6 +2693,7 @@ async function syncLobbyEnvironmentAndLineup(room) {
 }
 
 async function goMpHub() {
+  stopAttract();
   previewLock = null;
   manualOrbitActive = false;
   invalidateLobbyLineup();
@@ -2683,6 +2713,7 @@ async function goMpHub() {
 
 async function goMpLobby(room) {
   if (!room) return;
+  stopAttract();
   mpUI.exitHub();
   previewLock = null;
   manualOrbitActive = false;
@@ -2738,6 +2769,7 @@ async function startMultiplayerRace(msg) {
     mpUI.requirePlayerId(() => startMultiplayerRace(msg));
     return;
   }
+  stopAttract();
   const { config, yourId, state: initialState } = msg;
   mpUI.exitHub();
   previewLock = null;
@@ -2842,6 +2874,7 @@ async function goMenu() {
   finally { foregroundWaiting--; }
 }
 async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
+  stopAttract();
   mpUI.exitHub();
   invalidateLobbyLineup();
   isMultiplayerRace = false;
@@ -2867,6 +2900,7 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   $('touch').classList.remove('show');
   $('pushHint').classList.add('hidden');
   document.body.classList.remove('playing');
+  scheduleAttract();
 }
 async function goGarage() {
   previewLock = null;
@@ -2883,6 +2917,7 @@ async function goGarage() {
   finally { foregroundWaiting--; }
 }
 async function goGarageLocked(token = loadingToken, { hideLoader = true } = {}) {
+  stopAttract();
   mpUI.exitHub();
   invalidateLobbyLineup();
   preparing = true;
@@ -2948,6 +2983,7 @@ async function startRace({ ghostChallenge = false, dailyChallenge = null, elimin
   finally { foregroundWaiting--; }
 }
 async function startRaceLocked(token = loadingToken, { entry = null, ghostChallenge = false, dailyChallenge = null, elimination = false } = {}) {
+  stopAttract();
   mpClient.abandonReconnect();
   mpUI.clearRoom();
   mpUI.exitHub();
@@ -3993,6 +4029,11 @@ function frame(now) {
     return;
   }
 
+  if (state === 'menu' && attract.active) {
+    showroomPet.setVisible(false);
+    attract.update(dt);
+    return;
+  }
   if ((state === 'menu' || state === 'garage' || state === 'mpHub') && showChair) {
     if (!manualOrbitActive) showAngle += dt * 0.45;
     if (state === 'garage' && garageTab === 'pose') previewPoseTime += dt;
@@ -4158,6 +4199,7 @@ function buildPreloadEnvList(initialEid) {
   syncGhostToggleButtons();
   window.__chairRacing = {
     get state() { return state; },
+    get attract() { return attract; },
     get world() { return session ? session.world : null; },
     get save() { return save; },
     get rendererBackend() { return rendererBackend; },
