@@ -623,25 +623,9 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
         const sm = smoothArr(cols.map((c) => c[r].y), ssAll, 4, 1);
         for (let i = 0; i < N; i++) cols[i][r].y = sm[i];
       }
-      // 貼圖座標：每一列各自沿該列的實際弧長計算 u（髮夾彎外側的外列比中心線長很多，
-      // 用固定橫距的弧長會讓格子被拉斜），v 用剖面的真實坡面距離，格子不再被拉伸
-      for (let r = 0; r < ROWS; r++) {
-        let acc = 0;
-        for (let i = 0; i < N; i++) {
-          if (i > 0) {
-            const a = cols[i - 1][r], b = cols[i][r];
-            const st = stations[i];
-            const dx = b.x - a.x, dz = b.z - a.z;
-            if (dx * st.tx + dz * st.tz > 0) acc += Math.hypot(dx, b.y - a.y, dz);
-            else acc += Math.max(0.05, st.s - stations[i - 1].s) * 0.15;
-          }
-          const row = cols[i][r];
-          row.u = acc / 6.0;
-          row.su = acc / 5.6;
-          row.sv = row.sd / 5.6;
-          row.v = row.sd / 6.0;
-        }
-      }
+      // 貼圖座標沿用 c5d394a：u 用固定橫距的沿路弧長，v 用高度。
+      // 逐列實際弧長與平行曲線弧長都會讓法枠格子被拉成斜紋，實測較差。
+      for (const rows of cols) for (let r = 8; r < ROWS; r++) rows[r].v = (rows[r].ry + rows[r].o) / 6.0;
       contSide[side] = cols;
     }
   }
@@ -661,6 +645,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       for (let r = 0; r < ROWS - 1; r++) {
         const a = A[r], b = B[r], c = A[r + 1], d = B[r + 1];
         // 外側列若侵入其他路段路面則略過該格（內側列仍保留，維持連續）
+        if (r >= 2 && (!clearOfRoad(c.x, c.z, c.y, 0.3) || !clearOfRoad(d.x, d.z, d.y, 0.3))) continue;
         const ca = contColor(r), cb = contColor(r), cc = contColor(r + 1), cd = contColor(r + 1);
         const ia = buf.vert(a.x, a.y, a.z, a.u, a.v, a.su, a.sv, ca, a.w);
         const ib = buf.vert(b.x, b.y, b.z, b.u, b.v, b.su, b.sv, cb, b.w);
