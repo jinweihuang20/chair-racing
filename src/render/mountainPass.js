@@ -288,6 +288,36 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
   const conc = pbrSet('concrete_floor_02');
   mats.concrete = new THREE.MeshStandardMaterial({ map: conc.map, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
 
+  // 連續路側材質：岩壁／法枠／石牆／地表四張貼圖，依頂點權重 aW 混合，樣式交界不再有材質斷線
+  const contMat = (() => {
+    const m = new THREE.MeshStandardMaterial({ map: mats.cliff.map, vertexColors: true, roughness: 0.97, metalness: 0, side: THREE.DoubleSide });
+    const slopeMap = mats.slope.map;
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uTexRock = { value: mats.cliff.map };
+      sh.uniforms.uTexCrib = { value: mats.crib.map };
+      sh.uniforms.uTexStone = { value: mats.stone.map };
+      sh.uniforms.uTexGround = { value: slopeMap };
+      sh.uniforms.uTexGrass = { value: envName === 'akina' ? loadTex('tex/leafy_grass_diff_1k.webp', { srgb: true }) : slopeMap };
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec4 aW;\nvarying vec4 vW;\nattribute vec2 aSlopeUv;\nvarying vec2 vSlopeUv;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = aW;\nvSlopeUv = aSlopeUv;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec4 vW;\nvarying vec2 vSlopeUv;\nuniform sampler2D uTexRock;\nuniform sampler2D uTexCrib;\nuniform sampler2D uTexStone;\nuniform sampler2D uTexGround;\nuniform sampler2D uTexGrass;')
+        .replace('#include <map_fragment>', [
+          'vec4 cRock = texture2D(uTexRock, vMapUv * 0.72);',
+          'vec4 cCrib = texture2D(uTexCrib, vSlopeUv);',
+          'vec4 cStone = texture2D(uTexStone, vMapUv * 0.9);',
+          'vec4 cGround = texture2D(uTexGround, vMapUv * 0.8);',
+          envName === 'akina' ? 'vec3 gTex = texture2D(uTexGrass, vMapUv * 1.1).rgb; float gLum = dot(gTex, vec3(0.2126, 0.7152, 0.0722)); cGround.rgb = mix(cGround.rgb, vec3(0.075, 0.125, 0.035) * clamp(0.65 + gLum * 2.4, 0.55, 1.65), 0.7);' : '',
+          'float wSum = max(1e-4, vW.x + vW.y + vW.z + vW.w);',
+          'vec4 contTex = (cRock * vW.x + cCrib * vW.y + cStone * vW.z + cGround * vW.w) / wSum;',
+          'diffuseColor *= contTex;',
+        ].join('\n'));
+    };
+    m.customProgramCacheKey = () => 'mountainContinuousRoadsideV1' + envName;
+    return m;
+  })();
+
   // ---------- 沿線分段風格 ----------
   // 靠山側：rock 岩壁 / crib 水泥格框 / stone 石牆加上方格框
   const styleAt = (s, mSide) => {
@@ -379,6 +409,203 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     treeCells.get(key).push(t);
   }
 
+  // ---------- 連續路側剖面 ----------
+  // 每一側沿道路以固定的剖面列掃掠成一條連續帶狀網格：
+  //   路肩外緣 → 牆腳 → 牆面／切坡 → 牆頂 → 上方邊坡 → 埋入既有地形
+  // 岩壁、法枠、石砌擋土牆不再是各自獨立的分段，而是同一剖面上以權重沿路平滑過渡（過渡約 10 m），
+  // 山側與谷側之間也以權重過渡；剖面外緣一律接到地形高度，避免頂緣與地形之間出現斷差。
+  class ContBuf {
+    constructor() { this.pos = []; this.uv = []; this.suv = []; this.col = []; this.w = []; this.idx = []; }
+    get count() { return this.pos.length / 3; }
+    vert(x, y, z, u, v, su, sv, c, w) {
+      this.pos.push(x, y, z); this.uv.push(u, v); this.suv.push(su, sv);
+      this.col.push(c[0], c[1], c[2]); this.w.push(w[0], w[1], w[2], w[3]);
+      return this.count - 1;
+    }
+    build() {
+      if (!this.idx.length) return null;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+      g.setAttribute('aSlopeUv', new THREE.Float32BufferAttribute(this.suv, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+      g.setAttribute('aW', new THREE.Float32BufferAttribute(this.w, 4));
+      g.setIndex(this.idx);
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      return g;
+    }
+  }
+
+  const ROWS = 10;
+  const contSide = {};
+  {
+    const lerp = (a, b, t) => a + (b - a) * t;
+    // 沿弧長的盒狀平滑（半徑 m 公尺），資料依 s 遞增
+    const smoothArr = (arr, ss, radius, passes = 2) => {
+      let cur = arr.slice();
+      for (let p = 0; p < passes; p++) {
+        const out = new Array(cur.length);
+        let lo = 0, hi = 0;
+        for (let i = 0; i < cur.length; i++) {
+          while (ss[lo] < ss[i] - radius) lo++;
+          if (hi < i) hi = i;
+          while (hi + 1 < cur.length && ss[hi + 1] <= ss[i] + radius) hi++;
+          let sum = 0;
+          for (let k = lo; k <= hi; k++) sum += cur[k];
+          out[i] = sum / (hi - lo + 1);
+        }
+        cur = out;
+      }
+      return cur;
+    };
+    const ssAll = stations.map((st) => st.s);
+    for (const side of [-1, 1]) {
+      const N = stations.length;
+      const msRaw = [], limRaw = [], styleRaw = [];
+      for (const st of stations) {
+        const ex = st.x + st.nx * side * (roadEdge + 0.3);
+        const ez = st.z + st.nz * side * (roadEdge + 0.3);
+        msRaw.push(data.mountainSide(ex, ez, { s: st.s, dist: roadEdge + 0.3 }));
+        limRaw.push(lateralLimit(st, side, 24));
+        styleRaw.push(styleAt(st.s, side));
+      }
+      const msS = smoothArr(msRaw, ssAll, 7, 2);
+      // 可用寬度：先平滑再限制不超過原值，髮夾彎內側的收窄會漸進發生
+      const limS0 = smoothArr(limRaw, ssAll, 5, 2);
+      const limS = limS0.map((v, i) => Math.min(v, limRaw[i]));
+      const wRock = smoothArr(styleRaw.map((s) => (s === 'rock' ? 1 : 0)), ssAll, 5, 2);
+      const wCrib = smoothArr(styleRaw.map((s) => (s === 'crib' ? 1 : 0)), ssAll, 5, 2);
+      const wStone = smoothArr(styleRaw.map((s) => (s === 'stone' ? 1 : 0)), ssAll, 5, 2);
+      const cols = [];
+      for (let i = 0; i < N; i++) {
+        const st = stations[i];
+        const vary = (k) => fbm(noiseB, st.s * 0.045 + k * 3.7, side * 2.1 + k, 3);
+        const mtn = smoothstep(-0.2, 0.2, msS[i]);
+        const lim = limS[i];
+        const sumW = wRock[i] + wCrib[i] + wStone[i] || 1;
+        const sR = wRock[i] / sumW, sC = wCrib[i] / sumW, sS = wStone[i] / sumW;
+        const strength = smoothstep(0.12, 0.5, Math.abs(msS[i]));
+        const Hr = (8.0 + vary(1) * 6.5) * (0.72 + 0.28 * strength);
+        const Hc = (5.4 + vary(2) * 2.2) * (0.8 + 0.2 * strength);
+        const Hs = 2.4 + vary(3) * 1.0;
+        // 各樣式剖面：[橫向距離(自路肩外緣), 相對路面高度]
+        const rock = [
+          [0.05, -0.05], [1.0, -0.3], [1.35, -0.4],
+          [1.15 + vary(4) * 0.7, Hr * 0.22], [1.55 + vary(5) * 1.1, Hr * 0.46], [1.25 + vary(6) * 0.9, Hr * 0.66],
+          [1.9 + vary(7) * 1.3, Hr * 0.86], [3.2 + vary(8) * 1.2, Hr], [7.0, Hr * 1.08 + 0.8], [13.0, Hr * 1.14 + 2.6],
+        ];
+        const cribTop = 1.3 + Hc * 0.58;
+        const crib = [
+          [0.05, -0.05], [1.0, -0.25], [1.25, -0.3],
+          [1.3, 0.5], [1.3 + Hc * 0.2, 0.5 + Hc * 0.34], [1.3 + Hc * 0.39, 0.5 + Hc * 0.67],
+          [cribTop, 0.5 + Hc], [cribTop + 1.2, 0.85 + Hc], [cribTop + 3.4, 1.2 + Hc], [cribTop + 9.0, 1.8 + Hc + 1.6],
+        ];
+        const stone = [
+          [0.05, -0.05], [1.0, -0.25], [1.15, -0.3],
+          [1.25, Hs * 0.35], [1.35, Hs * 0.7], [1.5, Hs],
+          [1.9, Hs + 0.05], [3.6, Hs + 1.6], [5.8, Hs + 3.2], [11.8, Hs + 4.4],
+        ];
+        const valley = [
+          [0.05, -0.05], [0.35, -0.06], [0.95, -1.15],
+          [1.7, null], [3.0, null], [5.0, null],
+          [8.0, null], [12.0, null], [17.0, null], [23.0, null],
+        ];
+        const rows = [];
+        let slopeDist = 0;
+        let prevO = 0, prevY = 0;
+        for (let r = 0; r < ROWS; r++) {
+          let o = rock[r][0] * sR + crib[r][0] * sC + stone[r][0] * sS;
+          let y;
+          y = rock[r][1] * sR + crib[r][1] * sC + stone[r][1] * sS;
+          // 外側列接到地形
+          const terrAt = (off) => {
+            const x = st.x + st.nx * side * (roadEdge + off);
+            const z = st.z + st.nz * side * (roadEdge + off);
+            return data.sampleH(x, z) - st.y;
+          };
+          if (r >= 8) {
+            const t = terrAt(o);
+            // 山側上方邊坡：取剖面高度與地形的較高者再往地形收，最後一列埋入地形
+            const want = r === 8 ? Math.max(y, t + 0.3) : t - 0.35;
+            const k = r === 8 ? 0.55 : 1;
+            y = lerp(y, want, k);
+          }
+          // 與谷側剖面混合
+          let vo = valley[r][0];
+          let vy;
+          if (r === 0) vy = -0.05;
+          else if (r === 1) vy = -0.06;
+          else if (r === 2) vy = Math.min(bankDropY(st, vo, st.x + st.nx * side * (roadEdge + vo), st.z + st.nz * side * (roadEdge + vo)) + 0.12, -1.15);
+          else vy = bankDropY(st, vo, st.x + st.nx * side * (roadEdge + vo), st.z + st.nz * side * (roadEdge + vo)) + (r >= 8 ? 0.05 : 0.2);
+          o = lerp(vo, o, mtn);
+          y = lerp(vy, y, mtn);
+          // 可用寬度限制：超出時把外側列壓回，保持單調不交叉
+          const cap = Math.max(0.3, lim - 0.1);
+          if (o > cap) o = cap;
+          if (r > 0 && o < prevO) o = prevO;
+          const x = st.x + st.nx * side * (roadEdge + o);
+          const z = st.z + st.nz * side * (roadEdge + o);
+          if (r > 0) slopeDist += Math.hypot(o - prevO, y - prevY);
+          prevO = o; prevY = y;
+          // 材質權重：牆面列依樣式，外圈為地表；谷側前段為岩土
+          let w;
+          const faceRow = r >= 2 && r <= 6;
+          const topMix = r === 7 ? 0.45 : r >= 8 ? 1 : 0;
+          if (r <= 1) {
+            w = [0.15 * mtn, 0, 0, 0.85];
+          } else {
+            const face = [sR, sC, sS, 0];
+            const ground = [0, 0, 0, 1];
+            const mixT = faceRow ? (r === 6 ? 0.15 : 0) : topMix;
+            w = face.map((f, k) => lerp(f, ground[k], mixT));
+            if (r === 2) w = w.map((f, k) => lerp(f, k === 3 ? 0.6 : 0.4 * (k === 0 ? 1 : 0), 0.5));
+          }
+          if (mtn < 1) {
+            const vw = r >= 2 && r <= 3 ? [0.8, 0, 0, 0.2] : [0.1, 0, 0, 0.9];
+            w = w.map((f, k) => lerp(vw[k], f, mtn));
+          }
+          const arc = wallArc[side].get(st) ?? st.s;
+          rows.push({
+            x, y: st.y + y, z, o, ry: y,
+            u: arc / 6.0, v: (y + o) / 6.0,
+            su: arc / 5.6, sv: (y - 0.5) * Math.hypot(1, 0.58) / 5.6,
+            w,
+          });
+        }
+        cols.push(rows);
+      }
+      contSide[side] = cols;
+    }
+  }
+
+  const contColor = (r, mtnRows) => {
+    // 頂點色：牆腳偏暗、上方偏亮，谷側略帶土色
+    const shade = [0.62, 0.66, 0.72, 0.8, 0.86, 0.9, 0.92, 0.86, 0.8, 0.76][r];
+    return [shade, shade, shade * 0.96];
+  };
+
+  function emitContinuousSide(buf, slice, side) {
+    const cols = contSide[side];
+    const i0 = stations.indexOf(slice[0]);
+    for (let k = 0; k < slice.length - 1; k++) {
+      const A = cols[i0 + k], B = cols[i0 + k + 1];
+      if (!A || !B) continue;
+      for (let r = 0; r < ROWS - 1; r++) {
+        const a = A[r], b = B[r], c = A[r + 1], d = B[r + 1];
+        // 外側列若侵入其他路段路面則略過該格（內側列仍保留，維持連續）
+        if (r >= 2 && (!clearOfRoad(c.x, c.z, c.y, 0.3) || !clearOfRoad(d.x, d.z, d.y, 0.3))) continue;
+        const ca = contColor(r), cb = contColor(r), cc = contColor(r + 1), cd = contColor(r + 1);
+        const ia = buf.vert(a.x, a.y, a.z, a.u, a.v, a.su, a.sv, ca, a.w);
+        const ib = buf.vert(b.x, b.y, b.z, b.u, b.v, b.su, b.sv, cb, b.w);
+        const ic = buf.vert(c.x, c.y, c.z, c.u, c.v, c.su, c.sv, cc, c.w);
+        const id = buf.vert(d.x, d.y, d.z, d.u, d.v, d.su, d.sv, cd, d.w);
+        if (side === 1) buf.idx.push(ia, ic, ib, ib, ic, id);
+        else buf.idx.push(ia, ib, ic, ib, id, ic);
+      }
+    }
+  }
+
   const chunkLen = 160;
   let startIdx = 0;
   const forestNear = [];
@@ -408,7 +635,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     let endIdx = startIdx + 1;
     while (endIdx < stations.length - 1 && stations[endIdx].s - sStart < chunkLen) endIdx++;
     const slice = stations.slice(startIdx, endIdx + 1);
-    const bufs = { cliff: new GeoBuf(), crib: new GeoBuf(), stone: new GeoBuf(), slope: new GeoBuf(), concrete: new GeoBuf() };
+    const bufs = { cliff: new GeoBuf(), crib: new GeoBuf(), stone: new GeoBuf(), slope: new GeoBuf(), concrete: new GeoBuf(), cont: new ContBuf() };
 
     for (const side of [-1, 1]) {
       // 以側向屬性分段：山側 or 谷側，取樣平滑避免抖動
@@ -419,16 +646,8 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
         return { st, ms };
       });
 
-      for (let i = 0; i < slice.length - 1; i++) {
-        const A = info[i], B = info[i + 1];
-        const ms = (A.ms + B.ms) * 0.5;
-        const st = A.st;
-        if (ms > 0.12) {
-          buildMountainSide(bufs, A, B, side, ms);
-        } else if (ms < -0.12) {
-          buildValleySide(bufs, A, B, side, -ms);
-        }
-      }
+      // 連續路側：整條以同一組剖面列沿道路掃掠，樣式以權重平滑過渡（見 buildContinuousRoadside）
+      emitContinuousSide(bufs.cont, slice, side);
       // 林緣樹：谷側
       placeValleyTrees(info, side);
       placeMountainTopTrees(info, side);
@@ -439,7 +658,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       filterRoadTriangles(bufs[key]);
       const g = bufs[key].build();
       if (!g) continue;
-      const m = new THREE.Mesh(g, mats[key]);
+      const m = new THREE.Mesh(g, key === 'cont' ? contMat : mats[key]);
       m.name = 'mountain-pass-' + key;
       m.receiveShadow = true;
       m.castShadow = false;
