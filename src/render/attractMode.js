@@ -146,7 +146,7 @@ export class AttractMode {
     const lead = this.lead();
     if (shot === 'trackside') {
       const tr = this.world.track;
-      this.anchorS = clamp(lead.s + 26 + Math.random() * 10, 2, tr.length - 2);
+      this.anchorS = clamp(lead.s + 15 + Math.random() * 5, 2, tr.length - 2);
       this.anchorSide = Math.random() < 0.5 ? -1 : 1;
     }
     this.camInit = false;
@@ -177,7 +177,7 @@ export class AttractMode {
     const shot = this.shotName;
     let cam, look, fov = SHOT_FOV[shot] || 52, rate = 3.2;
     if (shot === 'lowChase') {
-      cam = this.frame(ls - 5.2, clamp(lead.trackLateral || 0, -hw * 0.5, hw * 0.5) * 0.6 + 0.5, 0.62);
+      cam = this.frame(ls - 4.4, clamp(lead.trackLateral || 0, -hw * 0.5, hw * 0.5) * 0.6 + 0.5, 0.62);
       look = this.frame(ls + 7, 0, 0.9);
       fov = 60 + Math.min(6, Math.hypot(lead.vx, lead.vz) * 0.35);
       rate = 4.5;
@@ -191,7 +191,7 @@ export class AttractMode {
       rate = 2.6;
     } else if (shot === 'drone') {
       const side = Math.sin(t * 0.35) * hw * 0.6;
-      cam = this.frame(ls - 10 + t * 1.2, side, 7.5 - t * 0.25);
+      cam = this.frame(ls - 8 + t * 1.0, side, 5.6 - t * 0.2);
       look = this.frame(ls + 10, 0, 0.5);
       rate = 2.2;
     } else if (shot === 'orbit') {
