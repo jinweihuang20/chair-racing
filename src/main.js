@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './ui/style.css';
 import './ui/gtHud.css';
+import './ui/premium.css';
 import { TRACKS, Track, isOpenTrack, normalizeDirection } from './sim/track.js';
 import { RaceWorld, NITRO, isEliminationTrack } from './sim/world.js';
 import { getDailyChallenge, DAILY_BONUS_PARTS } from './sim/daily.js';
@@ -715,7 +716,7 @@ function setLoadingProgress(pct, label) {
     bar.classList.add('determinate');
     bar.setAttribute('aria-valuenow', String(clamped));
   }
-  if (fill) fill.style.width = `${clamped}%`;
+  if (fill) fill.style.transform = `scaleX(${clamped / 100})`;
   if (pctEl) {
     pctEl.classList.remove('hidden');
     pctEl.textContent = `${clamped}%`;
@@ -737,7 +738,7 @@ function showLoading({ determinate = false, label = '賽道與車輛準備中…
       bar.classList.remove('determinate');
       bar.removeAttribute('aria-valuenow');
     }
-    if (fill) fill.style.width = '';
+    if (fill) { fill.style.width = ''; fill.style.transform = ''; }
     if (pctEl) pctEl.classList.add('hidden');
     if (statusEl) statusEl.textContent = label;
   }
@@ -786,7 +787,7 @@ function showWaitingOthers(entry) {
     const bar = $('loadingBar');
     if (bar) bar.classList.remove('determinate');
     const fill = $('loadingBarFill');
-    if (fill) fill.style.width = '';
+    if (fill) { fill.style.width = ''; fill.style.transform = ''; }
   }
 }
 
@@ -3352,8 +3353,8 @@ function updateNitroHud(world, p) {
   const count = p.nitroCount || 0;
   const boosting = (p.nitroTimer || 0) > 0;
   const fill = $('nitroFill');
-  const pct = (charge * 100).toFixed(1) + '%';
-  if (fill.style.width !== pct) fill.style.width = pct;
+  const pct = 'scaleX(' + charge.toFixed(3) + ')';
+  if (fill.style.transform !== pct) fill.style.transform = pct;
   hud.classList.toggle('ready', count > 0 && !boosting);
   hud.classList.toggle('boosting', boosting);
   const timeRow = $('nitroTime');
@@ -3361,8 +3362,8 @@ function updateNitroHud(world, p) {
   if (timeRow) timeRow.classList.toggle('hidden', !boosting);
   if (timeFill) {
     const left = boosting ? Math.max(0, Math.min(1, (p.nitroTimer || 0) / NITRO.duration)) : 0;
-    const tp = (left * 100).toFixed(1) + '%';
-    if (timeFill.style.width !== tp) timeFill.style.width = tp;
+    const tp = 'scaleX(' + left.toFixed(3) + ')';
+    if (timeFill.style.transform !== tp) timeFill.style.transform = tp;
   }
   const bottles = $('nitroBottles');
   if (bottles) {
@@ -3452,7 +3453,7 @@ function updateHUD(world) {
     // GT 數位儀表：水平速度條依時速比例填滿，進入最高約 22% 紅區時切換為賽事紅
     const bar = $('speedBarFill');
     if (bar) {
-      bar.style.width = (ratio * 100).toFixed(1) + '%';
+      bar.style.transform = 'scaleX(' + ratio.toFixed(3) + ')';
       // 填滿段前段為攝影棚白，超過紅區起點（78%）的部分轉為賽事紅
       const cut = ratio > SPEEDO_REDZONE ? ((SPEEDO_REDZONE / ratio) * 100).toFixed(2) + '%' : '100%';
       const bg = `linear-gradient(90deg, #f3f5f8 0 ${cut}, #e53935 ${cut} 100%)`;
