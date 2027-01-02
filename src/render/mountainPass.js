@@ -264,7 +264,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
 
   const mats = {
     cliff: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/rock_wall_08_diff_1k.webp', { srgb: true }), normalMap: loadTex('tex/mountain/rock_wall_08_nor_1k.webp'), vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide }),
-    crib: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/crib_houwaku_1k.webp', { srgb: true }), vertexColors: true, roughness: 0.94, metalness: 0, side: THREE.DoubleSide }),
+    crib: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/crib_houwaku_1k.webp', { srgb: true }), normalMap: loadTex('tex/mountain/crib_houwaku_nor_512.webp'), normalScale: new THREE.Vector2(0.85, 0.85), vertexColors: true, roughness: 0.98, metalness: 0, envMapIntensity: 0.25, side: THREE.DoubleSide }),
     slope: new THREE.MeshStandardMaterial({ map: envName === 'akina' ? loadTex('tex/mountain/forest_ground_05_diff_1k.webp', { srgb: true }) : slopeTexture(cfg.seed + 3), normalMap: envName === 'akina' ? loadTex('tex/mountain/forest_ground_05_nor_1k.webp') : null, vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }),
   };
   const stone = pbrSet('japanese_stone_wall');
@@ -468,7 +468,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       const H = (P) => (5.4 + vary(P, 2) * 2.2) * (0.8 + 0.2 * strength);
       push((P) => ({ o: 1.2, y: -0.3, m: 'concrete', c: [0.62, 0.62, 0.60] }));
       push((P) => ({ o: 1.3, y: 0.5, m: 'concrete', c: [0.86, 0.85, 0.82] }));
-      push((P) => ({ o: 1.3 + H(P) * 0.58, y: 0.5 + H(P), m: 'crib', c: [0.80, 0.80, 0.76], cribFace: true }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58, y: 0.5 + H(P), m: 'crib', c: [0.94, 0.95, 0.91], cribFace: true }));
       push((P) => ({ o: 1.3 + H(P) * 0.58 + 3.4, y: 1.2 + H(P), m: 'slope', c: [0.52, 0.60, 0.40] }));
       push((P) => ({ o: 1.3 + H(P) * 0.58 + 9.0, y: 1.8 + H(P) + 1.6, m: 'slope', c: [0.46, 0.55, 0.36] }));
     } else {
@@ -476,7 +476,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       push((P) => ({ o: 1.15, y: -0.3, m: 'stone', c: [0.62, 0.62, 0.60] }));
       push((P) => ({ o: 1.5, y: H(P), m: 'stone', c: [0.92, 0.91, 0.88] }));
       push((P) => ({ o: 1.9, y: H(P) + 0.05, m: 'concrete', c: [0.88, 0.87, 0.84] }));
-      push((P) => ({ o: 2.2 + 3.6, y: H(P) + 3.2, m: 'crib', c: [0.78, 0.79, 0.74], cribFace: true }));
+      push((P) => ({ o: 2.2 + 3.6, y: H(P) + 3.2, m: 'crib', c: [0.94, 0.95, 0.91], cribFace: true }));
       push((P) => ({ o: 2.2 + 3.6 + 6.0, y: H(P) + 4.4, m: 'slope', c: [0.48, 0.57, 0.38] }));
     }
     return rows;
@@ -511,8 +511,8 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       if (cols[r + 1][0].cribFace) {
         // 格框貼圖：u 沿道路、v 沿坡面距離，格梁才會是直線且比例正確（一張貼圖 6.8 m）
         // 兩側共用沿坡面計算的連續座標；不同護坡樣式交接處也保持連續
-        ua = wallArc[side].get(a.st) / 7.2; ub = wallArc[side].get(b.st) / 7.2; uc = ua; ud = ub;
-        const slopeScale = Math.hypot(1, 0.58) / 7.2;
+        ua = wallArc[side].get(a.st) / 5.6; ub = wallArc[side].get(b.st) / 5.6; uc = ua; ud = ub;
+        const slopeScale = Math.hypot(1, 0.58) / 5.6;
         va = (a.ry - 0.5) * slopeScale; vb = (b.ry - 0.5) * slopeScale;
         vc = (c.ry - 0.5) * slopeScale; vd = (d.ry - 0.5) * slopeScale;
       }

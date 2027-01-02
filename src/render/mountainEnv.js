@@ -1281,24 +1281,38 @@ function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
   }
   // 黃昏斜光下若 roughness 太低會出現大塊刺眼反光與死黑側，壓高粗糙度與降低環境光反射，呈現自然消光柏油質感
   const roadColor = cfg.dusk
-    ? new THREE.Color(0xcfd8e2).multiplyScalar(3.95)
-    : new THREE.Color(cfg.roadTint).multiplyScalar(2.18);
+    ? new THREE.Color(0xcfd8e2).multiplyScalar(1.35)
+    : new THREE.Color(cfg.roadTint).multiplyScalar(0.95);
   const roadMat = new THREE.MeshStandardMaterial({
     map: aset.map,
     normalMap: aset.normalMap,
     roughnessMap: aset.arm,
     color: roadColor,
     vertexColors: true,
-    roughness: cfg.dusk ? 0.98 : 0.94,
+    roughness: 1.0,
     metalness: 0.0,
     side: THREE.DoubleSide,
-    envMapIntensity: cfg.dusk ? 0.14 : 0.26,
+    envMapIntensity: cfg.dusk ? 0.12 : 0.18,
   });
-  roadMat.normalScale.set(1.15, 1.15);
+  roadMat.normalScale.set(0.42, 0.42);
+  roadMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRoadSurface;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadSurface = uv;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRoadSurface;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  float roadMacro = sin(vRoadSurface.y * 0.173 + sin(vRoadSurface.x * 0.71) * 1.3) * sin(vRoadSurface.y * 0.061 + vRoadSurface.x * 0.43 + 1.7);
+  float roadPatch = sin(vRoadSurface.y * 0.047 + 0.8) * sin(vRoadSurface.y * 0.029 + vRoadSurface.x * 0.91);
+  diffuseColor.rgb *= 1.0 + roadMacro * 0.10 + roadPatch * 0.06;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = clamp(roughnessFactor + roadMacro * 0.035 - max(roadPatch, 0.0) * 0.045, 0.72, 1.0);`);
+  };
+  roadMat.customProgramCacheKey = () => 'mountainDarkAsphaltV3';
 
   const lats = [-hw - shoulder, -hw, -hw * 0.45, 0, hw * 0.45, hw, hw + shoulder];
   const cols = lats.length;
-  const uvScale = 1 / 2.25;
+  const uvScale = 1 / 3.5;
   const chunkLen = 220;
   let totalTris = 0;
 
@@ -1756,10 +1770,11 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
   const roadEdge = hw + shoulder;
   const chunkLen = 220;
 
-  const whitePaint = roadPaintTexture('#e8e5da', 101);
-  const yellowPaint = roadPaintTexture('#dda628', 202);
-  const lineMat = new THREE.MeshStandardMaterial({ map: whitePaint, roughness: 0.84, metalness: 0.0 });
-  const dashMat = new THREE.MeshStandardMaterial({ map: yellowPaint, roughness: 0.84, metalness: 0.0 });
+  const whitePaint = roadPaintTexture('#f5f3ea', 101);
+  const yellowPaint = roadPaintTexture('#f2bd20', 202);
+  const paintOpts = { roughness: 0.72, metalness: 0.0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
+  const lineMat = new THREE.MeshStandardMaterial({ ...paintOpts, map: whitePaint, emissive: 0x292927 });
+  const dashMat = new THREE.MeshStandardMaterial({ ...paintOpts, map: yellowPaint, emissive: 0x382400 });
 
   // Poly Haven CC0 碎石路肩 PBR
   const grSet = pbrSet('gravel_road');
@@ -1885,6 +1900,63 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
 
   const dummy = new THREE.Object3D();
   const trackLen = stations[stations.length - 1].s;
+  const edgePaths = { '-1': mountainEdgePaintPath(stations, -1, hw - 0.10), '1': mountainEdgePaintPath(stations, 1, hw - 0.10) };
+  const stationIndex = new Map(stations.map((st, i) => [st, i]));
+
+  // 標線取實際道路分站插值的高度，彎道上細分，避免與路面穿插
+  const roadAt = (sv) => {
+    let lo = 0, hi = stations.length - 1;
+    sv = clamp(sv, stations[0].s, trackLen);
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (stations[mid].s <= sv) lo = mid; else hi = mid;
+    }
+    const a = stations[lo], b = stations[hi];
+    const t = clamp((sv - a.s) / ((b.s - a.s) || 1), 0, 1);
+    let nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t;
+    const nl = Math.hypot(nx, nz) || 1;
+    nx /= nl; nz /= nl;
+    return {
+      s: sv, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t,
+      nx, nz, curv: a.curv + (b.curv - a.curv) * t, lo, hi, t,
+    };
+  };
+  const buildPaint = (runs, mat, name) => {
+    const pos = [], uv = [], idx = [];
+    for (const run of runs) {
+      const base = pos.length / 3;
+      for (let i = 0; i < run.length; i++) {
+        const q = run[i];
+        pos.push(q.x - q.nx * q.w, q.y + 0.040, q.z - q.nz * q.w,
+                 q.x + q.nx * q.w, q.y + 0.040, q.z + q.nz * q.w);
+        uv.push(0, q.s * 0.45, 1, q.s * 0.45);
+      }
+      for (let i = 0; i < run.length - 1; i++) {
+        const a = base + i * 2;
+        addStripQuadIndices(idx, a, a + 1, a + 2, a + 3);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat);
+    m.name = name;
+    m.receiveShadow = true;
+    m.renderOrder = 2;
+    return m;
+  };
+
+  // 髮夾彎（含前後引道）畫實心黃色中心線，直路維持等距虛線
+  const solidCenter = new Uint8Array(stations.length);
+  for (let i = 0; i < stations.length; i++) {
+    if (Math.abs(stations[i].curv) < 0.035) continue;
+    for (let j = i; j >= 0 && stations[i].s - stations[j].s <= 8; j--) solidCenter[j] = 1;
+    for (let j = i + 1; j < stations.length && stations[j].s - stations[i].s <= 8; j++) solidCenter[j] = 1;
+  }
+  const isSolid = (sv) => solidCenter[roadAt(sv).lo] === 1;
 
   const makeChunkStrip = (slice, l0, l1, yOff, mat, uTile = 1.0, vScale = 0.5) => {
     const pos = [], uv = [], idx = [];
@@ -2061,8 +2133,10 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
     const shrubItems = [];
 
     for (const s of [-1, 1]) {
-      // 白色邊線（稍微寬一點、帶磨損紋理）
-      cg.add(makeChunkStrip(slice, s * (hw - 0.05) - 0.08, s * (hw - 0.05) + 0.08, 0.024, lineMat, 1, 0.45));
+      // 白色邊線：髮夾彎內側沿去折返的平滑路緣連續繪製
+      const ep = edgePaths[s];
+      const edgeRun = slice.map((st) => ({ ...ep[stationIndex.get(st)], w: 0.085 }));
+      cg.add(buildPaint([edgeRun], lineMat, 'mountain-edge-line'));
       // 混凝土排水側溝蓋板
       const gl0 = s * (hw + 0.04), gl1 = s * (hw + 0.38);
       cg.add(makeChunkStrip(slice, Math.min(gl0, gl1), Math.max(gl0, gl1), 0.017, gutterMat, 0.25, 0.45));
@@ -2191,19 +2265,33 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
       }
     }
 
-    if (dashItems.length) {
-      const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashItems.length);
-      dashItems.forEach((st, i) => {
-        dummy.position.set(st.x, st.y + 0.028, st.z);
-        dummy.rotation.set(0, st.heading, 0);
-        // 修正正負號：heading 朝向局部 +Z，上坡 grade > 0 需繞 +X 負向抬起
-        if (Math.abs(st.grade) > 0.001) dummy.rotateX(-Math.atan(st.grade));
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        dashes.setMatrixAt(i, dummy.matrix);
-      });
-      dashes.computeBoundingSphere();
-      cg.add(dashes);
+    {
+      const a0 = slice[0].s, b0 = slice[slice.length - 1].s;
+      const runs = [];
+      let run = [];
+      const flushCenter = () => { if (run.length > 1) runs.push(run); run = []; };
+      // 固定 7 m 週期；在分段及實線／虛線交界加密取樣
+      const cuts = new Set([a0, b0]);
+      for (let sv = Math.ceil(a0); sv < b0; sv += 1) cuts.add(sv);
+      for (let cyc = Math.floor((a0 - 3.6) / 7); cyc * 7 <= b0 + 3.6; cyc++) {
+        for (const v of [cyc * 7, cyc * 7 + 3.6]) if (v > a0 && v < b0) cuts.add(v);
+      }
+      for (const st of slice) cuts.add(st.s);
+      const sorted = [...cuts].sort((a, b) => a - b);
+      let prevPainted = false;
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const a = sorted[i], b = sorted[i + 1];
+        if (b - a < 1e-5) continue;
+        const mid = (a + b) * 0.5;
+        const painted = isSolid(mid) || (mid % 7) < 3.6;
+        if (painted) {
+          if (!prevPainted || !run.length) { const q = roadAt(a); run.push({ ...q, w: 0.09 }); }
+          const q = roadAt(b); run.push({ ...q, w: 0.09 });
+        } else flushCenter();
+        prevPainted = painted;
+      }
+      flushCenter();
+      if (runs.length) cg.add(buildPaint(runs, dashMat, 'mountain-center-line'));
     }
     if (postItems.length) {
       const posts = new THREE.InstancedMesh(postGeo, postMat, postItems.length);
@@ -2758,6 +2846,51 @@ function guardrailPath(track, stations, side, roadEdge) {
   }
   return pts;
 }
+// 白色邊線路徑：移除髮夾彎內側的折返，再把保留點之間的站點插值回同一條連續線上
+function mountainEdgePaintPath(stations, side, distance) {
+  const raw = stations.map((st, i) => ({
+    i, x: st.x + st.nx * side * distance, y: st.y, z: st.z + st.nz * side * distance,
+    tx: st.tx, tz: st.tz,
+  }));
+  const pts = raw.slice();
+  for (let iter = 0; iter < 40; iter++) {
+    let changed = false;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+      const d1 = (b.x - a.x) * b.tx + (b.z - a.z) * b.tz;
+      const d2 = (c.x - b.x) * b.tx + (c.z - b.z) * b.tz;
+      if (d1 < 0.02 || d2 < 0.02) {
+        pts.splice(i, 1); changed = true; i--;
+      }
+    }
+    if (!changed) break;
+  }
+  const out = new Array(stations.length);
+  const changed = new Uint8Array(stations.length);
+  for (let k = 0; k < pts.length - 1; k++) {
+    const a = pts[k], b = pts[k + 1];
+    for (let i = a.i; i <= b.i; i++) {
+      const t = (stations[i].s - stations[a.i].s) / ((stations[b.i].s - stations[a.i].s) || 1);
+      out[i] = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+      if (b.i - a.i > 1) changed[i] = 1;
+    }
+  }
+  return stations.map((st, i) => {
+    const q = out[i] || raw[i];
+    let nx = st.nx, nz = st.nz;
+    if (changed[i]) {
+      const a = out[Math.max(0, i - 1)] || q, b = out[Math.min(stations.length - 1, i + 1)] || q;
+      let dx = b.x - a.x, dz = b.z - a.z;
+      const l = Math.hypot(dx, dz);
+      if (l > 1e-5) {
+        dx /= l; dz /= l;
+        nx = -dz; nz = dx;
+      }
+    }
+    return { x: q.x, y: q.y, z: q.z, nx, nz, s: st.s };
+  });
+}
+
 function removedGuard() {}
 
 function buildContinuousGuardrails(group, data, cfg, hw, shoulder, cullGroups, track) {

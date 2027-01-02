@@ -5,7 +5,7 @@
 
 | 檔案 | Poly Haven 素材 | 來源頁面 | 授權 |
 |---|---|---|---|
-| asphalt_02_*_1k.webp | Asphalt 02 | https://polyhaven.com/a/asphalt_02 | CC0 |
+| asphalt_02_*_1k.webp | Asphalt 04 為主的調整版深色柏油，疊加少量 Asphalt 02 細節 | https://polyhaven.com/a/asphalt_04 、https://polyhaven.com/a/asphalt_02 | CC0 |
 | rock_wall_08_*_1k.webp | Rock Wall 08 | https://polyhaven.com/a/rock_wall_08 | CC0 |
 | concrete_wall_006_*_1k.webp | Concrete Wall 006 | https://polyhaven.com/a/concrete_wall_006 | CC0 |
 | forest_floor_*_1k.webp | Forest Floor | https://polyhaven.com/a/forest_floor | CC0 |
@@ -14,3 +14,5 @@
 
 下載來源：https://dl.polyhaven.org/file/ph-assets/Textures/
 授權說明：https://polyhaven.com/license
+
+法枠貼圖（crib_houwaku_*）另外混合了 Concrete Wall 006、Forest Ground 05 與 Poly Haven Leafy Grass（https://polyhaven.com/a/leafy_grass），均為 CC0。
