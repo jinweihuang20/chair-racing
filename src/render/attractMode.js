@@ -53,11 +53,12 @@ export class AttractMode {
     this._smoothLook = new THREE.Vector3();
 
     const mk = (id, css) => { const el = document.createElement('div'); el.id = id; el.style.cssText = css; el.setAttribute('aria-hidden', 'true'); return el; };
-    const base = 'position:fixed;left:0;right:0;pointer-events:none;z-index:1;background:#000;display:none;';
+    const base = 'position:fixed;left:0;right:0;pointer-events:none;background:#000;display:none;';
     this.barTop = mk('attractBarTop', base + 'top:0;height:5.2vh;');
     this.barBottom = mk('attractBarBottom', base + 'bottom:0;height:5.2vh;');
-    this.fadeEl = mk('attractFade', 'position:fixed;inset:0;pointer-events:none;z-index:1;background:#000;opacity:0;display:none;');
-    document.body.append(this.barTop, this.barBottom, this.fadeEl);
+    this.fadeEl = mk('attractFade', 'position:fixed;inset:0;pointer-events:none;background:#000;opacity:0;display:none;');
+    // Keep bars/fade in the 3D layer (right after the canvas) so menu UI always stays on top.
+    (document.getElementById('app') || document.body).append(this.barTop, this.barBottom, this.fadeEl);
   }
 
   get chairCount() { return this.isMobile ? 3 : 5; }
