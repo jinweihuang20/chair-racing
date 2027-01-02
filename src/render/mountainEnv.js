@@ -95,7 +95,9 @@ export const MOUNTAIN_CFG = {
     meadow: null,
     species: { cedar: 0.84, broad: 0.16, birch: 0, larch: 0 },
     ground: 'forest_ground_04',
-    groundMeters: 3.4,
+    // 重製：杉木林地表改用實景掃描的林床（落葉、針葉、腐植土），只在進入山道時下載
+    groundTex: 'tex/mountain/forest_ground_05',
+    groundMeters: 3.0,
     cut: 7.2,
     drop: 6.2,
     // 晴朗白天大氣色調：清澈藍天、淡藍薄霧遠山
@@ -717,7 +719,13 @@ export function getMountainEnvRT(renderer, env) {
 
 // 地形材質（WebGLRenderer onBeforeCompile）：世界座標平鋪 + 陡坡三平面長苔岩石（消除垂直拉扯） + 法線微浮雕光照
 function createTerrainMaterial(cfg) {
-  const gset = pbrSet(cfg.ground);
+  const gset = cfg.groundTex
+    ? {
+      map: loadTex(cfg.groundTex + '_diff_1k.webp', { srgb: true }),
+      normalMap: loadTex(cfg.groundTex + '_nor_1k.webp'),
+      arm: loadTex(cfg.groundTex + '_arm_1k.webp'),
+    }
+    : pbrSet(cfg.ground);
   const rset = pbrSet('mossy_rock');
   for (const t of [gset.map, gset.normalMap, gset.arm, rset.map, rset.normalMap, rset.arm]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -740,7 +748,7 @@ function createTerrainMaterial(cfg) {
     shader.uniforms.uRockArm = { value: rset.arm };
     shader.uniforms.uGroundScale = { value: gScale };
     shader.uniforms.uRockScale = { value: rScale };
-    shader.uniforms.uGroundTint = { value: new THREE.Color(cfg.dusk ? 0xbdd2a6 : 0x9ab486) };
+    shader.uniforms.uGroundTint = { value: new THREE.Color(cfg.groundTex ? (cfg.dusk ? 0xb8c4a0 : 0xa9b58c) : (cfg.dusk ? 0xbdd2a6 : 0x9ab486)) };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1278,6 +1286,7 @@ function buildMountainRoadChunks(group, data, cfg, hw, shoulder, cullGroups) {
   const roadMat = new THREE.MeshStandardMaterial({
     map: aset.map,
     normalMap: aset.normalMap,
+    roughnessMap: aset.arm,
     color: roadColor,
     vertexColors: true,
     roughness: cfg.dusk ? 0.98 : 0.94,
@@ -2421,7 +2430,32 @@ function buildAtmosphere(group, env, cfg) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }));
+    const ridgeMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false });
+    if (li === 0) {
+      // 最近一層遠山：加入林冠起伏的細碎輪廓與深淺，遠看像覆滿森林的山坡，而不是平滑色塊
+      ridgeMat.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vRidgePos;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRidgePos = position;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', `#include <common>
+varying vec3 vRidgePos;
+float _rh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float _rn(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(_rh(i), _rh(i + vec2(1.0, 0.0)), f.x), mix(_rh(i + vec2(0.0, 1.0)), _rh(i + vec2(1.0, 1.0)), f.x), f.y);
+}`)
+          .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  float ang = atan(vRidgePos.z, vRidgePos.x);
+  float canopy = _rn(vec2(ang * 900.0, vRidgePos.y * 0.09)) * 0.55 + _rn(vec2(ang * 260.0, vRidgePos.y * 0.03)) * 0.45;
+  float band = _rn(vec2(ang * 40.0, vRidgePos.y * 0.012));
+  diffuseColor.rgb *= 0.80 + canopy * 0.30 + (band - 0.5) * 0.16;
+}`);
+      };
+      ridgeMat.customProgramCacheKey = () => 'mountainRidgeForest';
+    }
+    const m = new THREE.Mesh(g, ridgeMat);
     m.renderOrder = -15 + li;
     m.frustumCulled = false;
     atmoGroup.add(m);
@@ -2433,6 +2467,106 @@ function buildAtmosphere(group, env, cfg) {
     atmoGroup.position.set(camPos.x, camPos.y - 25, camPos.z);
   };
   return updateAtmosphere;
+}
+
+
+// ---------- 4b. 茂密林緣：道路兩側山坡與谷坡補上成片杉木林（實體樹冠，依距離排序；手機較疏） ----------
+function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
+  const mobile = (typeof matchMedia === 'function') && (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500);
+  const { x0, x1, z0, z1, sampleH, sampleDist, sampleRoadY, roadEdge, trees } = data;
+  const rnd = seededRandom(cfg.seed + 8080);
+  const spacing = mobile ? 8.2 : 6.0;
+  const hash = new Map();
+  const key = (x, z) => Math.floor(x / 8) + ',' + Math.floor(z / 8);
+  const add = (t) => { const k = key(t.x, t.z); if (!hash.has(k)) hash.set(k, []); hash.get(k).push(t); };
+  for (const t of trees) add(t);
+  const near = (x, z, d) => {
+    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const l = hash.get((cx + i) + ',' + (cz + j));
+      if (l) for (const t of l) if (Math.hypot(t.x - x, t.z - z) < d) return true;
+    }
+    return false;
+  };
+  const fill = [];
+  const lake = cfg.lake;
+  for (let x = x0; x < x1; x += spacing) {
+    for (let z = z0; z < z1; z += spacing) {
+      const px = x + (rnd() - 0.5) * spacing * 0.85;
+      const pz = z + (rnd() - 0.5) * spacing * 0.85;
+      const d = sampleDist(px, pz);
+      if (d < roadEdge + 10 || d > roadEdge + (mobile ? 80 : 110)) continue;
+      if (lake && Math.hypot(px - lake.x, pz - lake.z) < lake.r * 1.3) continue;
+      const py = sampleH(px, pz);
+      // 護坡與岩壁頂端附近不種，避免樹幹插進牆面
+      if (d < roadEdge + 16 && py > sampleRoadY(px, pz) + 5.5) continue;
+      const clump = fbm(data.noise2, px * 0.018 + 7, pz * 0.018 + 3, 3);
+      if (clump < 0.34) continue;
+      if (near(px, pz, spacing * 0.78)) continue;
+      const sc = 0.95 + rnd() * 0.6;
+      const r = rnd(); const sp = cfg.species;
+      let kind = 'cedar';
+      if (r < sp.cedar) kind = 'cedar';
+      else if (r < sp.cedar + sp.larch) kind = 'larch';
+      else if (r < sp.cedar + sp.larch + sp.birch) kind = 'birch';
+      else kind = 'broad';
+      const shade = clamp(0.5 + rnd() * 0.22, 0.4, 0.8);
+      const t = { x: px, y: py - 0.4, z: pz, s: sc, sy: sc * (1.0 + rnd() * 0.3), rot: rnd() * Math.PI * 2, kind, shade };
+      fill.push(t);
+      add(t);
+    }
+  }
+  const kinds = ['cedar', 'larch', 'broad', 'birch'];
+  const crownTex = {
+    cedar: loadCutoutTex('tex/cedar_branch_512.webp'),
+    larch: loadCutoutTex('tex/larch_branch_512.webp'),
+    broad: loadCutoutTex('tex/broad_leaf_512.webp'),
+    birch: loadCutoutTex('tex/birch_leaf_512.webp'),
+  };
+  const geos = Object.fromEntries(kinds.map((k) => [k, realisticCrownGeo(k)]));
+  const mats = Object.fromEntries(kinds.map((k) => [k, new THREE.MeshStandardMaterial({
+    map: crownTex[k], vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95, metalness: 0,
+    color: cfg.dusk ? 0x9a9086 : 0x8f9a80,
+  })]));
+  const cell = 150;
+  const cells = new Map();
+  for (const t of fill) {
+    const k = Math.floor(t.x / cell) + ',' + Math.floor(t.z / cell);
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push(t);
+  }
+  const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
+  for (const list of cells.values()) {
+    let cx = 0, cy = 0, cz = 0;
+    for (const t of list) { cx += t.x; cy += t.y; cz += t.z; }
+    cx /= list.length; cy /= list.length; cz /= list.length;
+    let maxR = 20;
+    for (const t of list) maxR = Math.max(maxR, Math.hypot(t.x - cx, t.z - cz) + 12);
+    for (const k of kinds) {
+      const items = list.filter((t) => t.kind === k);
+      if (!items.length) continue;
+      const im = new THREE.InstancedMesh(geos[k], mats[k], items.length);
+      items.forEach((t, i) => {
+        dummy.position.set(t.x - cx, t.y - cy, t.z - cz);
+        dummy.rotation.set(0, t.rot, 0);
+        dummy.scale.set(t.s, t.sy, t.s);
+        dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+        col.setScalar(t.shade);
+        im.setColorAt(i, col);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.position.set(cx, cy, cz);
+      im.name = 'forest-edge-fill';
+      im.castShadow = false;
+      group.add(im);
+      cullGroups.push({ obj: im, cx, cy, cz, maxDist: 520 + maxR });
+    }
+  }
+  return fill.length;
 }
 
 // ---------- 主入口：建置整條重製山道 ----------
@@ -2459,6 +2593,7 @@ export function buildRemadeMountain(group, track, { shoulder }) {
   const passMeta = buildMountainPass(group, track, data, cfg, { shoulder, cullGroups, triOverlapsRoad });
   for (const t of passMeta.extraTrees) data.trees.push(t);
   const treeCount = buildForestLODs(group, data, cullGroups, cfg, track);
+  const fillCount = buildForestEdgeFill(group, data, cullGroups, cfg, track);
   group.userData.treeCount = treeCount;
 
   // 湖泊（秋名：榛名湖；赤城：大沼）
@@ -2509,6 +2644,7 @@ export function buildRemadeMountain(group, track, { shoulder }) {
       bankTris: Math.round(bankTris),
       roadTris: Math.round(roadTris),
       treeCount,
+      fillCount,
       stations: data.stations.length,
       pass: { cliffTris: passMeta.cliffTris, extraTrees: passMeta.extraTrees.length, mobile: passMeta.mobile },
       cullChunks: cullGroups.length,

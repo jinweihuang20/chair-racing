@@ -1,0 +1,16 @@
+# 山道場景材質來源
+
+以下材質皆來自 Poly Haven（https://polyhaven.com），授權為 CC0 1.0（公眾領域），可自由使用、修改，不需署名。
+僅在進入秋名山或赤城山時才下載，不會加入首次載入。
+
+| 檔案 | Poly Haven 素材 | 來源頁面 | 授權 |
+|---|---|---|---|
+| asphalt_02_*_1k.webp | Asphalt 02 | https://polyhaven.com/a/asphalt_02 | CC0 |
+| rock_wall_08_*_1k.webp | Rock Wall 08 | https://polyhaven.com/a/rock_wall_08 | CC0 |
+| concrete_wall_006_*_1k.webp | Concrete Wall 006 | https://polyhaven.com/a/concrete_wall_006 | CC0 |
+| forest_floor_*_1k.webp | Forest Floor | https://polyhaven.com/a/forest_floor | CC0 |
+| forest_ground_05_*_1k.webp | Forest Ground 05 | https://polyhaven.com/a/forest_ground_05 | CC0 |
+| crib_houwaku_1k.webp | 非 Poly Haven 素材：程式繪製的日式法枠（菱形水泥格框）貼圖 | — | 本專案自製 |
+
+下載來源：https://dl.polyhaven.org/file/ph-assets/Textures/
+授權說明：https://polyhaven.com/license

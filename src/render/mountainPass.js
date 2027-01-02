@@ -244,6 +244,7 @@ class GeoBuf {
 
 export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroups, triOverlapsRoad }) {
   const env = track.def.env;
+  const envName = env;
   const hw = track.halfWidth;
   const roadEdge = hw + shoulder; // 路肩外緣
   const stations = data.stations;
@@ -264,7 +265,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
   const mats = {
     cliff: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/rock_wall_08_diff_1k.webp', { srgb: true }), normalMap: loadTex('tex/mountain/rock_wall_08_nor_1k.webp'), vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide }),
     crib: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/crib_houwaku_1k.webp', { srgb: true }), vertexColors: true, roughness: 0.94, metalness: 0, side: THREE.DoubleSide }),
-    slope: new THREE.MeshStandardMaterial({ map: slopeTexture(cfg.seed + 3), vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }),
+    slope: new THREE.MeshStandardMaterial({ map: envName === 'akina' ? loadTex('tex/mountain/forest_ground_05_diff_1k.webp', { srgb: true }) : slopeTexture(cfg.seed + 3), normalMap: envName === 'akina' ? loadTex('tex/mountain/forest_ground_05_nor_1k.webp') : null, vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }),
   };
   const stone = pbrSet('japanese_stone_wall');
   mats.stone = new THREE.MeshStandardMaterial({ map: stone.map, normalMap: stone.normalMap, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
