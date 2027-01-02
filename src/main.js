@@ -19,6 +19,7 @@ import { Controls } from './input/controls.js';
 import { RaceRenderer } from './render/raceRenderer.js';
 import { RearviewMirror } from './render/rearviewMirror.js';
 import { StudioShowroom } from './render/studioShowroom.js';
+import { MenuDemoVideo } from './ui/menuDemoVideo.js';
 import { buildChair, disposeObject } from './render/chairModel.js';
 import { ShowroomPet } from './render/petFollower.js';
 import { getPetMilestone, checkPetMilestoneUnlocks, isPetUnlocked, UNLOCKABLE_PETS } from './sim/pets.js';
@@ -505,6 +506,14 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 800);
 const raceRenderer = new RaceRenderer(renderer, scene, camera);
 const studio = new StudioShowroom(scene, renderer, camera);
+// 主選單人物展示改播預錄的示範賽影片；只在主選單大廳生效，車庫等預覽不變
+const menuDemo = new MenuDemoVideo({
+  lobbyView: $('lobbyView'),
+  onVisibility: (on) => {
+    document.body.classList.toggle('menu-demo-video', on && state === 'menu');
+    if (state === 'menu' && showChair) showChair.visible = !on;
+  },
+});
 const showroomPet = new ShowroomPet(scene);
 let studioEnvRT = null;
 raceRenderer.baseFov = 62;
@@ -1019,6 +1028,7 @@ function show(id) {
   if (id !== 'race' && id !== 'pause') hideNitroHud();
 
   syncChatMode(id);
+  if (id !== 'menu') menuDemo.hide();
 }
 
 // ---------- 鏡頭角度按鈕 ----------
@@ -2867,6 +2877,7 @@ async function goMenuLocked(token = loadingToken, { hideLoader = true } = {}) {
   $('touch').classList.remove('show');
   $('pushHint').classList.add('hidden');
   document.body.classList.remove('playing');
+  menuDemo.show(); // 主選單顯示後才開始載入示範賽影片
 }
 async function goGarage() {
   previewLock = null;

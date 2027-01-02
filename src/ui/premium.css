@@ -568,3 +568,23 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--race-red); }
   #results:not(.hidden) .results-actions, .rr-new,
   #hud .gt-pod .nitro-hud.ready .nitro-bottles span.on { animation: none !important; }
 }
+
+/* 主選單示範賽影片：放在原本 3D 人物展示台的位置，邊緣羽化融入攝影棚背景 */
+#menuDemoVideo {
+  position: absolute; pointer-events: none; z-index: 0;
+  left: 50%; top: 53%;
+  width: min(54vw, 92vh);
+  aspect-ratio: 16 / 9;
+  transform: translate(-50%, -50%);
+  opacity: 0; transition: opacity 0.7s ease;
+  border-radius: 18px; overflow: hidden;
+  -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, #000 52%, rgba(0,0,0,0.55) 76%, transparent 100%);
+  mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, #000 52%, rgba(0,0,0,0.55) 76%, transparent 100%);
+}
+#menuDemoVideo.is-visible { opacity: 1; }
+#menuDemoVideo video { display: block; width: 100%; height: 100%; object-fit: cover; }
+#menu .lobby-view > :not(#menuDemoVideo) { position: relative; z-index: 1; }
+body.menu-demo-video #menu .lobby-view .orbit-hint { visibility: hidden; }
+@media (max-width: 760px) and (orientation: portrait) {
+  #menuDemoVideo { top: 45%; width: 104vw; border-radius: 0; }
+}
