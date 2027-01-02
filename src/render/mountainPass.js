@@ -267,6 +267,22 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
     crib: new THREE.MeshStandardMaterial({ map: loadTex('tex/mountain/crib_houwaku_1k.webp', { srgb: true }), normalMap: loadTex('tex/mountain/crib_houwaku_nor_512.webp'), normalScale: new THREE.Vector2(0.85, 0.85), vertexColors: true, roughness: 0.98, metalness: 0, envMapIntensity: 0.25, side: THREE.DoubleSide }),
     slope: new THREE.MeshStandardMaterial({ map: envName === 'akina' ? loadTex('tex/mountain/forest_ground_05_diff_1k.webp', { srgb: true }) : slopeTexture(cfg.seed + 3), normalMap: envName === 'akina' ? loadTex('tex/mountain/forest_ground_05_nor_1k.webp') : null, vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }),
   };
+  if (envName === 'akina') {
+    const grassMap = loadTex('tex/leafy_grass_diff_1k.webp', { srgb: true });
+    mats.slope.onBeforeCompile = (sh) => {
+      sh.uniforms.uSlopeGrass = { value: grassMap };
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>' + String.fromCharCode(10) + 'uniform sampler2D uSlopeGrass;')
+        .replace('#include <map_fragment>', '#include <map_fragment>' + String.fromCharCode(10) + [
+          'float slopePatch = 0.5 + 0.5 * sin(vMapUv.x * 0.83 + sin(vMapUv.y * 0.61) * 1.8) * sin(vMapUv.y * 0.77 + 0.4);',
+          'vec3 slopeGrassTex = texture2D(uSlopeGrass, vMapUv * 1.35).rgb;',
+          'float slopeGrassLum = dot(slopeGrassTex, vec3(0.2126, 0.7152, 0.0722));',
+          'vec3 slopeGrass = vec3(0.075, 0.125, 0.035) * clamp(0.65 + slopeGrassLum * 2.4, 0.55, 1.65);',
+          'diffuseColor.rgb = mix(diffuseColor.rgb, slopeGrass, 0.58 + slopePatch * 0.27);'
+        ].join(String.fromCharCode(10)));
+    };
+    mats.slope.customProgramCacheKey = () => 'akinaSlopeGrassV3';
+  }
   const stone = pbrSet('japanese_stone_wall');
   mats.stone = new THREE.MeshStandardMaterial({ map: stone.map, normalMap: stone.normalMap, vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
   const conc = pbrSet('concrete_floor_02');
@@ -462,22 +478,22 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       push((P) => ({ o: 1.25 + vary(P, 6) * 0.9, y: H(P) * 0.66, m: 'cliff', c: [0.70, 0.69, 0.63] }));
       push((P) => ({ o: 1.9 + vary(P, 7) * 1.3, y: H(P) * 0.86, m: 'cliff', c: [0.86, 0.84, 0.76] }));
       push((P) => ({ o: 3.2 + vary(P, 8) * 1.2, y: H(P) * 1.0, m: 'cliff', c: [0.62, 0.66, 0.52] }));
-      push((P) => ({ o: 7.0, y: H(P) * 1.08 + 0.8, m: 'slope', c: [0.50, 0.60, 0.40] }));
-      push((P) => ({ o: 13.0, y: H(P) * 1.14 + 2.6, m: 'slope', c: [0.44, 0.54, 0.36] }));
+      push((P) => ({ o: 7.0, y: H(P) * 1.08 + 0.8, m: 'slope', c: envName === 'akina' ? [0.72, 0.80, 0.60] : [0.50, 0.60, 0.40] }));
+      push((P) => ({ o: 13.0, y: H(P) * 1.14 + 2.6, m: 'slope', c: envName === 'akina' ? [0.68, 0.76, 0.56] : [0.44, 0.54, 0.36] }));
     } else if (style === 'crib') {
       const H = (P) => (5.4 + vary(P, 2) * 2.2) * (0.8 + 0.2 * strength);
       push((P) => ({ o: 1.2, y: -0.3, m: 'concrete', c: [0.62, 0.62, 0.60] }));
       push((P) => ({ o: 1.3, y: 0.5, m: 'concrete', c: [0.86, 0.85, 0.82] }));
       push((P) => ({ o: 1.3 + H(P) * 0.58, y: 0.5 + H(P), m: 'crib', c: [0.94, 0.95, 0.91], cribFace: true }));
-      push((P) => ({ o: 1.3 + H(P) * 0.58 + 3.4, y: 1.2 + H(P), m: 'slope', c: [0.52, 0.60, 0.40] }));
-      push((P) => ({ o: 1.3 + H(P) * 0.58 + 9.0, y: 1.8 + H(P) + 1.6, m: 'slope', c: [0.46, 0.55, 0.36] }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58 + 3.4, y: 1.2 + H(P), m: 'slope', c: envName === 'akina' ? [0.72, 0.80, 0.60] : [0.52, 0.60, 0.40] }));
+      push((P) => ({ o: 1.3 + H(P) * 0.58 + 9.0, y: 1.8 + H(P) + 1.6, m: 'slope', c: envName === 'akina' ? [0.68, 0.76, 0.56] : [0.46, 0.55, 0.36] }));
     } else {
       const H = (P) => 2.4 + vary(P, 3) * 1.0;
       push((P) => ({ o: 1.15, y: -0.3, m: 'stone', c: [0.62, 0.62, 0.60] }));
       push((P) => ({ o: 1.5, y: H(P), m: 'stone', c: [0.92, 0.91, 0.88] }));
       push((P) => ({ o: 1.9, y: H(P) + 0.05, m: 'concrete', c: [0.88, 0.87, 0.84] }));
       push((P) => ({ o: 2.2 + 3.6, y: H(P) + 3.2, m: 'crib', c: [0.94, 0.95, 0.91], cribFace: true }));
-      push((P) => ({ o: 2.2 + 3.6 + 6.0, y: H(P) + 4.4, m: 'slope', c: [0.48, 0.57, 0.38] }));
+      push((P) => ({ o: 2.2 + 3.6 + 6.0, y: H(P) + 4.4, m: 'slope', c: envName === 'akina' ? [0.70, 0.78, 0.58] : [0.48, 0.57, 0.38] }));
     }
     return rows;
   }
@@ -544,11 +560,11 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       { o: 0.35, dy: -0.02, c: [0.60, 0.58, 0.50], lip: true },
       { o: 0.95, dy: -0.55, c: [0.50, 0.47, 0.40] },
       { o: 1.7, dy: -0.2, c: [0.40, 0.38, 0.33] },
-      { o: 3.0, dy: 0.1, c: [0.36, 0.35, 0.30] },
-      { o: 5.0, dy: 0.1, c: [0.34, 0.36, 0.29] },
-      { o: 8.0, dy: 0.1, c: [0.32, 0.36, 0.28] },
+      { o: 3.0, dy: 0.1, c: envName === 'akina' ? [0.62, 0.64, 0.52] : [0.36, 0.35, 0.30] },
+      { o: 5.0, dy: 0.1, c: envName === 'akina' ? [0.66, 0.70, 0.54] : [0.34, 0.36, 0.29] },
+      { o: 8.0, dy: 0.1, c: envName === 'akina' ? [0.64, 0.70, 0.52] : [0.32, 0.36, 0.28] },
       { o: 12.0, dy: 0.1, c: [0.32, 0.38, 0.28] },
-      { o: 17.0, dy: 0.05, c: [0.34, 0.40, 0.30] },
+      { o: 17.0, dy: 0.05, c: envName === 'akina' ? [0.66, 0.72, 0.54] : [0.34, 0.40, 0.30] },
     ];
     const buf = bufs.slope;
     const rockBuf = bufs.cliff;
@@ -593,7 +609,7 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       const lim = lateralLimit(st, side, 26);
       if (lim < 7) continue;
       const density = fbm(noise, st.s * 0.008, side * 4.4, 2);
-      if (density < 0.38) continue; // 留一些開闊缺口，避免整條重複
+      if (density < (envName === 'akina' ? 0.27 : 0.38)) continue; // 留一些開闊缺口，避免整條重複
       const rows = mobile ? [11.0, 17.0] : [9.5, 13.5, 18.5];
       for (let r = 0; r < rows.length; r++) {
         if (rnd() < 0.18) continue;
@@ -619,8 +635,8 @@ export function buildMountainPass(group, track, data, cfg, { shoulder, cullGroup
       if (ms < 0.12) continue;
       const lim = lateralLimit(st, side, 20);
       if (lim < 8) continue;
-      if (rnd() < 0.35) continue;
-      const off = 8 + rnd() * 6;
+      if (rnd() < (envName === 'akina' ? 0.15 : 0.35)) continue;
+      const off = 9 + rnd() * 6;
       if (off > lim - 1) continue;
       const x = st.x + st.nx * side * (roadEdge + off);
       const z = st.z + st.nz * side * (roadEdge + off);

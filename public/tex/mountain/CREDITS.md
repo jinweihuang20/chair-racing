@@ -16,3 +16,5 @@
 授權說明：https://polyhaven.com/license
 
 法枠貼圖（crib_houwaku_*）另外混合了 Concrete Wall 006、Forest Ground 05 與 Poly Haven Leafy Grass（https://polyhaven.com/a/leafy_grass），均為 CC0。
+
+broad_foliage_512.webp、tree_cedar_far.webp、tree_broad_far.webp：本專案程式繪製的樹葉與遠景樹木貼圖，同樣只在進入山道時下載。

@@ -112,9 +112,10 @@ export const MOUNTAIN_CFG = {
     sunBounce: [1.05, 1.00, 0.90],
     ambientBase: 0.44,
     ridgeLayers: [
-      { r: 640, base: -6, amp: 150, tint: 0x2c4a38, rim: 0x5d7d64, fade: 0.10, freq: 2.6 },
-      { r: 940, base: 18, amp: 210, tint: 0x46647a, rim: 0x86a4ba, fade: 0.36, freq: 3.4 },
-      { r: 1280, base: 46, amp: 270, tint: 0x7d9cba, rim: 0xc6daec, fade: 0.64, freq: 4.3 },
+      { r: 640, base: -18, amp: 145, tint: 0x294536, rim: 0x526f55, fade: 0.12, freq: 2.6 },
+      { r: 820, base: -12, amp: 180, tint: 0x395a50, rim: 0x6d8d85, fade: 0.30, freq: 3.0 },
+      { r: 1040, base: -5, amp: 225, tint: 0x52748a, rim: 0x91afc2, fade: 0.48, freq: 3.4 },
+      { r: 1320, base: 0, amp: 255, tint: 0x7d9cba, rim: 0xbfd3e3, fade: 0.68, freq: 4.3 },
     ],
     waterColor: 0x1f5068,
     roadTint: 0xf2f0ec,
@@ -748,6 +749,7 @@ function createTerrainMaterial(cfg) {
     shader.uniforms.uRockArm = { value: rset.arm };
     shader.uniforms.uGroundScale = { value: gScale };
     shader.uniforms.uRockScale = { value: rScale };
+    shader.uniforms.uForestTint = { value: cfg.seed === 1201 ? 1.0 : 0.0 };
     shader.uniforms.uGroundTint = { value: new THREE.Color(cfg.groundTex ? (cfg.dusk ? 0xb8c4a0 : 0xa9b58c) : (cfg.dusk ? 0xbdd2a6 : 0x9ab486)) };
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -775,6 +777,7 @@ uniform sampler2D uRockArm;
 uniform float uGroundScale;
 uniform float uRockScale;
 uniform vec3 uGroundTint;
+uniform float uForestTint;
 varying vec3 vTerrainWorldPos;
 varying vec3 vTerrainWorldNormal;`
       )
@@ -801,7 +804,12 @@ varying vec3 vTerrainWorldNormal;`
   // 近景草地與岩石交界加入低頻碎裂遮罩，視覺更自然
   float _patch = 0.5 + 0.5 * sin(vTerrainWorldPos.x * 0.21 + sin(vTerrainWorldPos.z * 0.17) * 2.0);
   _rockK = clamp(_rockK + (_patch - 0.5) * 0.18 * smoothstep(0.10, 0.35, _slope), 0.0, 1.0);
-  diffuseColor.rgb *= mix(_groundCol, _rockCol, _rockK) * 1.36;`
+  vec3 _terrainCol = mix(_groundCol, _rockCol, _rockK) * 1.36;
+  float _forestPatch = 0.5 + 0.25 * sin(vTerrainWorldPos.x * 0.083 + sin(vTerrainWorldPos.z * 0.071) * 2.0)
+                             + 0.25 * sin(vTerrainWorldPos.z * 0.113 + vTerrainWorldPos.x * 0.037);
+  vec3 _moss = _terrainCol * vec3(0.67, 1.02, 0.70) + vec3(0.008, 0.025, 0.004);
+  _terrainCol = mix(_terrainCol, _moss, uForestTint * (0.48 + 0.40 * _forestPatch) * (1.0 - _rockK * 0.65));
+  diffuseColor.rgb *= _terrainCol;`
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -1502,7 +1510,14 @@ function realisticCrownGeo(kind) {
     g.computeVertexNormals();
     parts.push(g);
   }
-  return mergeTexturedGeos(parts);
+  const merged = mergeTexturedGeos(parts);
+  const mp = merged.attributes.position, mn = merged.attributes.normal;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < mp.count; i++) {
+    v.set(mp.getX(i) / (rx + 1.5), (mp.getY(i) - cy) / (ry + 1.5) + 0.45, mp.getZ(i) / (rx + 1.5)).normalize();
+    mn.setXYZ(i, v.x, v.y, v.z);
+  }
+  return merged;
 }
 
 function trunkGeo(kind) {
@@ -1519,6 +1534,14 @@ function trunkGeo(kind) {
   const g = new THREE.CylinderGeometry(0.05, 0.30, 7.2, 6);
   g.translate(0, 3.6, 0);
   return g;
+}
+
+function makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, nearDist) {
+  const lod = new THREE.LOD();
+  lod.position.set(cx, cy, cz);
+  lod.addLevel(nearGroup, 0);
+  lod.addLevel(farGroup, nearDist + Math.min(maxR, 150) * 0.72);
+  return lod;
 }
 
 function crossedCardGeo(kind) {
@@ -1566,13 +1589,13 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
   const crownTex = {
     cedar: loadCutoutTex('tex/cedar_branch_512.webp'),
     larch: loadCutoutTex('tex/larch_branch_512.webp'),
-    broad: loadCutoutTex('tex/broad_leaf_512.webp'),
+    broad: loadCutoutTex('tex/mountain/broad_foliage_512.webp'),
     birch: loadCutoutTex('tex/birch_leaf_512.webp'),
   };
   const cardTex = {
-    cedar: loadCutoutTex('tex/tree_card_cedar.webp'),
+    cedar: loadCutoutTex('tex/mountain/tree_cedar_far.webp'),
     larch: loadCutoutTex('tex/tree_card_larch.webp'),
-    broad: loadCutoutTex('tex/tree_card_broad.webp'),
+    broad: loadCutoutTex('tex/mountain/tree_broad_far.webp'),
     birch: loadCutoutTex('tex/tree_card_birch.webp'),
   };
 
@@ -1697,10 +1720,8 @@ function buildForestLODs(group, data, cullGroups, cfg, track = null) {
       farGroup.add(cards);
     }
 
-    const lod = new THREE.LOD();
-    lod.position.set(cx, cy, cz);
-    lod.addLevel(nearGroup, 0);
-    lod.addLevel(farGroup, 185);
+    const mobileForest = (typeof matchMedia === 'function') && (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500);
+    const lod = makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, mobileForest ? 90 : 115);
     group.add(lod);
 
     cullGroups.push({ obj: lod, cx, cy, cz, maxDist: 560 + maxR });
@@ -1870,7 +1891,7 @@ function buildRoadsideChunks(group, data, cfg, hw, shoulder, cullGroups, track =
   const grassGeo = makeGrassTuftGeo();
 
   const shrubMat = new THREE.MeshStandardMaterial({
-    map: loadCutoutTex(cfg.species.birch > 0 ? 'tex/birch_leaf_512.webp' : 'tex/broad_leaf_512.webp'),
+    map: loadCutoutTex(cfg.species.birch > 0 ? 'tex/birch_leaf_512.webp' : 'tex/mountain/broad_foliage_512.webp'),
     vertexColors: true,
     alphaTest: 0.42,
     side: THREE.DoubleSide,
@@ -2494,7 +2515,7 @@ function buildAtmosphere(group, env, cfg) {
   const sunX = cfg.sunDir[0] / sunLen, sunZ = cfg.sunDir[2] / sunLen;
 
   cfg.ridgeLayers.forEach((layer, li) => {
-    const seg = 160;
+    const seg = 320;
     const pos = [], col = [], idx = [];
     const baseTint = new THREE.Color(layer.tint).lerp(fogC, layer.fade);
     const rimTint = new THREE.Color(layer.rim).lerp(fogC, layer.fade * 0.65);
@@ -2505,14 +2526,29 @@ function buildAtmosphere(group, env, cfg) {
       const n1 = fbm(noise, ca * layer.freq + 5 + li * 3.1, sa * layer.freq + 5 + li * 1.7, 4);
       const n2 = Math.pow(fbm(noise, ca * layer.freq * 2.1 + 11, sa * layer.freq * 2.1 + 9, 3), 1.4);
       const h = layer.base + (n1 * 0.72 + n2 * 0.45) * layer.amp;
-      pos.push(ca * layer.r, -280, sa * layer.r, ca * layer.r, h, sa * layer.r);
       const sunFace = Math.max(0, ca * sunX + sa * sunZ);
-      const topC = baseTint.clone().lerp(rimTint, sunFace * 0.55);
-      col.push(valleyTint.r, valleyTint.g, valleyTint.b, topC.r, topC.g, topC.b);
+      const ridgeLight = fbm(noise, ca * layer.freq * 3.2 + 21 + li * 2.3, sa * layer.freq * 3.2 + 13, 3);
+      const topC = baseTint.clone().lerp(rimTint, clamp(sunFace * 0.35 + ridgeLight * 0.55, 0, 0.85));
+      const jitter = li === 0 && i < seg ? (Math.sin(i * 12.9898 + cfg.seed) * 43758.5453 % 1) * 3.0 : 0;
+      const baseY = -35;
+      const rows = [
+        [-280, 0.95], [baseY, 0.88],
+        [baseY + (h - baseY) * 0.28, 0.62],
+        [baseY + (h - baseY) * 0.62, 0.25],
+        [baseY + (h - baseY) * 0.86, 0.08],
+        [h + Math.abs(jitter), 0.0],
+      ];
+      for (const [yy, haze] of rows) {
+        pos.push(ca * layer.r, yy, sa * layer.r);
+        const c = topC.clone().multiplyScalar(0.90 + ridgeLight * 0.16).lerp(fogC, haze);
+        col.push(c.r, c.g, c.b);
+      }
     }
     for (let i = 0; i < seg; i++) {
-      const a = i * 2;
-      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      for (let j = 0; j < 5; j++) {
+        const a = i * 6 + j, b = a + 6;
+        idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -2563,7 +2599,7 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
   const mobile = (typeof matchMedia === 'function') && (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 500);
   const { x0, x1, z0, z1, sampleH, sampleDist, sampleRoadY, roadEdge, trees } = data;
   const rnd = seededRandom(cfg.seed + 8080);
-  const spacing = mobile ? 8.2 : 6.0;
+  const spacing = cfg.seed === 1201 ? (mobile ? 7.2 : 5.2) : (mobile ? 8.2 : 6.0);
   const hash = new Map();
   const key = (x, z) => Math.floor(x / 8) + ',' + Math.floor(z / 8);
   const add = (t) => { const k = key(t.x, t.z); if (!hash.has(k)) hash.set(k, []); hash.get(k).push(t); };
@@ -2583,13 +2619,14 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
       const px = x + (rnd() - 0.5) * spacing * 0.85;
       const pz = z + (rnd() - 0.5) * spacing * 0.85;
       const d = sampleDist(px, pz);
-      if (d < roadEdge + 10 || d > roadEdge + (mobile ? 80 : 110)) continue;
+      if (d < roadEdge + 10 || d > roadEdge + (mobile ? 85 : 125)) continue;
       if (lake && Math.hypot(px - lake.x, pz - lake.z) < lake.r * 1.3) continue;
-      const py = sampleH(px, pz);
-      // 護坡與岩壁頂端附近不種，避免樹幹插進牆面
-      if (d < roadEdge + 16 && py > sampleRoadY(px, pz) + 5.5) continue;
+      let py = sampleH(px, pz);
+      // 護坡上方改種在牆頂後側，避免樹幹插進牆面
+      const roadY = sampleRoadY(px, pz);
+      if (py > roadY + 1.5 && d < roadEdge + 14.5) continue;
       const clump = fbm(data.noise2, px * 0.018 + 7, pz * 0.018 + 3, 3);
-      if (clump < 0.34) continue;
+      if (clump < (cfg.seed === 1201 ? 0.22 : 0.34)) continue;
       if (near(px, pz, spacing * 0.78)) continue;
       const sc = 0.95 + rnd() * 0.6;
       const r = rnd(); const sp = cfg.species;
@@ -2598,7 +2635,8 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
       else if (r < sp.cedar + sp.larch) kind = 'larch';
       else if (r < sp.cedar + sp.larch + sp.birch) kind = 'birch';
       else kind = 'broad';
-      const shade = clamp(0.5 + rnd() * 0.22, 0.4, 0.8);
+      const shade = clamp(0.58 + rnd() * 0.30, 0.48, 0.92);
+      if (py > roadY + 1.5 && d < roadEdge + 22) py = Math.max(py, roadY + 7.0);
       const t = { x: px, y: py - 0.4, z: pz, s: sc, sy: sc * (1.0 + rnd() * 0.3), rot: rnd() * Math.PI * 2, kind, shade };
       fill.push(t);
       add(t);
@@ -2608,50 +2646,145 @@ function buildForestEdgeFill(group, data, cullGroups, cfg, track) {
   const crownTex = {
     cedar: loadCutoutTex('tex/cedar_branch_512.webp'),
     larch: loadCutoutTex('tex/larch_branch_512.webp'),
-    broad: loadCutoutTex('tex/broad_leaf_512.webp'),
+    broad: loadCutoutTex('tex/mountain/broad_foliage_512.webp'),
     birch: loadCutoutTex('tex/birch_leaf_512.webp'),
   };
+  const cardTex = {
+    cedar: loadCutoutTex('tex/mountain/tree_cedar_far.webp'),
+    larch: loadCutoutTex('tex/tree_card_larch.webp'),
+    broad: loadCutoutTex('tex/mountain/tree_broad_far.webp'),
+    birch: loadCutoutTex('tex/tree_card_birch.webp'),
+  };
   const geos = Object.fromEntries(kinds.map((k) => [k, realisticCrownGeo(k)]));
+  const farGeos = Object.fromEntries(kinds.map((k) => [k, crossedCardGeo(k)]));
   const mats = Object.fromEntries(kinds.map((k) => [k, new THREE.MeshStandardMaterial({
     map: crownTex[k], vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95, metalness: 0,
-    color: cfg.dusk ? 0x9a9086 : 0x8f9a80,
+    color: cfg.dusk ? 0x9a9086 : 0xa4ae96,
   })]));
-  const cell = 150;
+  const farMats = Object.fromEntries(kinds.map((k) => [k, new THREE.MeshBasicMaterial({
+    map: cardTex[k], alphaTest: 0.42, side: THREE.DoubleSide,
+    color: cfg.dusk ? 0x9a9086 : 0xc4cfb9,
+  })]));
+  const trunkGeoShared = new THREE.CylinderGeometry(0.08, 0.28, 5.5, 5, 1, true);
+  trunkGeoShared.translate(0, 2.75, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514535, roughness: 1 });
+  const cell = 160;
   const cells = new Map();
-  for (const t of fill) {
+  const cellOf = (t) => {
     const k = Math.floor(t.x / cell) + ',' + Math.floor(t.z / cell);
-    if (!cells.has(k)) cells.set(k, []);
-    cells.get(k).push(t);
+    if (!cells.has(k)) cells.set(k, { trees: [], shrubs: [] });
+    return cells.get(k);
+  };
+  for (const t of fill) cellOf(t).trees.push(t);
+
+  // 林緣下層灌木：藏住樹木根部與地形接縫，全部留在護欄外側
+  const shrubStep = mobile ? 5.0 : 3.0;
+  let nextShrub = 0;
+  for (const st of data.stations) {
+    if (st.s < nextShrub) continue;
+    nextShrub = st.s + shrubStep * (0.75 + rnd() * 0.5);
+    for (const side of [-1, 1]) {
+      if (rnd() < 0.16) continue;
+      const sc = 1.1 + rnd() * 1.25;
+      let off = 4.0 + rnd() * 5.5;
+      let x = st.x + st.nx * side * (roadEdge + off) + st.tx * (rnd() - 0.5) * 2;
+      let z = st.z + st.nz * side * (roadEdge + off) + st.tz * (rnd() - 0.5) * 2;
+      const ms = data.mountainSide(x, z, { s: st.s, dist: roadEdge + off });
+      let y = sampleH(x, z);
+      if (ms > 0.12) {
+        off = 12.0 + rnd() * 3.0;
+        x = st.x + st.nx * side * (roadEdge + off);
+        z = st.z + st.nz * side * (roadEdge + off);
+        y = Math.max(sampleH(x, z), st.y + 7.5 + rnd() * 1.5);
+      } else if (ms < -0.12) {
+        const bank = cfg.drop * 1.35 * smoothstep(0.4, 4.0, off) + cfg.drop * 1.25 * smoothstep(4.0, 15.0, off);
+        const blend = smoothstep(5.5, 26.0, off);
+        y = (st.y - 0.04 - bank) * (1 - blend) + y * blend;
+      }
+      const n = track.nearest(x, z);
+      if (n.dist < roadEdge + 1.6 + sc * 0.9) continue;
+      if (lake && Math.hypot(x - lake.x, z - lake.z) < lake.r * 1.3) continue;
+      cellOf({ x, z }).shrubs.push({
+        x, y: y - 0.2, z, s: sc * (ms > 0.12 ? 1.3 : 1), sy: sc * (0.9 + rnd() * 0.5),
+        rot: rnd() * Math.PI * 2, shade: 0.62 + rnd() * 0.32,
+      });
+    }
   }
-  const dummy = new THREE.Object3D();
-  const col = new THREE.Color();
-  for (const list of cells.values()) {
+
+  const shrubGeo = (() => {
+    const parts = [];
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.PlaneGeometry(1.8, 1.25, 2, 1);
+      const pos = g.attributes.position, col = [];
+      for (let v = 0; v < pos.count; v++) {
+        const x = pos.getX(v), y = pos.getY(v);
+        pos.setZ(v, (0.8 - Math.abs(x)) * 0.35);
+        const sh = y > 0 ? 0.95 : 0.52;
+        col.push(sh, sh, sh);
+      }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.translate(0, 0.52, 0);
+      if (i === 3) { g.rotateX(-Math.PI * 0.36); g.translate(0, 0.55, 0); }
+      else g.rotateY(i * Math.PI / 3);
+      g.computeVertexNormals();
+      const nor = g.attributes.normal;
+      for (let v = 0; v < nor.count; v++) nor.setXYZ(v, pos.getX(v) * 0.35, 0.90, pos.getZ(v) * 0.35);
+      parts.push(g);
+    }
+    return mergeTexturedGeos(parts);
+  })();
+  const shrubMat = new THREE.MeshStandardMaterial({
+    map: crownTex.broad, vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide,
+    roughness: 0.96, color: cfg.dusk ? 0xa89e90 : 0xb0bba0, envMapIntensity: 0.25,
+  });
+
+  const dummy = new THREE.Object3D(), col = new THREE.Color();
+  const inst = (geo, mat, items, center, name, tint = true) => {
+    const im = new THREE.InstancedMesh(geo, mat, items.length);
+    items.forEach((t, i) => {
+      dummy.position.set(t.x - center[0], t.y - center[1], t.z - center[2]);
+      dummy.rotation.set(0, t.rot, 0);
+      dummy.scale.set(t.s, t.sy, t.s);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+      if (tint) {
+        col.setScalar(t.shade);
+        im.setColorAt(i, col);
+      }
+    });
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    im.name = name;
+    im.castShadow = false;
+    return im;
+  };
+  for (const entry of cells.values()) {
+    const list = entry.trees.concat(entry.shrubs);
     let cx = 0, cy = 0, cz = 0;
     for (const t of list) { cx += t.x; cy += t.y; cz += t.z; }
     cx /= list.length; cy /= list.length; cz /= list.length;
     let maxR = 20;
     for (const t of list) maxR = Math.max(maxR, Math.hypot(t.x - cx, t.z - cz) + 12);
-    for (const k of kinds) {
-      const items = list.filter((t) => t.kind === k);
-      if (!items.length) continue;
-      const im = new THREE.InstancedMesh(geos[k], mats[k], items.length);
-      items.forEach((t, i) => {
-        dummy.position.set(t.x - cx, t.y - cy, t.z - cz);
-        dummy.rotation.set(0, t.rot, 0);
-        dummy.scale.set(t.s, t.sy, t.s);
-        dummy.updateMatrix();
-        im.setMatrixAt(i, dummy.matrix);
-        col.setScalar(t.shade);
-        im.setColorAt(i, col);
-      });
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      im.computeBoundingSphere();
-      im.position.set(cx, cy, cz);
-      im.name = 'forest-edge-fill';
-      im.castShadow = false;
-      group.add(im);
-      cullGroups.push({ obj: im, cx, cy, cz, maxDist: 520 + maxR });
+    const center = [cx, cy, cz];
+    if (entry.trees.length) {
+      const nearGroup = new THREE.Group(), farGroup = new THREE.Group();
+      for (const k of kinds) {
+        const items = entry.trees.filter((t) => t.kind === k);
+        if (!items.length) continue;
+        nearGroup.add(inst(geos[k], mats[k], items, center, 'forest-edge-fill'));
+        farGroup.add(inst(farGeos[k], farMats[k], items, center, 'forest-edge-far'));
+      }
+      nearGroup.add(inst(trunkGeoShared, trunkMat, entry.trees, center, 'forest-edge-trunks', false));
+      const lod = makeForestLOD(cx, cy, cz, nearGroup, farGroup, maxR, mobile ? 80 : 105);
+      group.add(lod);
+      cullGroups.push({ obj: lod, cx, cy, cz, maxDist: 520 + maxR });
+    }
+    if (entry.shrubs.length) {
+      const sm = inst(shrubGeo, shrubMat, entry.shrubs, center, 'forest-edge-understory');
+      sm.position.set(cx, cy, cz);
+      group.add(sm);
+      cullGroups.push({ obj: sm, cx, cy, cz, maxDist: (mobile ? 85 : 135) + maxR });
     }
   }
   return fill.length;
